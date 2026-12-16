@@ -2,8 +2,10 @@
 # Adds THIS computer to a Scinco hub, so its Orca bots and sessions show up on the glasses
 # (docs/design/multi-pc.md). Run it once, on the computer to add:
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh) <user>@<hub> ["PC name"] [--port <Orca port here>]
+#   curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <user>@<hub> ["PC name"] [--port <Orca port here>] [--ssh-port <port>]
 #   … --remove          undoes it: the tunnel, the pairing and the hub's entry
+#   (`scinco add-pc` on the hub prints this line with the hub filled in. Windows: add-pc.ps1.
+#   The same file: https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh)
 #
 # Needs: Orca running here, Orca on the hub, and `ssh <user>@<hub>` with a key (no password).
 # What it does: keeps an SSH tunnel from here to the hub (launchd on macOS, systemd on Linux), asks
@@ -11,13 +13,15 @@
 # the tunnel ends on the hub's own loopback address. The link is only sent over that SSH connection.
 set -euo pipefail
 
+# All of it is one function: with `curl … | bash` the script itself is on stdin, and ssh would read the rest of it.
+main() {
 CONF="${SCINCO_CONFIG:-$HOME/.config/scinco}/hub-tunnel"
 LABEL=dev.scinco.hub-tunnel
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 UNIT="$HOME/.config/systemd/user/scinco-hub-tunnel.service"
 say() { printf '%s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
-usage() { say 'add-pc.sh <user>@<hub> ["PC name"] [--port <Orca port here>]'; say 'add-pc.sh --remove'; exit 2; }
+usage() { say 'add-pc.sh <user>@<hub> ["PC name"] [--port <Orca port here>] [--ssh-port <port>]'; say 'add-pc.sh --remove'; exit 2; }
 
 export PATH="$PATH:$HOME/.local/bin:$HOME/.orca/cli/bin:/usr/local/bin:/opt/homebrew/bin"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15)
@@ -36,7 +40,8 @@ conf() { [ -f "$CONF" ] && sed -n "s/^$1=//p" "$CONF" | head -n1 || true; }
 
 if [ "${1:-}" = --remove ]; then
   [ -f "$CONF" ] || fail "this computer is not on a hub (no $CONF)"
-  hub=$(conf hub); env_id=$(conf env); device=$(conf device)
+  hub=$(conf hub); env_id=$(conf env); device=$(conf device); sshport=$(conf sshport)
+  [ -z "$sshport" ] || SSH+=(-p "$sshport")
   if [ -n "$env_id" ]; then
     "${SSH[@]}" "$hub" "$HUB_PATH orca environment rm --environment '$env_id' >/dev/null" \
       && say "✓ removed from $hub" || say "! could not reach $hub: run there: orca environment rm --environment '$(conf name)'"
@@ -50,10 +55,11 @@ if [ "${1:-}" = --remove ]; then
   exit 0
 fi
 
-hub="" name="" port=6768
+hub="" name="" port=6768 sshport=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) port="${2:-}"; shift 2 || usage ;;
+    --ssh-port) sshport="${2:-}"; [ -n "$sshport" ] || usage; shift 2 ;;
     -*) usage ;;
     *) if [ -z "$hub" ]; then hub="$1"; elif [ -z "$name" ]; then name="$1"; else usage; fi; shift ;;
   esac
@@ -61,6 +67,10 @@ done
 [ -n "$hub" ] || usage
 case "$hub" in *[!A-Za-z0-9@._:-]*|-*) fail "hub must look like user@host" ;; esac
 case "$port" in ''|*[!0-9]*) fail "--port must be a number" ;; esac
+case "$sshport" in *[!0-9]*) fail "--ssh-port must be a number" ;; esac
+old_sshport=$(conf sshport); old_ssh=("${SSH[@]}")
+[ -z "$old_sshport" ] || old_ssh+=(-p "$old_sshport")
+[ -z "$sshport" ] || SSH+=(-p "$sshport")
 if [ -z "$name" ]; then
   name=$(scutil --get ComputerName 2>/dev/null || hostname)
 fi
@@ -79,7 +89,7 @@ say "✓ Orca here, Orca on $hub"
 old_env=$(conf env); old_hub=$(conf hub); old_device=$(conf device); hport=""
 [ "$old_hub" = "$hub" ] && hport=$(conf hport)
 stop_tunnel
-[ -n "$old_env" ] && "${SSH[@]}" "$old_hub" "$HUB_PATH orca environment rm --environment '$old_env' >/dev/null 2>&1" || true
+[ -n "$old_env" ] && "${old_ssh[@]}" "$old_hub" "$HUB_PATH orca environment rm --environment '$old_env' >/dev/null 2>&1" || true
 [ -n "$old_device" ] && orca pair revoke "$old_device" >/dev/null 2>&1 || true
 
 # A free port on the hub's loopback for this computer: ask ssh itself, it fails when the port is taken.
@@ -93,7 +103,9 @@ fi
 
 mkdir -p "$(dirname "$CONF")"
 umask 077
-args=(-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R "127.0.0.1:$hport:127.0.0.1:$port" "$hub")
+args=(-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R "127.0.0.1:$hport:127.0.0.1:$port")
+[ -z "$sshport" ] || args+=(-p "$sshport")
+args+=("$hub")
 if [ -n "${SCINCO_NO_SERVICE:-}" ]; then how=none; elif [ "$(uname -s)" = Darwin ]; then how=launchd
 elif command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then how=systemd; else how=none; fi
 case $how in
@@ -119,6 +131,7 @@ case $how in
     say "! no launchd or systemd here: the tunnel runs until this computer restarts" ;;
 esac
 printf 'hub=%s\nname=%s\nhport=%s\n' "$hub" "$name" "$hport" >"$CONF"
+[ -z "$sshport" ] || printf 'sshport=%s\n' "$sshport" >>"$CONF"
 
 up=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -143,3 +156,5 @@ printf 'env=%s\n' "$env_id" >>"$CONF"
 "${SSH[@]}" "$hub" "$HUB_PATH orca bot list --environment '$env_id' --json" 2>/dev/null | grep -q '"ok": *true' \
   || fail "the hub saved it but cannot reach the Orca here yet. Check that port $port is Orca's, then run this again."
 say "✓ $name is on the hub. It shows up on the glasses under PC within half a minute."
+}
+main "$@"; exit

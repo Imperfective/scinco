@@ -1,0 +1,277 @@
+# Adds THIS Windows computer to a Scinco hub, so its Orca bots and sessions show up on the glasses
+# (docs/design/multi-pc.md). The Windows counterpart of add-pc.sh. Run it once, on the computer to add, in
+# PowerShell or the Command Prompt (`scinco add-pc` on the hub prints this line with the hub filled in):
+#
+#   powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <user>@<hub> 'PC name'"
+#   ... --port <Orca port here>   --ssh-port <the hub's SSH port>
+#   ... --remove                  undoes it: the tunnel, the pairing, the hub's entry and the key made here
+#
+# Needs: Orca running here, Orca on the hub (macOS or Linux), and SSH to the hub. If this computer cannot sign in
+# to the hub with a key yet, it makes one and asks for the hub's password once.
+# What it does: keeps an SSH tunnel from here to the hub (a sign-in task of yours, no administrator), asks the Orca
+# here for a pairing link, and saves it in the hub's Orca. No port is opened on the router: the tunnel ends on the
+# hub's own loopback address. The link is only sent over that SSH connection. Desktop control is never granted.
+# Plain ASCII on purpose (Windows PowerShell 5.1), and no exit: it may run inside your own window.
+
+& {
+function Add-ScincoPc {
+  $ErrorActionPreference = 'Stop'
+  $words = @($args | ForEach-Object { $_ } | ForEach-Object { [string]$_ } | Where-Object { $_ })
+  $utf8 = New-Object Text.UTF8Encoding($false)
+  $dir = if ($env:SCINCO_CONFIG) { $env:SCINCO_CONFIG } else { Join-Path $env:USERPROFILE '.config\scinco' }
+  $confFile = Join-Path $dir 'hub-tunnel'
+  $guard = Join-Path $dir 'hub-tunnel.js'
+  $keyFile = Join-Path $env:USERPROFILE '.ssh\scinco_hub'
+  $task = 'Scinco hub connection'
+  if ($env:SCINCO_CONFIG) { # a second setup (tests) gets its own task
+    $sha = [Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($dir.ToLowerInvariant()))
+    $task += ' ' + (-join ($sha[0..4] | ForEach-Object { $_.ToString('x2') }))
+  }
+
+  function Say([string]$Text) { Write-Host $Text }
+  function Stop-Here([string]$Text) { Write-Host "x $Text" -ForegroundColor Red; throw 'This computer was not added.' }
+  function Show-Usage { Stop-Here "usage: add-pc.ps1 <user>@<hub> ['PC name'] [--port <Orca port here>] [--ssh-port <port>]`n         add-pc.ps1 --remove" }
+
+  # Runs a program with exact arguments and UTF-8 both ways: 5.1 drops quotes and empty arguments, and pipes text
+  # to programs in the PC's old code page. The text given to a program never shows up in a process list.
+  function ConvertTo-Argument([string]$Value) {
+    if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
+    '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+  }
+  function Invoke-Program([string]$File, [string[]]$Arguments, [string]$Text = '') {
+    $p = New-Object Diagnostics.Process
+    $p.StartInfo.FileName = $File
+    $p.StartInfo.Arguments = (@($Arguments | ForEach-Object { ConvertTo-Argument $_ }) -join ' ')
+    $p.StartInfo.UseShellExecute = $false
+    $p.StartInfo.CreateNoWindow = $true
+    $p.StartInfo.RedirectStandardInput = $true
+    $p.StartInfo.RedirectStandardOutput = $true
+    $p.StartInfo.RedirectStandardError = $true
+    $p.StartInfo.StandardOutputEncoding = $utf8
+    $p.StartInfo.StandardErrorEncoding = $utf8
+    [void]$p.Start()
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    try {
+      $bytes = $utf8.GetBytes($Text.Replace("`r", ''))
+      $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+      $p.StandardInput.Close()
+    } catch {} # it ended without reading
+    $p.WaitForExit()
+    [pscustomobject]@{ Code = $p.ExitCode; Out = $out.Result; Err = $err.Result }
+  }
+  function Find-Program([string]$Name, [string[]]$Places) {
+    $c = @(Get-Command $Name -CommandType Application -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' -or $_.Source -like '*.cmd' })
+    if ($c.Count) { return $c[0].Source }
+    foreach ($p in $Places) { if (Test-Path -LiteralPath $p) { return $p } }
+  }
+
+  # The conf file holds plain `key=value` lines, the same ones as add-pc.sh, and is read, never executed.
+  function Read-Conf([string]$Key) {
+    if (-not (Test-Path -LiteralPath $confFile)) { return '' }
+    foreach ($l in [IO.File]::ReadAllLines($confFile, $utf8)) { if ($l.StartsWith("$Key=")) { return $l.Substring($Key.Length + 1) } }
+    ''
+  }
+  function Add-Conf([string]$Line) { [IO.File]::AppendAllText($confFile, "$Line`n", $utf8) }
+
+  # Windows' own ssh first: the one Git brings looks for keys and the password prompt elsewhere.
+  $ssh = if ($env:SCINCO_SSH) { $env:SCINCO_SSH } else { "$env:SystemRoot\System32\OpenSSH\ssh.exe" }
+  if (-not (Test-Path -LiteralPath $ssh)) { $ssh = Find-Program 'ssh' @() }
+  if (-not $ssh) { Stop-Here 'ssh is not on this computer. In Windows: Settings -> System -> Optional features -> Add -> OpenSSH Client.' }
+  $orca = if ($env:ORCA_BIN) { $env:ORCA_BIN } else { Find-Program 'orca' @("$env:LOCALAPPDATA\Programs\orca\resources\bin\orca.exe", "$env:USERPROFILE\.orca\cli\bin\orca.exe") }
+
+  function Get-SshOptions([string]$Key, [string]$SshPort) {
+    $o = @('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15')
+    if ($SshPort -and $SshPort -ne '22') { $o += '-p', $SshPort }
+    if ($Key) { $o += '-i', $Key, '-o', 'IdentitiesOnly=yes' }
+    $o
+  }
+  # A script for the hub goes in on stdin, so no quoting depends on the hub's login shell. That shell may not have
+  # orca on its PATH for a plain command.
+  function Invoke-Hub([string]$Hub, [string[]]$Options, [string]$Script) {
+    $path = 'PATH="$PATH:$HOME/.local/bin:$HOME/.orca/cli/bin:/usr/local/bin:/opt/homebrew/bin"; export PATH'
+    Invoke-Program $ssh ($Options + @($Hub, 'sh -s')) "$path`n$Script`n"
+  }
+
+  # Ends the task (or the hidden process) and the ssh it started: exactly the tunnel in the conf file, no other ssh.
+  function Stop-Tunnel {
+    $t = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    if ($t) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $task -Confirm:$false }
+    $h = Read-Conf 'hub'; $p = Read-Conf 'hport'
+    if ($h -and $p) {
+      $mine = @(Get-CimInstance Win32_Process -Filter "Name='wscript.exe' OR Name='ssh.exe'" | Where-Object {
+        $_.CommandLine -and $_.CommandLine.Contains("127.0.0.1:${p}:127.0.0.1:") -and $_.CommandLine -match ('(^|[\s"])' + [regex]::Escape($h) + '("|\s|$)')
+      })
+      # First the one that would start the other again.
+      foreach ($x in @($mine | Where-Object Name -eq 'wscript.exe') + @($mine | Where-Object Name -eq 'ssh.exe')) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    Remove-Item -LiteralPath $guard -Force -ErrorAction SilentlyContinue
+  }
+
+  if ($words -contains '--remove') {
+    if (-not (Test-Path -LiteralPath $confFile)) { Stop-Here "this computer is not on a hub (no $confFile)" }
+    $hub = Read-Conf 'hub'; $envId = Read-Conf 'env'; $device = Read-Conf 'device'; $key = Read-Conf 'key'; $mark = Read-Conf 'keymark'
+    $o = Get-SshOptions $key (Read-Conf 'sshport')
+    $clean = if ($envId) { "rc=0; orca environment rm --environment '$envId' >/dev/null || rc=1" } else { 'rc=0' }
+    if ($mark) {
+      # The last sign-in with this key takes the key's own line out of the hub's list.
+      $clean += "`nf=`"`$HOME/.ssh/authorized_keys`"; if [ -f `"`$f`" ]; then grep -v ' $mark`$' `"`$f`" > `"`$f.scinco`"; cat `"`$f.scinco`" > `"`$f`"; rm -f `"`$f.scinco`"; fi"
+    }
+    $done = (Invoke-Hub $hub $o "$clean`nexit `$rc").Code
+    if ($done -eq 0) { Say "+ removed from $hub" } else {
+      Say "! $(if ($done -eq 1) { "$hub did not remove it" } else { "could not reach $hub" }): run there: orca environment rm --environment '$(Read-Conf 'name')'"
+      if ($mark -and $done -ne 1) { Say "! and delete the line that ends with $mark from ~/.ssh/authorized_keys there" }
+    }
+    if ($device) {
+      if ($orca -and (Invoke-Program $orca @('pair', 'revoke', $device)).Code -eq 0) { Say '+ pairing revoked here' } else { Say '! could not revoke the pairing: run: orca pair devices' }
+    }
+    Stop-Tunnel
+    if ($mark) { Remove-Item -LiteralPath $key, "$key.pub" -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $confFile -Force
+    Say '+ tunnel removed'
+    return
+  }
+
+  $hub = ''; $name = ''; $port = '6768'; $sshPort = '22'
+  for ($i = 0; $i -lt $words.Count; $i++) {
+    $w = $words[$i]
+    if ($w -eq '--port') { $i++; $port = $words[$i] }
+    elseif ($w -eq '--ssh-port') { $i++; $sshPort = $words[$i] }
+    elseif ($w.StartsWith('-')) { Show-Usage }
+    elseif (-not $hub) { $hub = $w }
+    elseif (-not $name) { $name = $w }
+    else { Show-Usage }
+  }
+  if (-not $hub) { Show-Usage }
+  if ($hub -notmatch '\A[A-Za-z0-9_][A-Za-z0-9@._-]*\z') { Stop-Here 'hub must look like user@host' }
+  if ("$port" -notmatch '\A[0-9]{1,5}\z') { Stop-Here '--port must be a number' }
+  if ("$sshPort" -notmatch '\A[0-9]{1,5}\z') { Stop-Here '--ssh-port must be a number' }
+  if (-not $name) { $name = $env:COMPUTERNAME }
+  # The name goes through the hub's shell inside single quotes.
+  $name = ($name -replace '[''"\\`$\r\n]', '').Trim()
+  if ($name.Length -gt 60) { $name = $name.Substring(0, 60) }
+  if (-not $name) { Stop-Here 'give this computer a name' }
+
+  if (-not $orca) { Stop-Here "orca is not on this computer's PATH. In Orca: Settings -> CLI, or install it from https://orca.dev" }
+  if ((Invoke-Program $orca @('status', '--json')).Out -notmatch '"reachable":\s*true') { Stop-Here 'Orca is not running here. Open it, then run this again.' }
+  $tcp = New-Object Net.Sockets.TcpClient
+  try { $tcp.Connect('127.0.0.1', [int]$port) } catch { Stop-Here "nothing listens on port $port here. Find Orca's port in Settings -> Remote Orca Servers, then add --port <port>." } finally { $tcp.Close() }
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+  # 1. Sign in to the hub without a password: the key that works already, else one made here for this.
+  $key = ''; $mark = ''
+  $try = Invoke-Hub $hub (Get-SshOptions '' $sshPort) 'echo scinco-ok'
+  if ($try.Out -notmatch 'scinco-ok' -and (Test-Path -LiteralPath $keyFile)) {
+    $key = $keyFile
+    $try = Invoke-Hub $hub (Get-SshOptions $key $sshPort) 'echo scinco-ok'
+  }
+  if ($try.Out -notmatch 'scinco-ok') {
+    $why = $try.Err.Trim()
+    if ($why -match 'IDENTIFICATION HAS CHANGED') { Stop-Here "ssh says that $hub is not the computer it knew (its host key changed). If you reinstalled the hub: ssh-keygen -R $($hub -replace '^.*@', ''), then run this again." }
+    if ($why -match 'resolve hostname|timed out|refused|unreachable|No route|not known') { Stop-Here "cannot reach ${hub}: $why" }
+    if ($why -notmatch 'Permission denied|Host key verification failed') { Stop-Here "ssh $hub does not work, or its shell is not one of macOS or Linux: $why" }
+    $key = $keyFile
+    $keygen = Join-Path (Split-Path $ssh) 'ssh-keygen.exe'
+    if (-not (Test-Path -LiteralPath $keygen)) { $keygen = "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe" }
+    if (-not (Test-Path -LiteralPath $key)) {
+      New-Item -ItemType Directory -Force -Path (Split-Path $key) | Out-Null
+      $made = Invoke-Program $keygen @('-q', '-t', 'ed25519', '-N', '', '-C', ('scinco-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)), '-f', $key)
+      if ($made.Code -ne 0) { Stop-Here "ssh-keygen failed: $($made.Err.Trim())" }
+    }
+    $public = [IO.File]::ReadAllText("$key.pub").Trim()
+    if ($public -notmatch '\Assh-ed25519 [A-Za-z0-9+/=]+ scinco-[0-9a-f]{12}\z') { Stop-Here "$key.pub was not made by this script. Move it away, then run this again." }
+    Say "This computer has no key for $hub yet. ssh now asks for the password of $hub, once"
+    Say '(the first time it also shows the fingerprint of the hub: compare it, then type yes):'
+    $o = @('-o', 'ConnectTimeout=15'); if ($sshPort -ne '22') { $o += '-p', $sshPort }
+    # No double quotes in here: 5.1 would drop them.
+    & $ssh @o $hub "umask 077; mkdir -p ~/.ssh; printf '\n%s\n' '$public' >> ~/.ssh/authorized_keys"
+    if ((Invoke-Hub $hub (Get-SshOptions $key $sshPort) 'echo scinco-ok').Out -notmatch 'scinco-ok') {
+      Stop-Here "that did not work. If $hub takes no passwords, add this line to ~/.ssh/authorized_keys there, then run this again:`n$public"
+    }
+    Say "+ key saved on $hub"
+  }
+  if ($key) { $mark = ([IO.File]::ReadAllText("$key.pub").Trim() -split ' ')[-1] }
+  $o = Get-SshOptions $key $sshPort
+  if ((Invoke-Hub $hub $o 'command -v orca').Code -ne 0) { Stop-Here "orca was not found on $hub" }
+  Say "+ Orca here, Orca on $hub"
+
+  # 2. Running it again (a new name, a new hub) starts clean.
+  $oldEnv = Read-Conf 'env'; $oldHub = Read-Conf 'hub'; $oldDevice = Read-Conf 'device'
+  $hport = if ($oldHub -eq $hub) { Read-Conf 'hport' } else { '' }
+  Stop-Tunnel
+  if ($oldEnv) { [void](Invoke-Hub $oldHub (Get-SshOptions (Read-Conf 'key') (Read-Conf 'sshport')) "orca environment rm --environment '$oldEnv' >/dev/null 2>&1") }
+  if ($oldDevice) { [void](Invoke-Program $orca @('pair', 'revoke', $oldDevice)) }
+
+  # 3. A free port on the hub's loopback for this computer: ask ssh itself, it fails when the port is taken.
+  function Test-HubPort([string]$P) { (Invoke-Program $ssh ($o + @('-o', 'ExitOnForwardFailure=yes', '-R', "127.0.0.1:${P}:127.0.0.1:$port", $hub, 'true'))).Code -eq 0 }
+  if (-not $hport -or -not (Test-HubPort $hport)) {
+    $hport = ''
+    $sum = 0; foreach ($b in $utf8.GetBytes($name)) { $sum = ($sum * 31 + $b) % 300 }
+    foreach ($n in 0..9) { if (Test-HubPort (47600 + $sum + $n)) { $hport = [string](47600 + $sum + $n); break } }
+    if (-not $hport) { Stop-Here "$hub does not allow the tunnel (AllowTcpForwarding in its sshd_config?)" }
+  }
+
+  # 4. The tunnel: a task that starts at sign-in, has no window and starts ssh again when it ends.
+  $conf = "hub=$hub`nname=$name`nhport=$hport`nsshport=$sshPort`n"
+  if ($key) { $conf += "key=$key`nkeymark=$mark`n" }
+  [IO.File]::WriteAllText($confFile, $conf, $utf8)
+  # The same code as cli/win-hidden.js (a test compares them).
+  [IO.File]::WriteAllText($guard, @'
+var shell = new ActiveXObject('WScript.Shell'), env = shell.Environment('PROCESS'), line = [], i, m;
+for (i = 1; i < WScript.Arguments.length; i++) {
+  m = line.length ? null : /^([A-Z_]+)=([\s\S]*)$/.exec(WScript.Arguments(i));
+  if (m) env(m[1]) = m[2];
+  else line.push('"' + WScript.Arguments(i) + '"');
+}
+while (shell.Run(line.join(' '), 0, true) !== 0) WScript.Sleep(1000 * WScript.Arguments(0));
+'@, $utf8)
+  $tunnel = @($ssh, '-N', '-T') + $o + @('-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-R', "127.0.0.1:${hport}:127.0.0.1:$port", $hub)
+  $line = (@('//B', '//Nologo', '//E:JScript', $guard, '15') + $tunnel | ForEach-Object { "`"$_`"" }) -join ' '
+  $wscript = "$env:SystemRoot\System32\wscript.exe"
+  try {
+    if ($env:SCINCO_NO_SERVICE) { throw 'SCINCO_NO_SERVICE' }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    Register-ScheduledTask -TaskName $task -Description 'Scinco (https://scinco.dev): SSH tunnel to the hub. Remove it with add-pc.ps1 --remove' `
+      -Action (New-ScheduledTaskAction -Execute $wscript -Argument $line) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) `
+      -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) `
+      -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew) -Force | Out-Null
+    Start-ScheduledTask -TaskName $task
+  } catch {
+    Start-Process -FilePath $wscript -ArgumentList $line -WindowStyle Hidden
+    Say "! no sign-in task ($($_.Exception.Message.Trim())): the tunnel runs until this computer restarts"
+  }
+  $up = $false
+  foreach ($n in 1..10) {
+    if ((Invoke-Hub $hub $o "bash -c '(exec 3<>/dev/tcp/127.0.0.1/$hport) 2>/dev/null'").Code -eq 0) { $up = $true; break }
+    Start-Sleep 1
+  }
+  if (-not $up) { Stop-Here "the tunnel did not come up. Try: $($tunnel -join ' ')" }
+  Say "+ tunnel: $hub 127.0.0.1:$hport -> here 127.0.0.1:$port"
+
+  # 5. A pairing link from the Orca here, saved in the hub's Orca. Desktop control stays off.
+  $offer = Invoke-Program $orca @('pair', '--address', "127.0.0.1:$hport", '--json')
+  $link = if ($offer.Out -match '"pairingUrl":\s*("(?:[^"\\]|\\.)*")') { ConvertFrom-Json "[$($Matches[1])]" | Select-Object -First 1 }
+  $device = if ($offer.Out -match '"deviceId":\s*"([A-Za-z0-9_-]+)"') { $Matches[1] }
+  if (-not $link -or $link -match '[''\s]') { Stop-Here "Orca here gave no pairing link: orca pair --address 127.0.0.1:$hport  (or update Orca, then run this again)" }
+  Add-Conf "device=$device"
+  $added = Invoke-Hub $hub $o "link='$link'`norca environment add --name '$name' --pairing-code `"`$link`" --json 2>&1"
+  # The first id that is an environment's (the reply's own id is "local").
+  $envId = if ($added.Out -match '"id":\s*"([0-9a-f-]{36})"') { $Matches[1] }
+  if (-not $envId -or $added.Out -match '"ok":\s*false') {
+    $message = if ($added.Out -match '"message":\s*"([^"]*)"') { $Matches[1] } else { $added.Err.Trim() }
+    Stop-Here "the hub did not save it: $message"
+  }
+  Add-Conf "env=$envId"
+  if ((Invoke-Hub $hub $o "orca bot list --environment '$envId' --json").Out -notmatch '"ok":\s*true') {
+    Stop-Here "the hub saved it but cannot reach the Orca here yet. Check that port $port is Orca's, then run this again."
+  }
+  Say "+ $name is on the hub. It shows up on the glasses under PC within half a minute."
+}
+try { Add-ScincoPc @args } catch {
+  # The reason is already on the screen: no PowerShell error block after it, but a failing exit code.
+  $how = [Environment]::GetCommandLineArgs()
+  if ($_.Exception.Message -ne 'This computer was not added.' -or $how -match '^[-/]f(ile)?$') { throw }
+  if (($how -match '^[-/]c(ommand)?$') -and -not ($how -match '^[-/]noe')) { exit 1 }
+  $global:LASTEXITCODE = 1
+}
+} @args

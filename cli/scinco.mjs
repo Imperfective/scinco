@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scinco: sets up and runs the Scinco bridge on this PC (macOS, Linux), on top of Orca.
+// scinco: sets up and runs the Scinco bridge on this PC (macOS, Linux, Windows), on top of Orca.
 //
 //   scinco setup        checks Orca, gets cloudflared, sets up voice (faster-whisper), makes the
 //                           default bot, installs the user services, prints a pairing code
@@ -10,19 +10,24 @@
 //   scinco url          the PC address and URLs only
 //   scinco logs         recent bridge and tunnel logs
 //   scinco start|stop|restart
+//   scinco update       installs the newest version (the install line again, with your settings kept)
+//   scinco add-pc       on a hub: prints the line to paste on another PC, for each OS
 //   scinco run          bridge + tunnel in the foreground (no service manager, e.g. containers)
 //   scinco uninstall [--purge]
 //
 // Everything stays on this PC: config and paired devices in ~/.config/scinco (0700), the bots'
-// folders in ~/Scinco, the app, cloudflared and the voice model in ~/.local/share/scinco.
+// folders in ~/Scinco, the app, cloudflared and the voice model in ~/.local/share/scinco. Windows has the same
+// folders under %USERPROFILE%; what else is different there is in windows.mjs.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, createWriteStream, readdirSync } from 'node:fs'
 import { request } from 'node:http'
-import { homedir, platform, arch } from 'node:os'
+import { homedir, platform, arch, userInfo } from 'node:os'
+import { connect } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { addPcLines, ownAddress, SITE } from './add-pc.mjs'
 
 const HOME = homedir()
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -34,11 +39,13 @@ const ENV_FILE = join(CONF, 'bridge.env')
 const BOTS_ROOT = process.env.SCINCO_BOTS ?? join(HOME, 'Scinco')
 const OS = platform()
 const IS_MAC = OS === 'darwin'
-const PORT = 8790
-const METRICS = '127.0.0.1:20249'
+const IS_WIN = OS === 'win32'
+const win = IS_WIN ? await import('./windows.mjs') : null
+const PORT = Number(process.env.SCINCO_PORT ?? 8790)
+const METRICS = `127.0.0.1:${process.env.SCINCO_METRICS_PORT ?? 20249}`
 const LABEL = 'app.scinco'
 
-const LANG = process.env.SCINCO_LANG ?? (/^ko/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '') || macKorean() ? 'ko' : 'en')
+const LANG = process.env.SCINCO_LANG ?? (/^ko/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '') || macKorean() || win?.korean() ? 'ko' : 'en')
 const T = (ko, en) => (LANG === 'ko' ? ko : en)
 
 function macKorean() {
@@ -81,18 +88,22 @@ function writeEnv(env) {
 // ---------- Orca ----------
 
 function findOrca() {
+  if (win) return win.findOrca()
   const cands = [process.env.ORCA_BIN, which('orca'), join(HOME, '.orca', 'cli', 'bin', 'orca'), '/Applications/Orca.app/Contents/Resources/bin/orca'].filter(Boolean)
   return cands.find((c) => existsSync(c)) ?? null
 }
 
 function which(cmd) {
-  const r = spawnSync(IS_MAC || OS === 'linux' ? 'sh' : 'cmd', ['-c', `command -v ${cmd}`], { encoding: 'utf8' })
+  if (win) return win.which(cmd)
+  const r = spawnSync('sh', ['-c', `command -v ${cmd}`], { encoding: 'utf8' })
   const p = r.stdout?.trim()
   return r.status === 0 && p ? p : null
 }
 
+const runOrca = (orca, args, timeout) => (win ? win.runSync : spawnSync)(orca, [...args, '--json'], { encoding: 'utf8', timeout })
+
 function orcaJson(orca, args, timeout = 30_000) {
-  const r = spawnSync(orca, [...args, '--json'], { encoding: 'utf8', timeout })
+  const r = runOrca(orca, args, timeout)
   try {
     return JSON.parse(r.stdout)
   } catch {
@@ -136,7 +147,7 @@ async function download(url, to) {
 }
 
 async function ensureCloudflared() {
-  const own = join(DATA, 'bin', 'cloudflared')
+  const own = join(DATA, 'bin', IS_WIN ? 'cloudflared.exe' : 'cloudflared')
   if (existsSync(own)) return ok(`cloudflared: ${own}`), own
   const sys = which('cloudflared')
   if (sys) return ok(`cloudflared: ${sys}`), sys
@@ -150,6 +161,9 @@ async function ensureCloudflared() {
     await download(`${base}cloudflared-darwin-${a}.tgz`, tgz)
     execFileSync('tar', ['-xzf', tgz, '-C', join(DATA, 'bin')])
     rmSync(tgz)
+  } else if (IS_WIN) {
+    // There is no ARM build; Windows on ARM runs the 64-bit one.
+    await download(`${base}cloudflared-windows-amd64.exe`, own)
   } else {
     await download(`${base}cloudflared-linux-${a}`, own)
   }
@@ -160,17 +174,20 @@ async function ensureCloudflared() {
 
 // ---------- voice (faster-whisper) ----------
 
+const venvPython = () => (IS_WIN ? join(DATA, 'stt-venv', 'Scripts', 'python.exe') : join(DATA, 'stt-venv', 'bin', 'python'))
+
 function ensureVoice(skip) {
   if (skip) return warn(T('음성 입력 건너뜀 (--no-voice)', 'voice input skipped (--no-voice)')), null
   const venv = join(DATA, 'stt-venv')
-  const py = join(venv, 'bin', 'python')
+  const py = venvPython()
   const has = () => spawnSync(py, ['-c', 'import faster_whisper, qrcode'], { stdio: 'ignore' }).status === 0
   if (existsSync(py) && has()) return ok(T('음성 인식 (faster-whisper) 준비됨', 'speech-to-text (faster-whisper) ready')), py
-  const sysPy = which('python3')
-  if (!sysPy) return warn(T('python3 가 없어 음성 입력은 꺼 둡니다 (나중에 python3 설치 후 scinco setup).', 'no python3: voice input is off (install python3 and run scinco setup again).')), null
+  const sysPy = win ? win.findPython() : [which('python3')].filter(Boolean)
+  if (win && !sysPy) return warn(T('Python 이 없어 음성 입력은 꺼 둡니다. 켜려면: https://python.org 에서 Python 3 을 설치하고 새 터미널에서 scinco setup.', 'no Python: voice input is off. To turn it on, install Python 3 from https://python.org and run scinco setup in a new terminal.')), null
+  if (!sysPy.length) return warn(T('python3 가 없어 음성 입력은 꺼 둡니다 (나중에 python3 설치 후 scinco setup).', 'no python3: voice input is off (install python3 and run scinco setup again).')), null
   console.log(T('  … 음성 인식 설치 중 (faster-whisper, 몇 분 걸릴 수 있어요)', '  … installing speech-to-text (faster-whisper, may take a few minutes)'))
-  let r = spawnSync(sysPy, ['-m', 'venv', venv], { stdio: 'inherit' })
-  if (r.status !== 0) return warn(T('python venv 를 만들 수 없어요 (Debian/Ubuntu: sudo apt install python3-venv). 음성 입력은 꺼 둡니다.', 'could not create a python venv (Debian/Ubuntu: sudo apt install python3-venv). Voice input is off.')), null
+  let r = spawnSync(sysPy[0], [...sysPy.slice(1), '-m', 'venv', venv], { stdio: 'inherit' })
+  if (r.status !== 0) return warn(T(`python venv 를 만들 수 없어요${IS_WIN ? '' : ' (Debian/Ubuntu: sudo apt install python3-venv)'}. 음성 입력은 꺼 둡니다.`, `could not create a python venv${IS_WIN ? '' : ' (Debian/Ubuntu: sudo apt install python3-venv)'}. Voice input is off.`)), null
   r = spawnSync(py, ['-m', 'pip', 'install', '--quiet', '--upgrade', 'pip', 'faster-whisper', 'qrcode'], { stdio: 'inherit' })
   if (r.status !== 0 || !has()) return warn(T('faster-whisper 설치 실패: 음성 입력은 꺼 둡니다.', 'faster-whisper failed to install: voice input is off.')), null
   ok(T('음성 인식 설치됨 (모델은 처음 쓸 때 받아요)', 'speech-to-text installed (the model downloads on first use)'))
@@ -200,7 +217,7 @@ function ensureDefaultBot(orca, name, purpose, tag = '') {
   }
   const notes = join(home, 'NOTES.md')
   if (!existsSync(notes)) writeFileSync(notes, T(`# ${name} 메모\n\n- ${new Date().toISOString().slice(0, 10)}: scinco setup 으로 만듦.\n`, `# ${name} notes\n\n- ${new Date().toISOString().slice(0, 10)}: made by scinco setup.\n`))
-  const r = spawnSync(orca, ['repo', 'add', '--path', home, '--kind', 'folder', '--json'], { encoding: 'utf8', timeout: 60_000 })
+  const r = runOrca(orca, ['repo', 'add', '--path', home, '--kind', 'folder'], 60_000)
   if (r.status !== 0 && !/already|exists|duplicate/i.test(r.stdout + r.stderr)) warn(`orca repo add: ${(r.stdout + r.stderr).slice(0, 200)}`)
   ok(T(`기본 봇 "${name}": ${home}`, `default bot "${name}": ${home}`))
   return home
@@ -210,6 +227,7 @@ function ensureDefaultBot(orca, name, purpose, tag = '') {
 
 function wrappers(node, cloudflared) {
   mkdirSync(DATA, { recursive: true })
+  if (IS_WIN) return null // windows.mjs starts the programs itself, with the settings in bridge.env
   const bridge = join(DATA, 'run-bridge.sh')
   writeFileSync(bridge, `#!/bin/sh
 # Scinco bridge (written by scinco setup)
@@ -234,7 +252,46 @@ function systemdOk() {
   return OS === 'linux' && spawnSync('systemctl', ['--user', 'show-environment'], { stdio: 'ignore' }).status === 0
 }
 
+/** Windows: how one service is started (by its sign-in task, and by `scinco run`). */
+function windowsService(name, env, stdio) {
+  if (name === 'bridge') {
+    return win.start(process.execPath, [join(APP, 'bridge', 'src', 'main.ts')], {
+      cwd: CONF, env: { ...process.env, ...env, SCINCO_SUPERVISED: '1' }, stdio: ['ignore', ...stdio, 'ipc'],
+    })
+  }
+  const log = join(CONF, 'cloudflared.log')
+  writeFileSync(log, '')
+  return win.start(env.CLOUDFLARED_BIN || 'cloudflared', ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${env.BRIDGE_PORT}`, '--metrics', env.TUNNEL_METRICS, '--logfile', log], { cwd: CONF, stdio: ['ignore', ...stdio] })
+}
+const WIN_RESTART_MS = { bridge: 3000, tunnel: 5000 }
+
+/** The hidden `scinco service <name>` command that the sign-in tasks run. */
+function service(name) {
+  const env = readEnv()
+  if (!win || !win.SERVICES.includes(name) || !env) process.exit(2)
+  win.serve(CONF, name, { start: (out) => windowsService(name, readEnv() ?? env, [out, out]), restartMs: WIN_RESTART_MS[name], log: join(CONF, `${name}.log`) })
+}
+
+async function installWindowsServices(withTunnel) {
+  for (const name of win.SERVICES) await win.stopService(CONF, name)
+  if (!withTunnel) win.removeTask(CONF, 'tunnel')
+  rmSync(join(CONF, 'tunnel.json'), { force: true }) // the address of the tunnel that just ended
+  const env = { SCINCO_CONFIG: CONF, SCINCO_DATA: DATA, SCINCO_LANG: LANG }
+  for (const name of withTunnel ? win.SERVICES : ['bridge']) {
+    const err = win.installTask(CONF, name, { node: process.execPath, cli: join(APP, 'cli', 'scinco.mjs'), env })
+    if (err) return warn(T(`작업 스케줄러에 등록하지 못했어요 (${err}). \`scinco run\` 으로 직접 실행하세요.`, `Task Scheduler refused (${err}). Run \`scinco run\` yourself.`)), false
+    if (!(await win.startService(CONF, name))) {
+      return warn(win.scriptHostOff()
+        ? T('이 PC 는 Windows Script Host 가 꺼져 있어 서비스를 시작할 수 없어요. `scinco run` 으로 직접 실행하세요.', 'Windows Script Host is turned off on this PC, so the service cannot start. Run `scinco run` yourself.')
+        : T(`"${win.taskName(CONF, name)}" 작업이 시작되지 않았어요. scinco logs 를 보거나 \`scinco run\` 으로 직접 실행하세요.`, `The task "${win.taskName(CONF, name)}" did not start. See scinco logs, or run \`scinco run\` yourself.`)), false
+    }
+  }
+  ok(T('작업 스케줄러에 등록됨 (로그인하면 자동 시작)', 'sign-in tasks installed (Task Scheduler, start when you sign in)'))
+  return true
+}
+
 function installServices(w, withTunnel) {
+  if (IS_WIN) return installWindowsServices(withTunnel)
   if (IS_MAC) {
     const dir = join(HOME, 'Library', 'LaunchAgents')
     mkdirSync(dir, { recursive: true })
@@ -301,7 +358,14 @@ WantedBy=default.target
   return true
 }
 
-function serviceCtl(verb) {
+async function serviceCtl(verb) {
+  if (IS_WIN) {
+    if (verb !== 'start') for (const name of win.SERVICES) await win.stopService(CONF, name)
+    if (verb === 'stop') return
+    if (!win.hasTask(CONF, 'bridge')) die(T('아직 설정 전이에요: scinco setup', 'Not set up yet: scinco setup'))
+    for (const name of win.SERVICES) if (win.hasTask(CONF, name) && !(await win.startService(CONF, name))) die(T(`${name} 이 시작되지 않았어요: scinco logs`, `${name} did not start: scinco logs`))
+    return
+  }
   if (IS_MAC) {
     const uid = process.getuid()
     for (const name of ['bridge', 'tunnel']) {
@@ -383,7 +447,7 @@ function address() {
 
 /** The QR is a convenience: without the voice install there is no qrcode module, so say how to get it in one line, never a Traceback. */
 function printQr(text) {
-  const py = join(DATA, 'stt-venv', 'bin', 'python')
+  const py = venvPython()
   const tries = [
     [py, ['-c', 'import qrcode; q=qrcode.QRCode(border=1); q.add_data(__import__("sys").argv[1]); q.print_ascii(invert=True)', text]],
     ['qrencode', ['-t', 'ANSIUTF8', '-m', '1', text]],
@@ -392,6 +456,7 @@ function printQr(text) {
     const r = spawnSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })
     if (r.status === 0 && r.stdout) return void process.stdout.write(r.stdout)
   }
+  if (IS_WIN) return void console.log(T('(QR 은 생략했어요: 음성 인식을 설치하면 QR 도 나와요: Python 3 설치 후 scinco setup)', '(QR skipped: it comes with voice input: install Python 3, then run scinco setup)'))
   const install = IS_MAC ? 'brew install qrencode' : 'sudo apt install qrencode'
   console.log(T(`(QR 은 생략했어요: qrcode 모듈이 없어요. QR 도 보려면: ${install})`, `(QR skipped: no qrcode module. To see it too: ${install})`))
 }
@@ -421,11 +486,12 @@ async function setup(args) {
   console.log(bold(T(`${EDITION.appName} 설치`, `${EDITION.appName} setup`)))
   const old = readEnv()
   if (old && old.BRIDGE_PUBLIC !== '1') die(T(`${ENV_FILE} 에 다른 설정이 있어요. 건드리지 않고 멈춥니다.`, `${ENV_FILE} belongs to another setup. Stopping without touching it.`))
-  if (OS !== 'linux' && !IS_MAC) die(T('지금은 macOS 와 Linux 만 지원해요.', 'Only macOS and Linux are supported for now.'))
+  if (OS !== 'linux' && !IS_MAC && !IS_WIN) die(T('지금은 macOS, Linux, Windows 만 지원해요.', 'Only macOS, Linux and Windows are supported for now.'))
   const node = checkNode()
   const orca = checkOrca()
   mkdirSync(CONF, { recursive: true, mode: 0o700 })
   chmodSync(CONF, 0o700)
+  if (win && !win.privateFolder(CONF)) warn(T(`${CONF} 의 접근 권한을 좁히지 못했어요.`, `could not restrict access to ${CONF}.`))
   mkdirSync(DATA, { recursive: true })
   const ownUrl = args.find((a) => a.startsWith('--url='))?.slice(6) ?? old?.BRIDGE_PUBLIC_URL ?? ''
   const cloudflared = ownUrl ? null : await ensureCloudflared()
@@ -441,7 +507,8 @@ async function setup(args) {
     BRIDGE_ADAPTER: 'orca',
     BRIDGE_HOST: '127.0.0.1',
     BRIDGE_PORT: String(PORT),
-    BRIDGE_ADMIN_SOCKET: join(CONF, 'admin.sock'),
+    // Windows: a pipe whose name only this (private) file knows.
+    BRIDGE_ADMIN_SOCKET: win ? old?.BRIDGE_ADMIN_SOCKET || `\\\\.\\pipe\\scinco-admin-${randomBytes(16).toString('hex')}` : join(CONF, 'admin.sock'),
     BRIDGE_STATE_DIR: CONF,
     BRIDGE_STATE_FILE: join(CONF, 'turns.json'),
     BRIDGE_CORS_ORIGIN: '*',
@@ -459,13 +526,14 @@ async function setup(args) {
     TUNNEL_LOG: join(CONF, 'cloudflared.log'),
     BRIDGE_PUBLIC_URL: ownUrl,
     RELAY_URL: relay,
+    ...(win && cloudflared ? { CLOUDFLARED_BIN: cloudflared } : {}),
     ...(shared ? { BRIDGE_SHARED_ORCA: '1', BOT_RUN_TAG: 'scinco-main' } : {}),
     ...(py ? { BRIDGE_STT_PYTHON: py, BRIDGE_STT_MODEL: old?.BRIDGE_STT_MODEL || 'small', BRIDGE_STT_MODEL_DIR: join(DATA, 'models'), STT_LANGUAGE: LANG } : {}),
   }
   writeEnv(env)
-  ok(T(`설정: ${ENV_FILE} (600)`, `settings: ${ENV_FILE} (600)`))
+  ok(T(`설정: ${ENV_FILE}${IS_WIN ? '' : ' (600)'}`, `settings: ${ENV_FILE}${IS_WIN ? '' : ' (600)'}`))
   const w = wrappers(node, cloudflared ?? 'cloudflared')
-  const services = !args.includes('--no-service') && installServices(w, !ownUrl)
+  const services = !args.includes('--no-service') && (await installServices(w, !ownUrl))
   if (!services) {
     console.log(T('\n서비스 없이 끝났어요. 실행: scinco run  (그다음 다른 터미널에서 scinco pair)', '\nDone without services. Run: scinco run  (then, in another terminal: scinco pair)'))
     return
@@ -494,6 +562,12 @@ async function status() {
     for (const u of UNITS) {
       const s = spawnSync('systemctl', ['--user', 'is-active', `${u}.service`], { encoding: 'utf8' }).stdout.trim()
       console.log(`${u}: ${s}`)
+    }
+  }
+  if (win) {
+    for (const name of win.SERVICES) {
+      const s = await win.control(CONF, name, 'status')
+      if (s || win.hasTask(CONF, name)) console.log(`${win.taskName(CONF, name)}: ${s ? (s.running ? 'running' : 'restarting') : 'stopped'}`)
     }
   }
   const t = tunnelState()
@@ -535,7 +609,7 @@ function run() {
   const children = []
   const keep = (name, script) => {
     const start = () => {
-      const p = spawn('/bin/sh', [script], { stdio: ['ignore', 'inherit', 'inherit'] })
+      const p = win ? windowsService(name, env, ['inherit', 'inherit']) : spawn('/bin/sh', [script], { stdio: ['ignore', 'inherit', 'inherit'] })
       children.push(p)
       p.on('exit', (code) => {
         if (stopping) return
@@ -550,14 +624,20 @@ function run() {
   if (!env.BRIDGE_PUBLIC_URL) keep('tunnel', join(DATA, 'run-tunnel.sh'))
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
     stopping = true
+    if (win) return void Promise.all(children.map((c) => win.stopChild(c))).then(() => process.exit(0))
     for (const c of children) c.kill('SIGTERM')
     setTimeout(() => process.exit(0), 500)
   })
 }
 
-function uninstall(args) {
+async function uninstall(args) {
   const purge = args.includes('--purge')
-  if (IS_MAC) {
+  if (IS_WIN) {
+    for (const name of win.SERVICES) {
+      await win.stopService(CONF, name)
+      win.removeTask(CONF, name)
+    }
+  } else if (IS_MAC) {
     serviceCtl('stop')
     for (const n of ['bridge', 'tunnel']) rmSync(join(HOME, 'Library', 'LaunchAgents', `${LABEL}.${n}.plist`), { force: true })
   } else if (systemdOk()) {
@@ -566,7 +646,13 @@ function uninstall(args) {
     spawnSync('systemctl', ['--user', 'daemon-reload'])
   }
   rmSync(join(HOME, '.local', 'bin', CLI), { force: true })
-  rmSync(DATA, { recursive: true, force: true })
+  if (win) {
+    const bin = join(HOME, '.local', 'bin')
+    rmSync(join(bin, `${CLI}.cmd`), { force: true })
+    // Only what the installer added, and only when no other program's commands are in that folder.
+    if (existsSync(join(DATA, 'path-added')) && win.emptyFolder(bin)) win.userPath('remove', bin)
+    if (!win.removeFolder(DATA)) warn(T(`일부 파일이 사용 중이라 남았어요: ${DATA}`, `some files are still in use and stayed: ${DATA}`))
+  } else rmSync(DATA, { recursive: true, force: true })
   ok(T('서비스, 앱, cloudflared, 음성 모델을 지웠어요.', 'removed the services, the app, cloudflared and the voice model.'))
   if (purge) {
     // Everything this tool wrote; other files there (e.g. a deploy token) are left alone.
@@ -576,6 +662,49 @@ function uninstall(args) {
     console.log(T(`남겨 둔 것: ${CONF} (설정·연결된 기기, --purge 로 지움)`, `kept: ${CONF} (settings, paired devices; --purge removes it)`))
   }
   console.log(T(`봇 폴더는 그대로 둡니다: ${BOTS_ROOT} (Orca 에서 숨기거나 직접 지우세요).`, `bot folders are kept: ${BOTS_ROOT} (hide them in Orca or delete them yourself).`))
+}
+
+/** The installer's (hidden) step: ~/.local/bin on the user's PATH, remembered so that uninstall can undo it. */
+function addToPath() {
+  const r = win.userPath('add', join(HOME, '.local', 'bin'))
+  if (r === 'changed') writeFileSync(join(DATA, 'path-added'), '')
+  return r !== 'failed'
+}
+
+/** The install line again. Voice stays off when it was off. */
+function update(args) {
+  const env = readEnv()
+  if (env && !env.BRIDGE_STT_PYTHON && !args.includes('--no-voice')) args = [...args, '--no-voice']
+  const r = IS_WIN
+    ? spawnSync(win.POWERSHELL, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `& ([scriptblock]::Create((irm ${SITE}/install.ps1))) @($env:SCINCO_UPDATE_ARGS -split '\\|')`], { stdio: 'inherit', env: { ...process.env, SCINCO_UPDATE_ARGS: args.join('|') } })
+    : spawnSync('sh', ['-c', `curl -fsSL ${SITE}/install.sh | sh -s -- "$@"`, 'sh', ...args], { stdio: 'inherit' })
+  process.exit(r.status ?? 1)
+}
+
+// ---------- adding a PC to this hub ----------
+
+const listens = (port) => new Promise((r) => {
+  const s = connect(port, '127.0.0.1', () => (s.destroy(), r(true)))
+  s.on('error', () => r(false))
+  s.setTimeout(2000, () => (s.destroy(), r(false)))
+})
+
+async function addPc(args) {
+  if (IS_WIN) die(T('Windows PC 는 아직 허브가 될 수 없어요 (허브는 macOS 나 Linux).\n  대신 다른 PC 에도 Scinco 를 설치하고 폰의 PC 목록 아래 "PC 추가" 에 주소와 코드를 넣으세요: 허브가 필요 없어요.', 'A Windows PC cannot be a hub yet (a hub is macOS or Linux).\n  Instead, install Scinco on the other PC too and add it on the phone under "Add PC" with its address and code: no hub needed.'))
+  const opt = (n) => args.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3) ?? ''
+  const own = ownAddress()
+  const given = opt('host')
+  const port = Number(opt('ssh-port')) || (given ? 22 : own.port)
+  const hub = given ? (given.includes('@') ? given : `${userInfo().username}@${given}`) : own.host && `${userInfo().username}@${own.host}`
+  const lines = hub && addPcLines(hub, opt('name'), port)
+  if (!lines) die(T('이 PC 의 주소를 알 수 없어요: scinco add-pc --host=<사용자>@<주소>', 'No usable address for this PC: scinco add-pc --host=<user>@<address>'))
+  if (!findOrca()) warn(T('이 PC 에서 Orca CLI 를 찾지 못했어요: https://orca.dev', 'Orca CLI not found on this PC: https://orca.dev'))
+  if (!(await listens(port))) warn(IS_MAC
+    ? T('이 Mac 은 SSH 로그인을 받지 않아요. 시스템 설정 → 일반 → 공유 → 원격 로그인을 켜세요.', 'This Mac takes no SSH logins. Turn on System Settings → General → Sharing → Remote Login.')
+    : T(`이 PC 는 포트 ${port} 에서 SSH 를 받지 않아요 (Debian/Ubuntu: sudo apt install openssh-server).`, `Nothing answers SSH on port ${port} here (Debian/Ubuntu: sudo apt install openssh-server).`))
+  console.log(T(`\n붙일 PC 에서 Orca 를 켜 두고 한 줄을 붙여 넣으세요 (비밀 값은 들어 있지 않아요).`, `\nOn the PC to add, keep Orca open and paste one line (it holds no secret).`))
+  console.log(`\n${bold('macOS, Linux')}\n${lines.posix}\n\n${bold(T('Windows (PowerShell 이나 명령 프롬프트)', 'Windows (PowerShell or Command Prompt)'))}\n${lines.windows}\n`)
+  console.log(T(`그 PC 가 이 허브를 다른 주소로 찾는다면: scinco add-pc --host=<사용자>@<주소>\n되돌리기: 그 PC 에서 같은 줄의 ${hub} 자리에 --remove`, `If that PC reaches this hub at another address: scinco add-pc --host=<user>@<address>\nTo undo it: the same line on that PC with --remove in place of ${hub}`))
 }
 
 /** Continuity (docs/design/continuity.md): the bridge's own CLI with the bridge's settings. */
@@ -601,6 +730,8 @@ function help() {
   pair                     ${T('새 6자리 연결 코드', 'a new 6-digit pairing code')}
   status | url | devices | revoke <id> | logs
   start | stop | restart | run
+  update                   ${T('새 버전 설치 (설정은 그대로)', 'install the newest version (settings are kept)')}
+  add-pc [--host=<user@address>] [--name=<PC>]   ${T('이 PC(허브)에 다른 PC 를 붙이는 한 줄을 보여 줌', 'the line that puts another PC on this hub')}
   memory connect | status | sync | cat <file>   ${T('기록 이어가기 (내 GitHub 의 암호화된 비공개 저장소)', 'Continuity (your own encrypted private GitHub repo)')}
   restore --repo=<owner/name>   ${T('다른 PC 의 봇과 세션을 이 PC 로', 'bring bots and sessions from another PC')}
   uninstall [--purge]`)
@@ -625,9 +756,13 @@ try {
       break
     }
     case 'logs': logs(); break
-    case 'start': case 'stop': case 'restart': serviceCtl(cmd); break
+    case 'start': case 'stop': case 'restart': await serviceCtl(cmd); break
+    case 'service': service(rest[0]); break
+    case 'path': if (win) process.exitCode = addToPath() ? 0 : 1; break
+    case 'update': update(rest); break
+    case 'add-pc': await addPc(rest); break
     case 'run': run(); break
-    case 'uninstall': uninstall(rest); break
+    case 'uninstall': await uninstall(rest); break
     case 'memory': continuity(rest); break
     case 'restore': continuity(['restore', ...rest]); break
     default: help()
