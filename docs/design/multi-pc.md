@@ -1,0 +1,109 @@
+# Every PC in one place (multi-PC)
+
+Status: A (hub) and B (direct PCs) are built. 2026-12-16.
+
+The glasses get one level above the bots: **PC → bot → session**. Every line carries the PC's name
+and its state. There are two ways a PC gets on the list, and one model for both.
+
+| | A. Hub | B. Direct PC |
+|---|---|---|
+| What the PC runs | Orca only | Orca (or Claude Code, Codex) and its own Scinco bridge |
+| Who talks to it | the hub bridge, through Orca's own pairing | the phone, directly |
+| Registered | once, on the PC (one script) | once, on the phone (PC address and 6-digit code) |
+| Works when the hub is off | no | yes |
+
+## The model (one code path)
+
+`PcCard` (`bridge/src/pcs.ts`, mirrored in `plugin/src/pcs.ts`):
+
+```
+{ id, name, kind: here|env|client|ssh|direct, state: on|limited|off,
+  note?, lastSeen?, lastBot?, bots: BotCard[], live, asks }
+```
+
+- The bridge answers `GET /pcs` with its own card (`here`) and one card per computer its Orca reaches.
+- The phone asks `/pcs` on every bridge it is paired with, and `mergePcs()` puts the cards in one list.
+  A direct PC is simply another bridge's `here` card with `kind: direct`.
+- A PC seen both ways (same name) is one line. The direct connection wins when it is up.
+- A bot on another PC is addressed as `?bot=pc-<hex8>.<bot>`, and all of that PC's sessions as
+  `?bot=pc-<hex8>`. Every other route stays the same, so the bot, reader, session and voice screens
+  are the ones the local bots use.
+
+## A. What the hub can reach
+
+Orca pairing has a direction, and the direction decides what is possible.
+
+| Link | Made by | Gives | State |
+|---|---|---|---|
+| **The hub has the PC as a server** (`env`) | a pairing link from `orca pair` on the PC, saved here with `orca environment add` | bots, every session, talking, direct instructions, stopping workers | `on` |
+| **The PC has this server as its server** (`client`) | the PC added this server in its Orca | only the bots that PC exposes; sending them mail | `limited` |
+| **SSH machine** (`ssh`) | an SSH target registered in this Orca | the sessions this Orca runs there | `on` |
+
+`limited` needs two things on the PC: an active bot under Orca's Bots, and always-allow turned on at
+Settings → Bots → Messages from other computers. With always-allow off the PC lists no bots. Mail can
+still be sent to a bot whose id is known, and the PC then asks its owner each time, so a bot that was
+seen before stays on the list, marked as needing a tap on that PC.
+
+The owner's bot on a PC is **never a fixed default**. The glasses show what each PC exposes, the owner
+picks one, and the last choice is remembered per PC (`lastBot`).
+
+### Mail needs a sender
+
+Orca refuses mail from a process that is not an Orca terminal or chat (`no_active_sender_terminal`),
+and the bridge is a service. So the bridge opens one terminal of its own per remote bot, running
+`cat > /dev/null` so nothing that arrives there is ever executed, sends with `--from <that terminal>`,
+and reads the answers from its mailbox.
+
+### Getting through the home router
+
+The hub has to reach the PC's Orca. The PC opens an SSH reverse tunnel to the hub, so no port is
+opened on the router, nothing new is public, and no extra account is needed:
+
+`PC 127.0.0.1:<Orca port>  ←ssh -R←  hub 127.0.0.1:<port>`
+
+`scripts/add-pc.sh` does the whole thing once, on the PC.
+
+## What the owner does once per PC
+
+1. Orca is installed and running on the PC, and `ssh <user>@<hub>` works with a key.
+2. Run `add-pc.sh <user>@<hub> "<name>"`. It keeps the tunnel running (launchd or systemd), asks Orca
+   for a pairing link, and saves it on the hub over SSH.
+3. The PC is on the glasses within half a minute.
+
+To remove a PC: `orca environment rm --environment "<name>"` on the hub and `add-pc.sh --remove` on the
+PC. To cut off a PC you no longer hold, run `orca environment rm` on the hub.
+
+## What works when something is off
+
+| Off | Still works |
+|---|---|
+| A paired PC | It shows **꺼짐** with its last known bots and sessions, read-only. Everything else works. |
+| The hub | PCs registered directly (B) and the saved history on the phone. PCs known only through the hub show their last known state. |
+| The phone's network | The saved history on the phone. |
+
+Last known state: the bridge writes `pcs.json` after each successful read. With Continuity on, the same
+list goes, encrypted, to the owner's own memory repo (`pcs/<pcId>/paired.json`), so a new hub can still
+show it. PCs that only ever synced through Continuity appear as **꺼짐** too.
+
+## Security
+
+- **Same approval rules.** A bot on another PC runs through the same `TurnManager` as a local one: its
+  `확인 필요:` questions become numbered buttons and a dangerous choice needs a second tap. Stopping a
+  session needs a second tap as well.
+- **The hub never answers a permission prompt on another PC.** Text typed into a terminal that waits at
+  a prompt could approve it, so a direct instruction to a waiting terminal session is refused, with a
+  note to answer on that PC.
+- **Off means read-only.** Nothing is queued for a PC that is off; a late instruction could be wrong.
+- **One owner.** A hub shows only what its own Orca is paired with. Pairing links and tokens are never
+  returned by the bridge. On a shared Orca (`BRIDGE_SHARED_ORCA=1`) the hub part is off, because the
+  Orca there belongs to more than one person.
+- Each direct PC has its own device token, bound to that bridge's id. The phone checks the id before it
+  sends the token, and one PC never receives another PC's token.
+- The SSH tunnel ends on the hub's loopback address. Other users logged in to the hub could open that
+  port, but Orca still requires the pairing credentials.
+
+## Limits
+
+- Model and effort of a bot on another PC are changed on that PC (Orca has no command for it remotely).
+- A `limited` PC shows no sessions, because its Orca does not send them.
+- New bots are made on the PC itself or on its own bridge (B).
