@@ -709,7 +709,7 @@ export function remoteBlocked(ui: Ui): string | null {
 /** "집사 · 집 PC": the open bot's name with its PC when that is not the first one. */
 function whereName(ui: Ui, name: string): string {
   const p = severalPcs(ui) ? currentPc(ui) : undefined
-  return p && p.kind !== 'here' ? `${name} · ${clean(p.name)}` : name
+  return p && p.kind !== 'here' && !name.includes(p.name) ? `${name} · ${clean(p.name)}` : name
 }
 
 /** The open entry is a group of other sessions (0.7.2), not a bot. */

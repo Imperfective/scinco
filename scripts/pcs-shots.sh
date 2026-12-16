@@ -16,6 +16,7 @@ B_PORT=$((A_PORT + 1))
 UI_LANG="${UI_LANG:-ko}"
 TOK="demo-$(openssl rand -hex 8)"
 TMP="$(mktemp -d)"
+export XDG_DATA_HOME="$TMP/xdg" XDG_CACHE_HOME="$TMP/cache" # a phone that was never paired
 cleanup() { kill ${A_PID:-} ${B_PID:-} ${VITE_PID:-} 2>/dev/null || true; "$root/scripts/sim.sh" stop; rm -rf "$TMP"; }
 trap cleanup EXIT
 shot() { sleep "${2:-1}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/glasses"; echo "saved shots/$1.png"; }
@@ -52,13 +53,18 @@ phone pcs-2-phone
 tap down down click; shot pcs-3-home-bots 2
 phone pcs-3-phone
 tap down down click; shot pcs-4-home-sessions 2
-tap double_click up up click; shot pcs-5-home-bot 3
+sleep 9 # its banner
+tap click click; shot pcs-5-home-ask 2
+tap double_click double_click double_click double_click
 # The MacBook only exposes a bot; the laptop is off (read only).
-tap double_click double_click down click; shot pcs-6-mac 2
+tap down click; shot pcs-6-mac 2
 tap double_click down click; shot pcs-7-off 2
-# The PC with its own bridge, then the hub goes away: the direct PC stays.
-tap double_click up up up click; shot pcs-8-direct 3
-tap double_click; kill "$A_PID"; shot pcs-9-hub-off 40
+# The PC with its own bridge.
+tap double_click up up up click; shot pcs-8-direct 4
+# Back on the hub, which then goes away: the direct PC takes over, the rest is last known.
+tap double_click up click; sleep 3; tap click; sleep 2
+kill "$A_PID"; sleep 32; shot pcs-9-hub-off 1
+tap double_click; sleep 1; tap double_click; shot pcs-9-hub-off-list 2
 bridge "$A_PORT" '서버' FAKE_PCS=1; A_PID=$!
 for _ in $(seq 30); do curl -sf "127.0.0.1:$A_PORT/healthz" >/dev/null && break; sleep 0.3; done
 WEB=$(curl -sf -X POST -H 'content-type: application/json' -d "{\"code\":\"$(code "$A_PORT")\"}" "127.0.0.1:$A_PORT/pair/claim" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')

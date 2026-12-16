@@ -793,7 +793,11 @@ async function askLink(l: PcLink): Promise<void> {
       cards = [{ id: 'here', name: l.name || new URL(l.url).hostname, kind: 'here' as const, state: 'on' as const, bots, lastBot: last, live: bots.reduce((n, b) => n + b.live, 0), asks: bots.reduce((n, b) => n + (b.asks ?? 0), 0) }]
     }
     reports.set(l.id, { link: l.id, up: true, at: Date.now(), cards })
-    l.name = cards[0]?.name ?? l.name
+    const name = cards[0]?.name ?? l.name
+    if (name !== l.name) {
+      l.name = name
+      if (l.id !== 'main') await saveLinks()
+    }
   } catch (err) {
     diag('pcs-error', { link: l.id, err: errText(err) })
     down()
@@ -1812,6 +1816,7 @@ async function startSpeak(want?: Intent): Promise<void> {
       const ref = ui.bots.find((b) => b.id === ui.bot.id)?.reach?.open
       const at = ref ? pcOf(ref) : undefined
       if (at) await openPc(at)
+      else if (ui.bot.remote || /^pc-[^.]+$/.test(ui.bot.id)) toBots(currentPc(ui)?.lastBot) // all of a PC's sessions: pick one of its bots
       return toast(blocked, 6000)
     }
     intent = 'glass'
