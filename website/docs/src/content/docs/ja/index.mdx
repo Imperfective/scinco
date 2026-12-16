@@ -1,0 +1,31 @@
+---
+title: Scincoドキュメント
+description: Even Realities G2から、自分のPCのAIコーディングエージェントと作業する方法。
+template: splash
+hero:
+  tagline: すべてのPCのOrcaを、メガネひとつで。インストールから最初の会話まで案内します。
+  actions:
+    - text: はじめる
+      link: /ja/start/requirements/
+      icon: right-arrow
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+<img class="screen" src="/screens/en/chat.png" width="576" height="288" alt="メガネの画面：ボットの返答と進行中の作業" />
+
+<CardGrid>
+  <Card title="1. PCに入れる" icon="laptop">ターミナルに1行貼るだけです。</Card>
+  <Card title="2. コードでつなぐ" icon="phone">PCに出た6桁のコードをスマホに入力します。</Card>
+  <Card title="3. 話しかける" icon="comment">タッチパッドを長押しして話します。</Card>
+  <Card title="コードは自分のPCの中に" icon="approve-check">エージェントは自分のPCとアカウントで動きます。</Card>
+</CardGrid>
+
+<CardGrid>
+  <LinkCard title="必要なもの" href="/ja/start/requirements/" />
+  <LinkCard title="複数のPCで使う" href="/ja/multi-pc/" />
+  <LinkCard title="メガネの操作" href="/ja/glasses/gestures/" />
+  <LinkCard title="画面の見かた" href="/ja/glasses/screens/" />
+  <LinkCard title="対応ツール（英語）" href="/en/integrations/" />
+  <LinkCard title="セキュリティ（英語）" href="/en/security/" />
+</CardGrid>

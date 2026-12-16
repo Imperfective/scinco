@@ -1,15 +1,17 @@
 ---
 title: OpenCode
-description: OpenCode integration — planned.
+description: Use OpenCode from your glasses (beta).
 sidebar:
-  order: 8
+  order: 4
   badge:
-    text: Planned
-    variant: note
+    text: Beta
+    variant: caution
 ---
 
-**Status: planned**
+1. Install OpenCode on your PC and sign in once with your own account.
+2. On the glasses or the phone, choose **+ New session** or **+ New bot**.
+3. Pick **OpenCode** as the agent, pick the project folder, and say the task.
 
-OpenCode is not connected yet. When support starts, this page gets the setup and usage steps and the [changelog](/en/changelog/) says so.
+Its questions and approvals appear on the glasses as numbered buttons. The agent runs on your PC with your account, under that tool’s own terms and prices.
 
-Until then, run your agents in [Orca](/en/integrations/orca/) to use %NAME%.
+Only folders inside your home folder can be picked.

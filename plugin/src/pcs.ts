@@ -72,8 +72,9 @@ export function mergePcs(reports: LinkReport[]): MergedPc[] {
       if (!was || rank(card) < rank(was)) best.set(name, card)
     }
   })
+  // What waits for the owner comes first, then the first bridge's own PC, then by state.
   return [...best.values()].sort((a, b) =>
-    Number(b.kind === 'here') - Number(a.kind === 'here') || STATE[a.state] - STATE[b.state] || a.name.localeCompare(b.name))
+    Number(b.asks > 0) - Number(a.asks > 0) || Number(b.kind === 'here') - Number(a.kind === 'here') || STATE[a.state] - STATE[b.state] || a.name.localeCompare(b.name))
 }
 
 /** Bots that started asking, or said something on their own, since `prev` (for the banners). */

@@ -19,6 +19,10 @@ test('hub and direct PCs are one list: this PC first, then on, talk only, off', 
   assert.equal(list[1].key, 'abcd-efgh-jkmn:here')
 })
 
+test('a PC that waits for an answer comes first', () => {
+  assert.deepEqual(mergePcs([hub(card('pc-1', '집 PC', { asks: 1 }))]).map((p) => p.name), ['집 PC', '서버'])
+})
+
 test('a PC seen both ways is one line; its own bridge wins while it is up', () => {
   const viaHub = card('pc-1', '집 PC')
   const own = report('home', [card('here', ' 집  pc ', { kind: 'here' })])
@@ -44,23 +48,25 @@ test('news: a bot on another PC starts asking; a PC that just came on is not new
 
 test('the PC list shows every name and state; one PC alone has no such level', () => {
   const pcs = mergePcs([hub(card('pc-1', '집 PC', { live: 2, asks: 1 }), card('pc-2', 'Mac', { kind: 'client', state: 'limited', bots: [], note: '항상 허용을 켜세요' }))])
-  const m = render(ui({ pcs, pc: 'main:here', pcFocus: 1 })).mirror
+  const m = render(ui({ pcs, pc: 'main:here', pcFocus: 0 })).mirror
   for (const w of ['PC 3', '서버', '켜짐', '▶ ● 집 PC', '답변 필요 1', 'Mac', '말하기만', '항상 허용을 켜세요', '나가기']) assert.ok(m.includes(w), w + '\n' + m)
   assert.equal(severalPcs(ui({ pcs: mergePcs([hub()]) })), false)
 })
 
 test("another PC's bots: no new bot, off, delete or model here; off means read only", () => {
   const on = mergePcs([hub(card('pc-1', '집 PC'))])
-  const u = ui({ pcs: on, pc: 'main:pc-1', screen: 'result', bots: on[1].bots, bot: { id: 'pc-1.b', name: '집사', remote: true } })
+  const u = ui({ pcs: on, pc: 'main:pc-1', screen: 'result', bots: on.find((p) => p.name === '집 PC')!.bots, bot: { id: 'pc-1.b', name: '집사', remote: true } })
   assert.deepEqual(botItems(u).map((b) => b.id), ['pc-1.b'])
   const acts = buttons(u).map((b) => b.action)
   assert.ok(acts.includes('speak') && acts.includes('sessions'))
-  for (const a of ['offask', 'botdel', 'settings']) assert.ok(!acts.includes(a), a)
+  const set = buttons({ ...u, screen: 'botset' }).map((b) => b.action)
+  assert.deepEqual(set, ['setback'])
+  assert.match(render({ ...u, screen: 'botset' }).mirror, /집 PC 에서 해요/)
   assert.match(render(u).mirror, /집사 · 집 PC/)
   assert.equal(remoteBlocked(u), null)
   assert.equal(remoteBlocked({ ...u, bots: [bot('pc-1.b', { remote: true, reach: { ok: false, reason: '꺼짐' } })] }), '꺼짐')
   // This PC keeps everything it had.
-  assert.ok(buttons({ ...u, pc: 'main:here', bot: { id: 'glass', name: 'Glass', default: true } }).some((b) => b.action === 'offask'))
+  assert.ok(buttons({ ...u, pc: 'main:here', bot: { id: 'glass', name: 'Glass', default: true }, screen: 'botset' }).some((b) => b.action === 'offask'))
 })
 
 test('a PC without listed bots says what to do there', () => {

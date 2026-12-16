@@ -5,22 +5,20 @@ sidebar:
   order: 4
 ---
 
-<img class="screen" src="/screens/speak.png" width="576" height="288" alt="Glasses screen: the live transcript while speaking" />
+**Press and hold** the touchpad and speak, for example “run the tests in my project”. Your words appear as you talk.
 
-1. **Press and hold** the touchpad and speak, for example “run the tests in my project”. With the wake word on, you can say “%WAKE%” instead.
-2. Your words appear as you speak. When you are done, tap **Done speaking** and then **Send** on the confirm screen.
-3. While the bot works, progress shows on your glasses. Then the answer arrives.
+<img class="screen" src="/screens/en/speak.png" width="576" height="288" alt="Glasses screen: speech appearing as text" />
 
-<img class="screen" src="/screens/chat.png" width="576" height="288" alt="Glasses screen: all 66 tests passed, asking whether to commit" />
+Tap **Done speaking**, check the text, and send. Progress shows while the bot works, and the answer appears when it is done.
 
-4. When the bot asks for a decision, numbered buttons appear. Swipe to pick and tap. Press and hold to answer by voice.
+<img class="screen" src="/screens/en/chat.png" width="576" height="288" alt="Glasses screen: the bot’s answer and work in progress" />
+
+When the bot needs a decision, numbered buttons appear. Swipe to move, tap to pick, or hold to answer by voice.
 
 :::tip[Things to try]
-- “Fix the login bug and open a PR when you're done”
+- “Fix the login bug and open a PR when it works”
 - “Summarize what changed today”
 - “In a new session, tidy up the README”
 :::
 
-The screens on this site are from the Korean app; the app also runs in English.
-
-More: [Gestures](/en/glasses/gestures/) · [Bots and sessions](/en/bots-sessions/)
+More: [Gestures](/en/glasses/gestures/) · [Screens](/en/glasses/screens/) · [Bots and sessions](/en/bots-sessions/)

@@ -19,16 +19,18 @@ test('bot screen: the latest conversation on the left, the four bot buttons in o
   // 0.8.5: the reply's start on the left (글보기 reads it all); no bubble, a fixed frame.
   assert.match(box(u, 'left'), /^두 가지로 나눴어요\./)
   assert.deepEqual(BOT_BUTTONS.map((b) => b.action), ['speak', 'status', 'sessions', 'offask'])
-  assert.deepEqual(labels(u).slice(0, 5), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기'])
-  assert.equal(labels(u)[5], '확인 필요 (1)', '0.8.2: one item waits on the owner')
-  assert.match(box(u, 'menu'), /^▶ 글보기\n   직접 말하기\n   작업 현황\n   전체 세션 보기\n   봇 끄기/, 'one fixed menu box, the first focused')
+  // 0.8.7 (owner): 1 글보기, 2 확인 필요 (n), 3 직접 말하기, 4 작업 현황, 5 전체 세션 보기, 6 설정, numbered.
+  assert.deepEqual(labels(u), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
+  assert.equal(box(u, 'col0'), '▶ 1 글보기')
+  assert.equal(box(u, 'col1'), '   2 확인 필요 (1)')
+  assert.match(box(u, 'col2'), /^   3 직접 말하기\n   4 작업 현황\n   5 전체 세션 보기\n   6 설정$/, 'fixed boxes, the first focused')
   assert.ok(fullPages(u) > 1)
   assert.match(head(s['bot3-6-page2']), /^◁ Glass  글보기/)
   assert.match(foot(s['bot3-6-page2']), /▲▼ 스크롤/)
   // While the bot works: the same four, then 작업 멈추기.
   const w = s['bot3-5-working']
   assert.match(head(w), /^○ Glass  작업 중/)
-  assert.deepEqual(labels(w).slice(0, 7), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
+  assert.deepEqual(labels(w).slice(0, 7), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '작업 멈추기'])
   // 전체 보기 = the bot's session list, with the session it just started.
   assert.match(head(s['bot3-7-sessions']), /^◁ Glass  세션 3/)
 })

@@ -31,8 +31,8 @@ test('group sessions: live first, then finished; no + 새 세션 and no 지난 �
 })
 
 test('group session: 직접 지시 and 세션 끄기 (second tap); no "<bot>에게 묻기"', () => {
-  assert.deepEqual(labels(g['grp-4-session-live']), ['글보기', '직접 지시', '세션 끄기'])
-  assert.deepEqual(labels(g['grp-5-session-armed']), ['글보기', '직접 지시', '한 번 더 누름'])
+  assert.deepEqual(labels(g['grp-4-session-live']), ['글보기', '직접 지시', '설정'])
+  assert.deepEqual(labels({ ...g['grp-5-session-armed'], screen: 'botset' }), ['한 번 더 누름', '돌아가기'])
   assert.match(foot(g['grp-5-session-armed']), /한 번 더: 세션 끄기/)
-  assert.deepEqual(labels(g['grp-6-session-done']), ['글보기', '직접 지시', '세션 닫기'])
+  assert.deepEqual(labels(g['grp-6-session-done']), ['글보기', '직접 지시', '설정'])
 })

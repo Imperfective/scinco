@@ -34,6 +34,7 @@
   #botbar button { padding: 7px 12px; font-size: 14px; }
   #botbar button.kill { background: #7a3030; }
   #botbar button.asks { background: #8a6a1f; }
+  #botbar button.asks.zero { background: #2a2f2a; color: #7d8a7d; }
   #items { max-height: 34vh; overflow-y: auto; padding: 4px 14px 6px; border-bottom: 1px solid #243024; }
   #items button, #botpanel button.item { display: block; width: 100%; text-align: left; margin: 4px 0 0; padding: 6px 10px; font-size: 14px; background: #121612; border: 1px solid #2c3a2c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #items button.answer, #botpanel button.item { border-color: #8a6a1f; }
@@ -105,7 +106,7 @@
 <div id="devices" hidden></div>
 <div id="botdel" hidden></div>
 <div id="nav" hidden></div>
-<div id="botbar" hidden><button id="bb-talk">직접 말하기</button><button class="alt" id="bb-status">작업 현황 정리</button><button class="alt" id="bb-all">전체 보기</button><button class="kill" id="bb-off">봇 끄기</button><button class="asks" id="bb-asks" hidden>확인 필요</button></div>
+<div id="botbar" hidden><button class="alt" id="bb-read">1 글보기</button><button class="asks" id="bb-asks">2 확인 필요 (0)</button><button id="bb-talk">3 직접 말하기</button><button class="alt" id="bb-status">4 작업 현황</button><button class="alt" id="bb-all">5 전체 세션 보기</button><button class="alt" id="bb-set">6 설정</button></div>
 <div id="items" hidden></div>
 <div id="botpanel" hidden></div>
 <div id="settings" hidden></div>
@@ -415,8 +416,9 @@ function renderItems(show) {
     const b = document.createElement('button'); b.className = s.state; b.textContent = itemText(s, i); b.title = s.summary || ''
     b.onclick = () => openItem(s); box.appendChild(b)
   })
-  const n = show ? askItems().length : 0
-  $('bb-asks').hidden = !n; $('bb-asks').textContent = '확인 필요 (' + n + ')'
+  // 0.8.7 (owner): always in place 2, greyed at 0, so the order never shifts.
+  const n = askItems().length
+  $('bb-asks').textContent = '2 확인 필요 (' + n + ')'; $('bb-asks').classList.toggle('zero', !n)
 }
 /** Numbered options at the end of a worker's question ("1. 진행" / "- 보류" under a "?" line). */
 function sessionChoices(s) {
@@ -467,7 +469,8 @@ function render() {
   $('botbar').hidden = !barHere
   if (!barHere) closePanel()
   renderItems(barHere && !group) // a group's bar sits above its session list already
-  $('bb-all').textContent = '전체 보기 · ' + sessionsLabel()
+  $('bb-all').textContent = '5 전체 세션 보기 · ' + sessionsLabel()
+  $('bb-read').hidden = group
   $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'; $('pcs').hidden = level !== 'pcs'
   // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
   $('f').hidden = level === 'bots' || level === 'pcs' || (group && level !== 'session')
@@ -476,7 +479,6 @@ function render() {
   $('newsess').textContent = sessWhere && sessWhere.agent !== 'orca' ? '새 세션 · ' + sessWhere.label + ' · ' + baseName(sessWhere.cwd) : '새 세션'
   $('direct').hidden = level !== 'session' || !(s && (s.dispatchId || s.canDirect)); $('askglass').hidden = level !== 'session' || group
   $('setbtn').hidden = group || pcId !== 'here' || level === 'pcs'
-  $('bb-off').hidden = pcId !== 'here'
   $('askglass').textContent = botLabel + '에게 묻기'; $('botname').textContent = level === 'bots' || level === 'pcs' ? 'Orca Glass' : botLabel + (thisPc() && pcId !== 'here' ? ' · ' + thisPc().name : '')
   $('text').placeholder = level === 'bot' ? (pendingAsk ? '답을 입력하고 보내기' : botLabel + ' 에게 요청…') : level === 'sessions' ? '새 세션에서 할 일…' : (s ? s.name + ' 에게…' : '')
   // Breadcrumb: 봇 N › <bot> › 세션 N › name
@@ -665,7 +667,8 @@ async function loadPcs() {
         else if (was && b.notice && b.notice.turnId !== (was.notice || {}).turnId) banner({ ...b, name: b.name + ' (' + p.name + ')' }, '새 알림')
       }
     }
-    pcs = now
+    // What waits for the owner first, like the glasses.
+    pcs = now.sort((a, b) => Number(b.asks > 0) - Number(a.asks > 0))
     if (pcId !== 'here') bots = (thisPc() || { bots: [] }).bots
     if (level === 'pcs' || level === 'bots') render()
   } catch (e) { if (/no route|404/.test(e.message)) noPcs = true }
@@ -840,6 +843,27 @@ $('bb-talk').onclick = async () => {
   catch (e) { if (e.message !== '401') msg('보내지 못했어요: ' + e.message) }
 }
 $('bb-all').onclick = () => go('sessions')
+// 0.8.7 "1 글보기": the latest reply, from its start.
+$('bb-read').onclick = () => {
+  closePanel()
+  const msgs = [...log.querySelectorAll('.msg:not(.me):not(.tool)')]
+  if (msgs.length) msgs[msgs.length - 1].scrollIntoView({ block: 'start', behavior: 'smooth' })
+  else msg('아직 답이 없어요')
+}
+// 0.8.7 "6 설정": 모델·노력 and 봇 끄기 (its confirm), like the glasses.
+$('bb-set').onclick = () => {
+  if (pcId !== 'here') return panel(botLabel + ' 설정', '모델·노력과 끄기는 ' + ((thisPc() || {}).name || '그 PC') + ' 에서 해요.')
+  const p = panel(botLabel + ' 설정', isGroup() ? '봇 끄기: 이 서버에서 도는 세션을 멈춰요.' : '모델·노력은 다음 답부터 적용돼요. 봇 끄기는 한 번 더 확인해요.')
+  if (!isGroup()) {
+    const m = document.createElement('button'); m.className = 'alt'; m.textContent = '1 모델·노력'
+    m.onclick = () => { closePanel(); settingsOpen = true; renderSettings() }
+    p.appendChild(m)
+  }
+  const off = document.createElement('button'); off.className = 'kill'; off.textContent = (isGroup() ? '1' : '2') + ' 봇 끄기'
+  off.onclick = () => offAsk()
+  const x = document.createElement('button'); x.className = 'alt'; x.textContent = '닫기'; x.onclick = closePanel
+  p.append(off, x)
+}
 $('bb-status').onclick = async () => {
   panel(botLabel + ' 작업 현황', '정리하는 중…')
   try { const r = await api('GET', '/bots/status?bot=' + encodeURIComponent(bot)); panel(botLabel + ' 작업 현황', r.lines.join('\n')) }
@@ -854,7 +878,7 @@ $('bb-asks').onclick = () => {
   }
   const x = document.createElement('button'); x.className = 'alt'; x.textContent = '닫기'; x.onclick = closePanel; p.appendChild(x)
 }
-$('bb-off').onclick = () => {
+function offAsk() {
   const b = bots.find((x) => x.id === bot) || {}
   const n = live().filter((s) => s.canStop !== false).length
   const p = panel('확인 필요: ' + botLabel + ' 를 끌까요?', b.group

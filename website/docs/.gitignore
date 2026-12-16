@@ -11,3 +11,20 @@ public/og-image.png
 public/mark.svg
 public/screens/
 public/fonts/
+# English pages copied into the untranslated languages by astro.config.mjs
+src/content/docs/ja/integrations/
+src/content/docs/ja/bots-sessions.md
+src/content/docs/ja/changelog.md
+src/content/docs/ja/contributing.md
+src/content/docs/ja/privacy.md
+src/content/docs/ja/security.md
+src/content/docs/ja/troubleshooting.md
+src/content/docs/ja/voice.md
+src/content/docs/zh/integrations/
+src/content/docs/zh/bots-sessions.md
+src/content/docs/zh/changelog.md
+src/content/docs/zh/contributing.md
+src/content/docs/zh/privacy.md
+src/content/docs/zh/security.md
+src/content/docs/zh/troubleshooting.md
+src/content/docs/zh/voice.md

@@ -1,15 +1,17 @@
 ---
 title: OpenCode
-description: OpenCode 연동 — 예정 (계획에 있음).
+description: OpenCode를 안경에서 쓰기 (베타).
 sidebar:
-  order: 8
+  order: 4
   badge:
-    text: 예정
-    variant: note
+    text: 베타
+    variant: caution
 ---
 
-**상태: 예정 (계획에 있음)**
+1. PC에 OpenCode를 설치하고 내 계정으로 한 번 로그인해요.
+2. 안경이나 폰에서 **+ 새 세션** 또는 **+ 새 봇**을 골라요.
+3. 에이전트로 **OpenCode**를 고르고, 일할 프로젝트 폴더를 고른 뒤 할 일을 말해요.
 
-아직 OpenCode 연동은 준비 중이에요. 지원을 시작하면 이 페이지에 설치와 사용 방법을 올리고 [변경 기록](/changelog/)에 알릴게요.
+에이전트가 묻는 질문과 승인은 안경에 번호 버튼으로 떠요. 에이전트는 내 PC에서 내 계정으로 실행되고, 이용 약관과 요금은 그 도구를 따라요.
 
-그 전까지는 [Orca](/integrations/orca/)에서 에이전트를 돌려 %NAME%를 쓸 수 있어요.
+폴더는 홈 폴더 안에서만 고를 수 있어요.

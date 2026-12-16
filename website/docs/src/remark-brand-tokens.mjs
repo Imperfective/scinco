@@ -3,7 +3,7 @@
 // force one) %TAGLINE% %SECURITY% %GITHUB% %INSTALL_URL% %SITE% %CONTACT%.
 export function remarkBrandTokens(brand) {
   return (tree, file) => {
-    const en = /[\\/]content[\\/]docs[\\/]en[\\/]/.test(file.path || file.history?.[0] || '')
+    const en = /[\\/]content[\\/]docs[\\/](en|ja|zh)[\\/]/.test(file.path || file.history?.[0] || '')
     const lang = en ? 'en' : 'ko'
     const map = {
       NAME: brand.name,

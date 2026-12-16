@@ -4,7 +4,7 @@ description: Orca에서 도는 에이전트와 Scinco 연결하기 (지원 중).
 sidebar:
   order: 1
   badge:
-    text: 지금
+    text: 지원
     variant: success
 ---
 

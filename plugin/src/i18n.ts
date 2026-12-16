@@ -63,6 +63,8 @@ export function translateDom(root: ParentNode = document): void {
 
 export const EN: Record<string, string> = {
   // 0.8.8: every PC in one place.
+  '모델·노력과 끄기는 {0} 에서 해요.': 'Model, effort and turning off: on {0}.',
+  '그 PC': 'that PC',
   'PC 목록': 'PCs',
   '나가기': 'exit',
   '켜짐': 'on',
@@ -118,6 +120,19 @@ export const EN: Record<string, string> = {
   '대화 보기': 'Read the reply',
   '돌아가기': 'Back',
   '확인 필요 ({0})': 'Needs you ({0})',
+  '모델·노력: 이 세션만, 다음 지시부터 적용돼요.': 'Model · effort: this session only, from the next instruction.',
+  '세션 닫기: 한 번 더 누르면 목록에서 빠져요.': 'Close: press again and it leaves the list.',
+  '세션 끄기: 한 번 더 누르면 멈춰요.': 'Turn off: press again and it stops.',
+  // 0.8.7 설정
+  '◁ {0}  설정': '◁ {0}  Settings',
+  '봇 끄기: 이 서버에서 도는 세션을 멈춰요.': 'Turn off: stops its sessions running here.',
+  '모델·노력: 다음 답부터 적용돼요.': 'Model · effort: from the next answer.',
+  '봇 끄기: 한 번 더 확인한 뒤 꺼요.': 'Turn off: asks once more first.',
+  // 0.8.6
+  '더 보기': 'More',
+  '▲▼ 스크롤  ● 돌아가기  ●● 메뉴': '▲▼ scroll  ● back  ●● menu',
+  '▲▼ 이동  ● 선택  ●● 계속 읽기': '▲▼ move  ● select  ●● keep reading',
+  '▲▼ 이동  ● 선택  ●● 돌아가기': '▲▼ move  ● select  ●● back',
   '글보기': 'Read',
   '전체 세션 보기': 'All sessions',
   '계속 읽기': 'Keep reading',

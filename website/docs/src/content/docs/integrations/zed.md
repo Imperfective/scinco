@@ -2,7 +2,7 @@
 title: Zed
 description: Zed 연동 — 예정 (계획에 있음).
 sidebar:
-  order: 10
+  order: 11
   badge:
     text: 예정
     variant: note

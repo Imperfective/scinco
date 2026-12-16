@@ -18,7 +18,7 @@ sidebar:
 | Linux | Supported (systemd user services) |
 | Windows | In progress (Linux under WSL not verified yet) |
 
-- **[Orca](https://orca.dev)** installed and signed in. Scinco works with agents running in Orca today; for other tools see [Integrations](/en/integrations/).
+- **[Orca](https://orca.dev)** installed and signed in. %NAME%’s bots run in Orca; for other tools see [Integrations](/en/integrations/).
 - Claude Code in Orca signed in with **your own Claude account (subscription)**. Your agents run on your AI usage.
 - **Node.js 22.18+** (Orca's bundled Node is used if you have none)
 - Voice input: **python3** with venv. The speech model downloads on first use (about 500 MB).

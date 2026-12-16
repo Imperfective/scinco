@@ -2,8 +2,8 @@
 # Adds THIS computer to a Scinco hub, so its Orca bots and sessions show up on the glasses
 # (docs/design/multi-pc.md). Run it once, on the computer to add:
 #
-#   add-pc.sh <user>@<hub> ["PC name"] [--port <Orca port here>]
-#   add-pc.sh --remove          undoes it: the tunnel, the pairing and the hub's entry
+#   bash <(curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh) <user>@<hub> ["PC name"] [--port <Orca port here>]
+#   … --remove          undoes it: the tunnel, the pairing and the hub's entry
 #
 # Needs: Orca running here, Orca on the hub, and `ssh <user>@<hub>` with a key (no password).
 # What it does: keeps an SSH tunnel from here to the hub (launchd on macOS, systemd on Linux), asks
@@ -17,7 +17,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 UNIT="$HOME/.config/systemd/user/scinco-hub-tunnel.service"
 say() { printf '%s\n' "$*"; }
 fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '5,6p' "$0" | sed 's/^# *//'; exit 2; }
+usage() { say 'add-pc.sh <user>@<hub> ["PC name"] [--port <Orca port here>]'; say 'add-pc.sh --remove'; exit 2; }
 
 export PATH="$PATH:$HOME/.local/bin:$HOME/.orca/cli/bin:/usr/local/bin:/opt/homebrew/bin"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15)

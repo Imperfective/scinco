@@ -66,7 +66,7 @@ opened on the router, nothing new is public, and no extra account is needed:
 ## What the owner does once per PC
 
 1. Orca is installed and running on the PC, and `ssh <user>@<hub>` works with a key.
-2. Run `add-pc.sh <user>@<hub> "<name>"`. It keeps the tunnel running (launchd or systemd), asks Orca
+2. Run `scripts/add-pc.sh <user>@<hub> "<name>"` (macOS, Linux). It keeps the tunnel running (launchd or systemd), asks Orca
    for a pairing link, and saves it on the hub over SSH.
 3. The PC is on the glasses within half a minute.
 
