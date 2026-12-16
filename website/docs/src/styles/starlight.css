@@ -28,9 +28,11 @@
   --sl-color-accent: var(--tail-deep);
   --sl-color-accent-high: var(--ink);
 }
-:root { word-break: keep-all; }
+:root:lang(ko) { word-break: keep-all; }
+:root:lang(ja) { --sl-font: 'Pretendard JP', 'Hiragino Sans', 'Yu Gothic', 'Noto Sans JP', sans-serif; line-break: strict; }
+:root:lang(zh) { --sl-font: 'Pretendard', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif; line-break: strict; }
 
-/* Galmuri11 for the page title and section headings, like the homepage. */
+/* Page title and section headings, like the homepage. */
 .content-panel h1#_top, .sl-markdown-content h2, .hero h1 { font-family: var(--font-display); font-weight: 700; letter-spacing: 0; }
 .site-title img { height: 32px; width: auto; image-rendering: pixelated; }
 header.header { border-bottom: 2px solid var(--border); }

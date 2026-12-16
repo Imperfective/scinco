@@ -1,0 +1,31 @@
+---
+title: Scinco 文档
+description: 用 Even Realities G2 眼镜，与自己电脑上的 AI 编程智能体协作。
+template: splash
+hero:
+  tagline: 所有电脑上的 Orca，一副眼镜全掌握。从安装到第一次对话，逐步带你上手。
+  actions:
+    - text: 开始使用
+      link: /zh/start/requirements/
+      icon: right-arrow
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+<img class="screen" src="/screens/en/chat.png" width="576" height="288" alt="眼镜画面：机器人的回答和进行中的任务" />
+
+<CardGrid>
+  <Card title="1. 在电脑上安装" icon="laptop">在终端里粘贴一行命令。</Card>
+  <Card title="2. 用配对码连接" icon="phone">把电脑显示的 6 位码输入手机。</Card>
+  <Card title="3. 开口说话" icon="comment">长按触控板，直接说。</Card>
+  <Card title="代码留在你的电脑上" icon="approve-check">智能体用你的电脑和你的账号运行。</Card>
+</CardGrid>
+
+<CardGrid>
+  <LinkCard title="准备工作" href="/zh/start/requirements/" />
+  <LinkCard title="在多台电脑上使用" href="/zh/multi-pc/" />
+  <LinkCard title="眼镜操作" href="/zh/glasses/gestures/" />
+  <LinkCard title="界面一览" href="/zh/glasses/screens/" />
+  <LinkCard title="支持的工具（英文）" href="/en/integrations/" />
+  <LinkCard title="安全模型（英文）" href="/en/security/" />
+</CardGrid>

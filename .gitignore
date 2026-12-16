@@ -4,3 +4,4 @@ dist-public/
 *.ehpk
 .env
 __pycache__/
+.wrangler/

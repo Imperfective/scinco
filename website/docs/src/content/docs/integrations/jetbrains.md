@@ -2,7 +2,7 @@
 title: JetBrains
 description: JetBrains 연동 — 예정 (계획에 있음).
 sidebar:
-  order: 9
+  order: 10
   badge:
     text: 예정
     variant: note

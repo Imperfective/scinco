@@ -4,8 +4,8 @@
 
 [한국어](#한국어) · [English](#english)
 
-Scinco is a free, open-source remote interface for your AI coding agents, starting with **Even Realities G2**
-smart glasses: check what your agents are doing, approve, and give instructions without looking at a screen.
+**Every Orca on every PC, on your glasses.** Scinco is a free, open-source app for **Even Realities G2** smart
+glasses: see what your AI coding agents are doing, answer them, and give them work by voice.
 Your bots run in **Orca** on your own PC with your own Claude account. The glasses app talks only to your PC.
 
 ```
@@ -49,6 +49,17 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 <img src="images/ko/02-choice.png" width="288" alt="번호 버튼으로 고르기">
 <img src="images/ko/03-sessions.png" width="288" alt="세션 목록">
 </p>
+
+### 모든 PC의 Orca를 한곳에서
+
+서버, 맥북, 집 PC, SSH로 쓰는 서버. Orca가 어디에서 돌든 안경 하나로 보고 지시하는 것이 Scinco 의 목표입니다.
+
+- **PC → 봇 → 세션** (곧 나옵니다): 모든 PC를 한 목록에 모으고, 답을 기다리는 PC를 먼저 보여 줍니다. 지금은 PC마다
+  브리지를 설치하고 한 번에 한 대씩 연결합니다.
+- **PC가 꺼지거나 초기화돼도 이어지는 기록**: 봇과 세션, 대화를 암호화해 내 GitHub 비공개 저장소에 보관합니다
+  (`scinco memory connect`). 새 PC에서는 `scinco restore` 로 되살립니다.
+
+자세히: [여러 PC에서 쓰기](https://docs.scinco.dev/multi-pc/)
 
 ### 지원 도구
 
@@ -212,6 +223,18 @@ Scinco 는 무료입니다. 연결, 봇, 세션, 승인, 음성, 알림이 모�
 - When a bot needs a decision, numbered buttons appear on the glasses and phone. Risky choices (push, deploy,
   delete …) need a second tap.
 - Change model and effort, make / turn off / delete bots, manage paired devices.
+
+### Every PC in one place
+
+A server, a MacBook, a PC at home, a machine you reach over SSH: Scinco’s goal is to show and drive the Orca on all of
+them from one pair of glasses.
+
+- **PC → bot → session** (coming): one list of every PC, with the one that needs you on top. Today you install the
+  bridge on each PC and connect to one at a time.
+- **History that outlives the PC**: bots, sessions and conversations are encrypted and kept in a private repository on
+  your own GitHub (`scinco memory connect`). On a new PC, `scinco restore` brings them back.
+
+More: [Using several PCs](https://docs.scinco.dev/en/multi-pc/)
 
 ### Supported tools
 

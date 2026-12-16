@@ -5,6 +5,8 @@ export const FONTS = [
   ['Pretendard', 400, 'Pretendard-Regular.woff2'],
   ['Pretendard', 600, 'Pretendard-SemiBold.woff2'],
   ['Pretendard', 700, 'Pretendard-Bold.woff2'],
+  ['Pretendard JP', 400, 'PretendardJP-Regular.woff2'],
+  ['Pretendard JP', 700, 'PretendardJP-Bold.woff2'],
   ['JetBrains Mono', 400, 'JetBrainsMono-Regular.woff2'],
 ]
 

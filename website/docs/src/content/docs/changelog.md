@@ -7,7 +7,7 @@ description: Scinco의 버전별 변경 사항.
 
 %NAME%의 첫 공개 미리보기. Orca Glass(개인용 시제품)에서 출발했어요.
 
-- **Orca 연동** (지원 중). VS Code, Claude Code, OpenAI Codex는 다음 차례.
+- **Orca 연동** (지원 중). Claude Code, Codex, ACP 에이전트와 에디터는 베타.
 - 봇과 대화하고 안경에 답 받기, 긴 답은 페이지로
 - 실시간 음성 받아쓰기, 확인하고 보내기
 - 번호 선택 버튼, 위험한 선택은 두 번

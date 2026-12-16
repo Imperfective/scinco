@@ -1,4 +1,4 @@
-// scinco.dev: the glasses demo, the two tab sets and the scroll reveals. No dependencies (~4 KB).
+// scinco.dev: the glasses demo, the copy buttons, the language menu and the scroll reveals. No dependencies (~4 KB).
 // Without this script the page shows the static demo frame and every section; with prefers-reduced-motion the demo
 // shows each script's final frame and nothing animates.
 (() => {
@@ -37,11 +37,20 @@
     return { tabs, select }
   }
 
-  // Dev-loop feature list → real screens.
-  const loop = document.querySelector('.loop-list')
-  if (loop) tablist(loop, (tab) => {
-    document.querySelectorAll('.shot').forEach((s) => s.classList.toggle('on', s.id === 'shot-' + tab.dataset.shot))
+  // Copy the install command.
+  document.querySelectorAll('[data-copy]').forEach((btn) => {
+    const label = btn.textContent
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(btn.dataset.copy) } catch { return }
+      btn.textContent = btn.dataset.done
+      setTimeout(() => { btn.textContent = label }, 1800)
+    })
   })
+
+  // The language menu closes on Escape and on a click elsewhere.
+  const lang = document.querySelector('details.lang')
+  addEventListener('click', (e) => { if (!lang.contains(e.target)) lang.open = false })
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && lang.open) { lang.open = false; lang.querySelector('summary').focus() } })
 
   // The glasses demo.
   const screen = document.querySelector('[data-demo]')
@@ -50,7 +59,7 @@
   if (!screen || !data || !tabBar) return
   const scripts = JSON.parse(data.textContent)
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n }
-  let timer = 0, typing = 0, current = 'talk', step = 0, pinned = false, visible = true
+  let timer = 0, typing = 0, current = Object.keys(JSON.parse(data.textContent))[0], step = 0, pinned = false, visible = true
 
   function render(f, animate) {
     const head = el('div', 'g2-head'); head.append(el('span', 'g2-h', f.head), el('span', 'g2-r', f.right || ''))

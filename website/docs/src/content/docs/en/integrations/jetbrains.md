@@ -2,7 +2,7 @@
 title: JetBrains
 description: JetBrains integration — planned.
 sidebar:
-  order: 9
+  order: 10
   badge:
     text: Planned
     variant: note

@@ -1,15 +1,17 @@
 ---
 title: Windsurf
-description: Windsurf integration — planned.
+description: Connect Windsurf to your glasses (beta).
 sidebar:
-  order: 7
+  order: 8
   badge:
-    text: Planned
-    variant: note
+    text: Beta
+    variant: caution
 ---
 
-**Status: planned**
+Windsurf connects through the **Scinco Link** extension. It is not in the extension marketplaces yet: build and install it from the `vscode/` folder of the [GitHub repository](%GITHUB%).
 
-Windsurf is not connected yet. When support starts, this page gets the setup and usage steps and the [changelog](/en/changelog/) says so.
+1. Install the extension and run **Scinco: Connect** from the command palette.
+2. Enter the code from `scinco pair` on your PC.
+3. **▣ Editor** appears in the bot list on your glasses.
 
-Until then, run your agents in [Orca](/en/integrations/orca/) to use %NAME%.
+From the glasses you can read errors and warnings, open the line, and run tasks. Terminal commands need one more confirmation in the editor.

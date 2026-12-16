@@ -7,7 +7,7 @@ description: What changed in each Scinco version.
 
 The first public preview of %NAME%, grown out of Orca Glass (a personal prototype).
 
-- **Orca integration** (supported). VS Code, Claude Code and OpenAI Codex are next.
+- **Orca integration** (supported). Claude Code, Codex, ACP agents and editors are in beta.
 - Talk to a bot and get answers on your glasses; long answers page through
 - Live speech-to-text, confirm before sending
 - Numbered choice buttons; risky choices take two taps

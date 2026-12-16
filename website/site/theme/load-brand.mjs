@@ -37,15 +37,5 @@ export function loadBrand() {
       '/icon-maskable-512.png': kit(t.asset.maskable512),
       '/og-image.png': kit(t.asset.ogImage),
     },
-    // The app's glasses screens (576x288, green on transparent), re-shot with the 신코 name.
-    screens: {
-      chat: kit('promo/raw/promo-1-chat.png'),
-      choice: kit('promo/raw/promo-2-choice.png'),
-      sessions: kit('promo/raw/promo-3-sessions.png'),
-      session: kit('promo/raw/promo-4-session.png'),
-      bots: kit('promo/raw/promo-5-bots.png'),
-      speak: kit('promo/raw/promo-6-speak.png'),
-      model: kit('promo/raw/promo-7-model.png'),
-    },
   }
 }

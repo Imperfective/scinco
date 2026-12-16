@@ -1,15 +1,17 @@
 ---
 title: Cursor
-description: Cursor 연동 — 예정 (계획에 있음).
+description: Cursor와 안경 연결하기 (베타).
 sidebar:
-  order: 5
+  order: 7
   badge:
-    text: 예정
-    variant: note
+    text: 베타
+    variant: caution
 ---
 
-**상태: 예정 (계획에 있음)**
+**Scinco Link** 확장으로 연결해요. 아직 확장 마켓에는 없어서 [GitHub 저장소](%GITHUB%)의 `vscode/` 폴더에서 직접 만들어 설치해야 해요.
 
-아직 Cursor 연동은 준비 중이에요. 지원을 시작하면 이 페이지에 설치와 사용 방법을 올리고 [변경 기록](/changelog/)에 알릴게요.
+1. 확장을 설치하고 명령 팔레트에서 **Scinco: Connect**를 실행해요.
+2. PC에서 `scinco pair`로 만든 코드를 넣어요.
+3. 안경의 봇 목록에 **▣ 에디터**가 나타나요.
 
-그 전까지는 [Orca](/integrations/orca/)에서 에이전트를 돌려 %NAME%를 쓸 수 있어요.
+안경에서 오류와 경고를 보고 해당 줄을 열거나, 작업을 실행할 수 있어요. 터미널 명령은 에디터에서 한 번 더 확인해요.

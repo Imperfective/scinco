@@ -4,7 +4,7 @@ description: Connect Scinco to agents running in Orca (supported).
 sidebar:
   order: 1
   badge:
-    text: Now
+    text: Supported
     variant: success
 ---
 
