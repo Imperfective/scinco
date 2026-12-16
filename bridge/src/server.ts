@@ -308,6 +308,14 @@ export function createBridgeServer(opts: ServerOptions): Server {
             return send(res, 200, { turns: [] })
           case 'GET /summary':
             return send(res, 200, { turnId: null, prompt: '', status: 'completed', headline: '', changedFiles: [], tests: null, diff: [], lines: [], text: '' })
+          case 'POST /turn': {
+            // 0.7.4 "직접 말하기" to the bot behind a group: only when it can be reached from here.
+            const { text } = await readJson(req)
+            if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'text is required')
+            const r = await group.talk(text.trim())
+            console.log(`group-talk group=${group.id} by=${who.id}`)
+            return send(res, 202, { turnId: null, ...r })
+          }
           default:
             throw new HttpError(409, `${group.name} 은(는) 세션 묶음이라 대화·새 세션·일괄 닫기가 없어요`)
         }
@@ -360,7 +368,14 @@ export function createBridgeServer(opts: ServerOptions): Server {
         case 'POST /bots/off': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
-          if (OtherSessions.isGroupId(id)) throw new HttpError(409, '세션 묶음은 끄거나 삭제할 수 없어요')
+          if (OtherSessions.isGroupId(id)) {
+            // 0.7.4: a group's bot runs elsewhere; "봇 끄기" stops its sessions running here.
+            const group = await registry.others?.get(id)
+            if (!group) throw new HttpError(404, `no group ${id}`)
+            const g = await group.stopLive()
+            console.log(`group-off group=${id} stopped=${g.stopped} by=${who.id}`)
+            return send(res, 200, { ok: true, id, name: group.name, stopped: g.stopped, kept: true, group: true, warnings: g.warnings, ...(g.warnings.length ? { warning: g.warnings.join('; ') } : {}) })
+          }
           const r = await registry.turnOff(id)
           console.log(`bot-off id=${id} stopped=${r.stopped} kept=${r.kept} by=${who.id}`)
           // `warning`: what 0.7.0 clients show.

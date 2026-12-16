@@ -62,6 +62,18 @@ export function translateDom(root: ParentNode = document): void {
 }
 
 export const EN: Record<string, string> = {
+  // 0.7.4 group bot screen
+  '이 봇은 이 서버에서 닿지 않아요. 세션은 그대로 볼 수 있어요': 'This bot cannot be reached from here. Its sessions stay readable.',
+  '말하기 불가: {0}': 'Cannot talk: {0}',
+  '직접 말하면 그 봇에게 질문으로 가요': 'What you say goes to that bot as a question',
+  '다른 곳에서 띄운 세션': 'Sessions started elsewhere',
+  '세션 {0}{1} · 지난 {2}': 'Sessions {0}{1} · past {2}',
+  ' · 답변 필요 {0}': ' · needs answer {0}',
+  '▲▼ 이동  ● 선택  ●● 봇 목록': '▲▼ move  ● select  ●● bots',
+  '이 서버에서 도는 세션 {0}개를 멈춰요.': 'Stops its {0} sessions running here.',
+  '{0} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.': '{0} itself runs on another computer and cannot be turned off from here. Finished sessions stay.',
+  '이 서버에서 도는 세션 {0}개를 멈춰요. {1} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.': 'Stops its {0} sessions running here. {1} itself runs on another computer and cannot be turned off from here. Finished sessions stay.',
+  '{0} 에게 보냈어요. 답은 그 봇 쪽에서 와요': 'Sent to {0}. The answer comes on that bot\'s side',
   // 0.7.3 bot screen
   '직접 말하기': 'Talk to it',
   '작업 현황 정리': 'Work status',

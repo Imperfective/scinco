@@ -180,7 +180,8 @@ const macSessions = sortSessions([
 ])
 const groupCards: BotCard[] = [
   { ...glassBot, state: 'working', live: 1, last: '로그인 테스트 고치는 중' },
-  { id: 'from-7a8b01dc', name: 'Even2 (Mac)', purpose: '홍길동의 MacBook Pro 에서 시작한 이 서버의 세션', group: true, state: 'answer', live: 3, asks: 1, past: 38, last: 'Glassbot brand kit: 어느 시안으로 갈까요?' },
+  { id: 'from-7a8b01dc', name: 'Even2 (Mac)', purpose: '홍길동의 MacBook Pro 에서 시작한 이 서버의 세션', group: true, state: 'answer', live: 3, asks: 1, past: 38, last: 'Glassbot brand kit: 어느 시안으로 갈까요?',
+    reach: { ok: false, reason: '홍길동의 MacBook Pro 이(가) 이 서버에 연결돼 있지 않아요 (꺼졌거나 반납됨). 세션은 그대로 볼 수 있어요' } },
   { id: 'elsewhere', name: '다른 곳에서 시작된 세션', purpose: '목록에 없는 봇이 띄운 이 서버의 세션', group: true, state: 'idle', live: 0, past: 2, last: '삭제 시험: 끝남 · stopped' },
 ]
 const mac: Ui = { ...base, bots: groupCards, canCreate: true, bot: { id: 'from-7a8b01dc', name: 'Even2 (Mac)', group: true }, sessions: macSessions, screen: 'list', session: undefined, listFocus: 0 }
@@ -266,3 +267,15 @@ export const bot073Screens: Record<string, Ui> = {
   'bot3-7-sessions': { ...botView, screen: 'list', session: undefined, listFocus: 2 },
 }
 Object.assign(extraScreens, bot073Screens)
+
+// 0.7.4: a group (a bot elsewhere) gets the bot screen too; the version on the bot screen header.
+const reachable = groupCards.map((b) => (b.group && b.id.startsWith('from-') ? { ...b, reach: { ok: true } } : b))
+export const v074Screens: Record<string, Ui> = {
+  'v4-1-glass': { ...bot073Screens['bot3-1-screen'], version: '0.7.4' },
+  'v4-2-group-blocked': { ...mac, screen: 'result', focus: 0, version: '0.7.4' },
+  'v4-3-group-reachable': { ...mac, bots: reachable, screen: 'result', focus: 0, version: '0.7.4' },
+  'v4-4-group-status': { ...mac, screen: 'status', focus: 0, version: '0.7.4', status: { lines: ['● Glassbot brand kit: 어느 시안으로 갈까요?', '○ 작업 중 2: scinco.dev 공식 사이트, 연동 3차', '■ 완료 38 (최근: README 줄 수 세기)'], counts: { answer: 1, working: 2, done: 38 }, at: now } },
+  'v4-5-group-off': { ...mac, screen: 'botoff', focus: 0, offCount: 3, version: '0.7.4' },
+  'v4-6-group-sessions': { ...mac, listFocus: 0, version: '0.7.4' },
+}
+Object.assign(extraScreens, v074Screens)
