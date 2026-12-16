@@ -152,6 +152,17 @@ export interface EditorView {
   loading?: boolean
 }
 
+/** One limit window of the AI account (bridge usage.ts). `left` is percent; `model`: that model family's own limit. */
+export interface UsageWindow {
+  kind: 'session' | 'weekly' | 'monthly' | 'model'
+  model?: string
+  left: number
+  minutes: number
+  resetsAt: number | null
+  /** It limits the model in use. */
+  applies: boolean
+}
+
 /** Model / effort of the Glass conversation (bridge GET /agent-settings). */
 export interface AgentSettings {
   model: string | null
@@ -162,6 +173,8 @@ export interface AgentSettings {
   modelLabel?: string | null
   /** 0.8.5, a session's settings: why it cannot change right now (it is working or asking). */
   busy?: string
+  /** What is left of the account this model runs on, read at `at`; absent: not known (older Orca, other tools). */
+  usage?: { at: number; windows: UsageWindow[] }
 }
 
 /** "작업 현황 정리" (bridge GET /bots/status, 0.7.3): ≤6 short lines, waiting on the owner first. */
@@ -234,7 +247,7 @@ export interface Ui {
   intent?: Intent
   /** "연결된 기기" (0.7.1): the paired devices (null while loading). */
   devices?: DeviceInfo[] | null
-  /** The app version (0.7.4: on the bot screen header, so the owner sees which build runs). */
+  /** The app version. Not drawn on the glasses: the header has the usage left; the phone page shows the version. */
   version?: string
   /** "작업 현황 정리" (0.7.3): the bridge's short status of the open bot (null while loading). */
   status?: BotStatus | null
@@ -496,10 +509,57 @@ export function pickSettings(ui: Ui): AgentSettings | undefined {
   return ui.sessionSettings?.id === ui.settingsFor ? ui.sessionSettings : undefined
 }
 
-/** The open session's model for its header ("Opus 5.5 · high"), once loaded. */
+/** The open session's model and what is left for it, for its header, once loaded (see headInfo). */
 export function sessionModelText(ui: Ui): string {
   const st = ui.sessionSettings
-  return st && ui.session && st.id === ui.session.id && st.models ? modelText(st) : ''
+  return st && ui.session && st.id === ui.session.id && st.models ? headInfo(st) : ''
+}
+
+// ── Usage left (owner: in place of the version) ───────────────────────────────────────────────
+/** Older than this, the numbers are shown as unknown. */
+export const USAGE_OLD_MS = 30 * 60_000
+/** At or below this percent the number is marked with "!". */
+export const USAGE_LOW = 10
+
+/**
+ * What can be said now: the windows still running, and the tightest one that limits the model in use.
+ * `tight` undefined = unknown (old data, or every window has been reset since). Null: no data at all,
+ * then nothing is shown.
+ */
+export function usageNow(st?: AgentSettings, now = Date.now()): { windows: UsageWindow[]; tight?: UsageWindow } | null {
+  const u = st?.usage
+  if (!u?.windows.some((w) => w.applies)) return null
+  const windows = now - u.at > USAGE_OLD_MS ? [] : u.windows.filter((w) => !w.resetsAt || w.resetsAt > now)
+  // Equally tight: the longer one, it stays that way longer.
+  const tight = windows.filter((w) => w.applies).sort((a, b) => a.left - b.left || b.minutes - a.minutes)[0]
+  return { windows, tight }
+}
+
+/** "주간 6% 남음", "5시간 95% 남음", "Fable 주간 40% 남음"; "!" in front when little is left. */
+export function windowText(w: UsageWindow): string {
+  const name = w.kind === 'session' ? (w.minutes >= 60 ? tr('{0}시간', Math.round(w.minutes / 60)) : tr('세션')) : w.kind === 'monthly' ? tr('월간') : w.kind === 'model' ? tr('{0} 주간', w.model) : tr('주간')
+  return (w.left <= USAGE_LOW ? '!' : '') + tr('{0} {1}% 남음', name, w.left)
+}
+
+/** Every window with its reset in local time, the model's own limits first (설정, phone page); [] without data. */
+export function usageLines(st?: AgentSettings, now = Date.now()): string[] {
+  const u = usageNow(st, now)
+  if (!u) return []
+  if (!u.tight) return [tr('남은 한도: 알 수 없음 (오래된 정보)')]
+  return [...u.windows].sort((a, b) => Number(b.applies) - Number(a.applies))
+    .map((w) => (w.resetsAt ? tr('{0} · {1} 리셋', windowText(w), shortTime(w.resetsAt)) : windowText(w)))
+}
+
+/**
+ * The header's right side: "Opus 5.5 · 주간 6% 남음", then (after tabs) the shorter forms render()
+ * may use: without the dot, and the usage alone. The percent is never cut.
+ */
+function headInfo(st: AgentSettings): string {
+  const m = modelText(st)
+  const u = usageNow(st)
+  if (!u) return m
+  const left = u.tight ? windowText(u.tight) : tr('한도 ?')
+  return [`${m} · ${left}`, `${m} ${left}`, left].join('\t')
 }
 
 /** The bot screen's own buttons (0.7.3), always these four first and in this order. */
@@ -658,9 +718,9 @@ export function sessionChoices(s?: Session): { options: string[]; recommended?: 
   return { options: out.map((o) => o.replace(/\s*\((추천|recommended)\)\s*/i, ' ').trim()), ...(rec >= 0 ? { recommended: rec } : {}) }
 }
 
-/** "Opus 5.5 · v0.7.4": the bot screen header's right side (model when known, always the version). */
+/** The bot screen header's right side: its model and what is left for it (headInfo); a group has none. */
 export function headRight(ui: Ui): string {
-  return [ui.settings && !isGroup(ui) ? modelText(ui.settings) : '', ui.version ? `v${ui.version}` : ''].filter(Boolean).join(' · ')
+  return ui.settings && !isGroup(ui) ? headInfo(ui.settings) : ''
 }
 
 /** The open group's card (0.7.4: its reach line). */
@@ -1126,7 +1186,8 @@ function headerLine(head: string): string {
 function spreadIn(left: string, right: string, width: number): string {
   const l = fit(left, width - px(right) - 16)
   let out = l
-  while (px(out + ' ') + px(right) <= width) out += ' '
+  // The joined line is measured: the parts' widths do not always add up to it.
+  while (px(out + ' ' + right) <= width) out += ' '
   return out + right
 }
 
@@ -1761,13 +1822,18 @@ export function render(ui: Ui): Page {
       const session = !!ui.session && !ui.session.main && !ui.session.test
       const sm = session && ui.sessionSettings?.id === ui.session?.id ? ui.sessionSettings : undefined
       head = header(tr('◁ {0}  설정', name), session ? (sm ? settingsText(sm) : '') : isGroup(ui) || !ownBot(ui) ? '' : settingsText(ui.settings))
-      addLeft(session ? [
+      // What is left of the account, every window with its reset time; then what the buttons do.
+      const left = session ? usageLines(sm) : isGroup(ui) || !ownBot(ui) ? [] : usageLines(ui.settings)
+      const about = session ? [
           ...(ui.session?.settings ? [...wrap(tr('모델·노력: 이 세션만, 다음 지시부터 적용돼요.'), LEFT_TEXT_W), ...(sm ? [fit(tr('지금: {0}', settingsText(sm)), LEFT_TEXT_W)] : []), ''] : []),
           ...wrap(ui.session?.state === 'done' ? tr('세션 닫기: 한 번 더 누르면 목록에서 빠져요.') : tr('세션 끄기: 한 번 더 누르면 멈춰요.'), LEFT_TEXT_W),
         ]
         : !ownBot(ui) ? wrap(tr('모델·노력과 끄기는 {0} 에서 해요.', clean(currentPc(ui)?.name ?? tr('그 PC'))), LEFT_TEXT_W)
         : isGroup(ui) ? wrap(tr('봇 끄기: 이 서버에서 도는 세션을 멈춰요.'), LEFT_TEXT_W)
-        : [...wrap(tr('모델·노력: 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', ...wrap(tr('봇 끄기: 한 번 더 확인한 뒤 꺼요.'), LEFT_TEXT_W)], 38, DIM)
+        : [...wrap(tr('모델·노력: 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', ...wrap(tr('봇 끄기: 한 번 더 확인한 뒤 꺼요.'), LEFT_TEXT_W)]
+      const full = [...left.map((l) => fit(l, LEFT_TEXT_W)), ...(left.length ? [''] : []), ...about]
+      // No room for all (long English lines): without the empty lines.
+      addLeft(full.length > GRID_LINES ? full.filter((l) => l) : full, 38, DIM)
       addButtons()
       hint = ui.armed ? tr('● 한 번 더: 실행   다른 동작: 취소') : tr('▲▼ 이동  ● 선택  ●● 돌아가기')
       break
@@ -1810,24 +1876,33 @@ export function render(ui: Ui): Page {
     boxes.length = 0
     ;({ head, hint } = linkScreen(ui, add, addButtons))
   }
-  // Grid screens: the header line is as wide as the left column. Its right part ("Opus 5.5 · v0.8.10")
-  // stays on it when both fit, else goes to the footer's right end, before what is out of view ("▼ 7 작업 멈추기").
-  const [headLeft, headInfo = ''] = head.split('\t')
-  const infoFits = !!headInfo && px(headLeft) + 16 + px(headInfo) <= LEFT_TEXT_W
+  // Grid screens: the header line is as wide as the left column. Its right part ("Opus 5.5 · 주간 6% 남음")
+  // stays on it when both fit, else goes to the footer's right end, before what is out of view
+  // ("▼ 7 작업 멈추기"); with no room there either, the header keeps the usage alone and the name is cut.
+  const [headLeft, info0 = '', infoTight = '', usageOnly = ''] = head.split('\t')
+  const infoOn = [info0, infoTight].find((t) => t && px(headLeft) + 16 + px(t) <= LEFT_TEXT_W) ?? ''
+  let infoInFooter = false
   const footLine = (): string => {
     const w = FOOTER.w - 4
     const count = hiddenMark(above, below, false)
     if (ui.toast) return count ? spreadIn(clean(ui.toast), count, w) : fit(clean(ui.toast), w)
     if (!grid) return fit(hint, w)
-    const info = infoFits ? '' : headInfo
+    const info = infoOn ? '' : info0
     const fits = (left: string, right: string) => px(left) + 16 + px(right) <= w
-    if (!count) return info && fits(hint, info) ? spreadIn(hint, info, w) : fit(hint, w)
-    // Buttons are out of view: that always shows. The hint gets shorter first, then the model / version goes.
+    if (!count) {
+      const left = info ? shorterHints(hint).find((h) => fits(h, info)) : undefined
+      infoInFooter = left !== undefined
+      return left !== undefined ? spreadIn(left, info, w) : fit(hint, w)
+    }
+    // Buttons are out of view: that always shows. The hint gets shorter first, then the model goes.
     const hints = shorterHints(hint)
     for (const mark of [hiddenMark(above, below, true), count]) {
       for (const right of info ? [`${info}  ${mark}`, mark] : [mark]) {
         const left = hints.find((h) => fits(h, right))
-        if (left) return spreadIn(left, right, w)
+        if (left) {
+          infoInFooter = !!info && right !== mark
+          return spreadIn(left, right, w)
+        }
       }
     }
     return spreadIn(hints.at(-1)!, count, w)
@@ -1836,9 +1911,17 @@ export function render(ui: Ui): Page {
   // Another session needs the owner: a bright bordered banner over the footer (not on the list,
   // which already sorts that session to the top, and not while speaking).
   const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model', 'where', 'botoff'].includes(ui.screen) ? ui.banner : undefined
+  const headLine = (): string => {
+    if (infoOn) return spreadIn(headLeft, infoOn, LEFT_TEXT_W)
+    if (!usageOnly || (infoInFooter && !banner)) return fit(headLeft, LEFT_TEXT_W)
+    // "○ 아주 긴 이…  작업 중": the name gives way, not the state.
+    const at = headLeft.lastIndexOf('  ')
+    const state = at > 0 ? headLeft.slice(at) : ''
+    return spreadIn(fit(at > 0 ? headLeft.slice(0, at) : headLeft, LEFT_TEXT_W - px(usageOnly) - 16 - px(state) - 4) + state, usageOnly, LEFT_TEXT_W)
+  }
   boxes.unshift(
     grid
-      ? { id: 1, name: 'left', ...SIDE, text: [infoFits ? spreadIn(headLeft, headInfo, LEFT_TEXT_W) : fit(headLeft, LEFT_TEXT_W), '', ...side.slice(0, GRID_LINES)].join('\n'), color: BRIGHT }
+      ? { id: 1, name: 'left', ...SIDE, text: [headLine(), '', ...side.slice(0, GRID_LINES)].join('\n'), color: BRIGHT }
       : { id: 1, name: 'header', ...HEADER, text: headerLine(head), color: BRIGHT, capture: true },
     // The grid's input goes to the one-line footer (a capturing container scrolls its own text).
     banner

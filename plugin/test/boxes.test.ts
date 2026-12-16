@@ -68,6 +68,8 @@ test('the bot screen keeps one layout in every state: 1-6 in six boxes, only ▶
   assert.match(foot(at('v0810-4b-working-last')), / ▲ 1 글보기$/)
 })
 
+const usage = { at: Date.now(), windows: [{ kind: 'weekly' as const, left: 6, minutes: 10080, resetsAt: null, applies: true }] }
+
 test('the footer always says what is out of view and which way, in both languages', () => {
   const foot = (u: Ui) => render(u).boxes[1].text
   const at = (k: string) => itemScreens[k]
@@ -78,8 +80,8 @@ test('the footer always says what is out of view and which way, in both language
       let n = 0
       for (const [name, u] of states()) {
         if (u.banner || !gridScreen(u)) continue // the banner has the whole line for a few seconds
-        // In turn: as it is, with a long name and the model / version, with a long toast.
-        const long = { ...u, version: '0.8.10', session: u.session && { ...u.session, name: '아주 긴 이름의 세션 하나 더' }, bot: { ...u.bot, name: '아주 긴 이름의 봇 하나 더' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [] } }
+        // In turn: as it is, with a long name and the model / usage left, with a long toast.
+        const long = { ...u, session: u.session && { ...u.session, name: '아주 긴 이름의 세션 하나 더' }, bot: { ...u.bot, name: '아주 긴 이름의 봇 하나 더' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [], usage } }
         for (const v of [[u, long, { ...u, toast: '연결할 수 없어요 '.repeat(8) }][n++ % 3]]) {
           const list = buttons(v).filter((b) => !b.left)
           const on = buttons(v)[v.focus]
@@ -99,9 +101,9 @@ test('the footer always says what is out of view and which way, in both language
     assert.match(foot(at('more-1-top')), /●● 뒤로 +▼ 4개 더$/)
     assert.match(foot(at('more-2-middle')), /●● 뒤로 +▲ 2개 더  ▼ 2개 더$/)
     assert.match(foot(at('more-3-end')), /●● 뒤로 +▲ 4개 더$/)
-    // A full line: the hint gets shorter, the model / version and the hidden button stay.
-    const full = { ...at('v0810-4-working'), session: undefined, bot: { id: 'glass', name: '아주 긴 이름의 봇 하나' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [] } }
-    assert.match(foot(full), /●● 봇 목록 +Opus 5\.5.* v0\.8\.10  ▼ 7 작업 멈추기$/)
+    // A full line: the hint gets shorter, the model / usage and the hidden button stay.
+    const full = { ...at('v0810-4-working'), session: undefined, bot: { id: 'glass', name: '아주 긴 이름의 봇 하나' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [], usage } }
+    assert.match(foot(full), /●● 봇 목록 +Opus 5\.5 · !주간 6% 남음  ▼ 7 작업 멈추기$/)
     assert.doesNotMatch(foot(full), /길게/)
     // Nothing hidden: no mark, the whole hint.
     assert.match(foot(at('v0810-1-bot')), /길게: 말하기$/)

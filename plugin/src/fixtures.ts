@@ -1,6 +1,6 @@
 // Fixture states for the extra screens (tests, and `?fixture=<name>` in the simulator for the
 // design mockups under design/extra/). Not used on the phone.
-import { buttons, readerLast, sortSessions, type BotCard, type DeviceInfo, type Ui } from './screens.ts'
+import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type DeviceInfo, type Ui, type UsageWindow } from './screens.ts'
 
 const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
 const sessions = sortSessions([
@@ -369,3 +369,24 @@ Object.assign(itemScreens, {
   'more-3-end': { ...manyDirs, focus: 9 },
 })
 Object.assign(extraScreens, itemScreens)
+
+// What is left of the AI account, in place of the version (`usage-*`). Reset times are relative to now.
+const D = 24 * H
+const win = (kind: UsageWindow['kind'], left: number, inMs: number, more: Partial<UsageWindow> = {}): UsageWindow => ({ kind, left, minutes: kind === 'session' ? 300 : 10080, resetsAt: now + inMs, applies: true, ...more })
+const claudeLeft = (weekly: number): UsageWindow[] => [win('session', 88, 2 * H), win('weekly', weekly, 3 * D), win('model', 0, 3 * D, { model: 'Fable', applies: false })]
+const withLeft = (st: AgentSettings, windows: UsageWindow[], at = now): AgentSettings => ({ ...st, usage: { at, windows } })
+const codexSet: AgentSettings = { ...settings, model: 'gpt-5.6-luna', modelLabel: 'GPT-5.6-Luna' }
+const usageBot: Ui = { ...longView, focus: 0, settings: withLeft(settings, claudeLeft(6)) }
+export const usageScreens: Record<string, Ui> = {
+  'usage-1-low': usageBot,
+  'usage-2-ok': { ...usageBot, settings: withLeft(settings, claudeLeft(62)) },
+  'usage-3-codex': { ...usageBot, settings: withLeft(codexSet, [win('session', 95, 2 * H), win('weekly', 43, 2 * D)]) },
+  'usage-4-fable': { ...usageBot, settings: withLeft({ ...settings, model: 'fable', modelLabel: 'Fable 5.2' }, claudeLeft(62).map((w) => ({ ...w, applies: true }))) },
+  'usage-5-old': { ...usageBot, settings: withLeft(settings, claudeLeft(6), now - 2 * H) },
+  'usage-6-none': { ...usageBot, settings },
+  'usage-7-working': { ...usageBot, screen: 'convo', session: undefined, active: true, done: undefined, reply: '테스트를 돌리고 있어요', settings: withLeft(codexSet, [win('weekly', 43, 2 * D)]) },
+  'usage-8-session': { ...sessView, sessionSettings: { ...withLeft({ ...settings, modelLabel: 'Sonnet 5.5' }, claudeLeft(6)), id: 'w1' } },
+  'usage-9-set': { ...usageBot, screen: 'botset' },
+  'usage-9b-set-session': { ...sessView, screen: 'botset', focus: 0, sessionSettings: { ...withLeft({ ...settings, modelLabel: 'Sonnet 5.5' }, claudeLeft(6)), id: 'w1' } },
+}
+Object.assign(extraScreens, usageScreens)

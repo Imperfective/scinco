@@ -78,6 +78,7 @@
       #setup small { color: #8a9; display: block; }
       #setup-msg, #wake-msg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
       #wakebox small { color: #8a9; display: block; font-size: 12px; margin-top: 6px; }
+      .usage { color: #8a9; font-size: 13px; white-space: pre-line; }
       #codemsg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
     </style>
   </head>
@@ -125,6 +126,7 @@
     <section id="lv-bot" hidden>
       <div id="botreply"></div>
       <div id="ask" hidden></div>
+      <div class="usage" id="botusage"></div>
       <div class="acts" id="botacts"></div>
       <div id="settingsbox" hidden></div>
       <label for="prompt" id="promptlabel">Glass 에게 (안경은 길게 눌러 말하기)</label>
@@ -139,6 +141,7 @@
     </section>
     <section id="lv-session" hidden>
       <div id="stitle"></div>
+      <div class="usage" id="susage"></div>
       <div id="stext"></div>
       <textarea id="sprompt" rows="2" placeholder="이 세션에 보낼 말"></textarea>
       <div class="acts">

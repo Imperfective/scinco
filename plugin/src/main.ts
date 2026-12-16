@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, usageLines, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -282,6 +282,7 @@ function phoneHome(): void {
       box.append(el('div', 'said', card?.purpose ?? ''), el('div', blocked ? 'me' : 'said', blocked ? tr('말하기 불가: {0}', blocked) : tr('직접 말하면 그 봇에게 질문으로 가요')))
       if (card?.last) box.appendChild(el('div', 'said', `› ${card.last}`))
     } else box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
+    $('botusage').textContent = group || ui.bot.remote ? '' : usageLines(ui.settings).join('\n')
     const acts = $('botacts')
     acts.replaceChildren()
     // 0.7.3: the bot's own four buttons, in the glasses' order.
@@ -400,6 +401,7 @@ function phoneHome(): void {
   if (!s) return
   const sm = ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined
   $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${sm ? ` · ${settingsText(sm)}` : ''}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
+  $('susage').textContent = usageLines(sm).join('\n')
   // 0.8.8: like the glasses, 설정 holds this session's 모델·노력 (where it can change) and 세션 끄기·닫기.
   const canKill = s.state === 'done' || !!s.canStop
   $('sset').hidden = !s.settings && !canKill
@@ -1006,11 +1008,22 @@ async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: 
   void loadSettings()
 }
 
+let modelAt = 0
+/** Once a minute: the models in use and what is left of their account (header, 설정, phone page). */
+function refreshModel(): void {
+  if (ui.screen === 'model' || Date.now() - modelAt < 60_000) return
+  modelAt = Date.now()
+  if (!isGroup(ui) && !ui.bot.remote) void loadSettings()
+  if (ui.session && !ui.session.main && ['session', 'full', 'botset'].includes(ui.screen)) void loadSessionModel(ui.session)
+}
+
 /** The current bot's model (Level 1 header, phone settings line). */
 async function loadSettings(): Promise<void> {
   const bot = ui.bot.id
+  modelAt = Date.now()
   const st = await client.agentSettings().catch(() => null)
-  if (st && bot === ui.bot.id) {
+  // Not under an open model picker: its own change may be newer than this answer.
+  if (st && bot === ui.bot.id && ui.screen !== 'model') {
     ui.settings = st
     phoneKey = ''
     draw()
@@ -1355,7 +1368,7 @@ function open(s: Session): Promise<void> | void {
 async function loadSessionModel(s: Session): Promise<void> {
   if (!s.settings) return
   const st = await client.sessionSettings(s.id).catch(() => null)
-  if (st && ui.session?.id === s.id) {
+  if (st && ui.session?.id === s.id && ui.screen !== 'model') {
     ui.sessionSettings = { ...st, id: s.id }
     draw()
   }
@@ -2814,6 +2827,7 @@ async function main(): Promise<void> {
       void refreshSessions()
       void refreshBots()
       void refreshPcs()
+      refreshModel()
     }
   }, 5000)
 }

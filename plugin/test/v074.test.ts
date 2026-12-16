@@ -1,4 +1,4 @@
-// 0.7.4: the version on the bot screen header; groups (a bot elsewhere, e.g. the Mac) get the same
+// 0.7.4: groups (a bot elsewhere, e.g. the Mac) get the same
 // bot screen: the four buttons, a one-line reason when the bot cannot be reached, its sessions readable.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,15 +11,15 @@ const foot = (u: Ui) => render(u).boxes[1].text
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 const box = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
 
-test('the version shows on the bot screen header (with the model)', () => {
-  assert.match(head(s['v4-1-glass']), /^■ Glass  완료 +Opus 5\.5 · v0\.7\.4$/)
-  assert.match(head({ ...s['v4-1-glass'], screen: 'convo', active: true, reply: '하는 중\n' }), /v0\.7\.4$/)
+test('the bot screen header has the model, not the version (it is on the phone page)', () => {
+  assert.match(head(s['v4-1-glass']), /^■ Glass  완료 +Opus 5\.5$/)
+  for (const u of Object.values(s)) assert.doesNotMatch(render(u).mirror, /v0\.7\.4/)
   assert.deepEqual(labels(s['v4-1-glass']).slice(2, 6), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
 })
 
 test('group bot screen: four buttons, why it cannot be reached, its newest session; sessions one tap away', () => {
   const g = s['v4-2-group-blocked']
-  assert.match(head(g), /^● Even2 \(Mac\)  답변 필요 +v0\.7\.4$/)
+  assert.match(head(g), /^● Even2 \(Mac\)  답변 필요$/)
   assert.deepEqual(labels(g), ['확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
   assert.deepEqual(labels({ ...g, screen: 'botset' }), ['봇 끄기', '돌아가기'], 'a group: 설정 has only 봇 끄기')
   const left = box(g, 'left').replace(/\n/g, ' ')
