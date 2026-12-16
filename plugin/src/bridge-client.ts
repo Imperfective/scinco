@@ -61,7 +61,7 @@ export class BridgeClient {
   health = () => this.call<{ ok: boolean; adapter: string }>('GET', '/healthz')
   /** 0.7.0: the bot list, the bot the owner used last, whether "+ 새 봇" works on this backend. */
   bots = () => this.call<{ bots: BotCard[]; last: string; canCreate: boolean; device?: DeviceState }>('GET', '/bots')
-  /** Every PC this bridge reaches, its own first (404 on bridges before 0.8.8). */
+  /** Every PC this bridge reaches, its own first (404 on bridges before 0.8.9). */
   pcs = () => this.call<{ pcs: PcCard[] }>('GET', '/pcs')
   /** Takes a PC that is off from that list. */
   forgetPc = (id: string) => this.call<{ ok: boolean; name: string }>('POST', '/pcs/forget', { id })

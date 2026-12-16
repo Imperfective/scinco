@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 0.8.8 in the simulator, end to end: the PC level above the bots. Two throwaway fake bridges: the hub
+# 0.8.9 in the simulator, end to end: the PC level above the bots. Two throwaway fake bridges: the hub
 # (FAKE_PCS=1: a home PC that is on, a MacBook that only exposes a bot, a laptop that is off) and a
 # second PC with its own bridge, added on the phone with an address and a code. Then the hub goes
 # away, and /chat shows the same list.  Output: shots/pcs-*.png, shots/chat-pcs-*.png

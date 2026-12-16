@@ -54,6 +54,8 @@
   #stitle { font-weight: 600; margin-bottom: 8px; }
   #sacts button { margin: 10px 6px 0 0; }
   #settings { padding: 8px 14px; border-bottom: 1px solid #243024; font-size: 14px; }
+  #ssettings > button { margin: 8px 6px 0 0; }
+  #ssettings > b { display: block; }
   #ssettings { margin-top: 10px; padding: 8px 10px; border: 1px solid #243024; border-radius: 10px; font-size: 14px; }
   #settings .pick button, #ssettings .pick button { margin: 4px 4px 0 0; padding: 5px 10px; font-size: 13px; }
   #settings .pick button.on, #ssettings .pick button.on { background: #3a9a4f; }
@@ -137,7 +139,7 @@ let bot = ''
 let botLabel = 'Glass'
 let bots = []
 let botsSeen = null
-// 0.8.8: every PC in one place (GET /pcs): one level above the bots. `bots` = the bots of the open PC.
+// 0.8.9: every PC in one place (GET /pcs): one level above the bots. `bots` = the bots of the open PC.
 let pcs = []
 let pcId = 'here'
 let hereBots = []
@@ -154,7 +156,7 @@ const wantDelete = hashParams.get('delete')
 // #editor=<id>[&ed=problems|files|tasks] an attached editor's panel.
 const wantWhere = hashParams.get('where')
 const wantEditor = hashParams.get('editor')
-// 0.8.5: #session=<id>[&model=1] opens that session (and its "모델·노력").
+// 0.8.5: #session=<id>[&set=1|&model=1] opens that session (and its 설정 / "모델·노력").
 const wantSession = hashParams.get('session')
 if (wantBot || wantView || wantDelete || wantWhere || wantEditor || wantSession) history.replaceState(null, '', location.pathname)
 let token = localStorage.getItem('glass_token') || ''
@@ -536,6 +538,8 @@ function renderSessions() {
 // 0.8.5: each session's model (GET /sessions/settings), loaded once per open; the panel is toggled.
 const sessModel = {}
 let sessSettingsOpen = null
+/** 0.8.8: the session whose 설정 box is open. */
+let sessSetupOpen = null
 function loadSessModel(s, force) {
   if (!s.settings || (!force && sessModel[s.id])) return
   sessModel[s.id] = sessModel[s.id] || { loading: true }
@@ -570,43 +574,54 @@ function renderSession(s) {
     }
     acts.appendChild(b)
   })
-  // 0.8.5 "모델·노력" of this session (only where it can change: a chat, an open Claude Code terminal).
-  let panel = $('ssettings')
+  // 0.8.8: like the glasses, the session's last button is 설정: 1 모델·노력 (where it can change: a chat,
+  // an open Claude Code terminal) and 세션 끄기·닫기 (a second tap does it).
+  const isLive = s.state !== 'done'
+  const canKill = !isLive || s.canStop
+  let box = $('ssettings')
+  if (!box) { box = document.createElement('div'); box.id = 'ssettings'; $('session').appendChild(box) }
+  box.replaceChildren()
+  box.hidden = sessSetupOpen !== s.id
+  if (!s.settings && !canKill) return
+  const set = document.createElement('button'); set.className = 'alt'; set.textContent = '설정'
+  set.onclick = () => { sessSetupOpen = sessSetupOpen === s.id ? null : s.id; sessSettingsOpen = null; killArmed = null; render() }
+  acts.appendChild(set)
+  if (box.hidden) return
+  const title = document.createElement('b'); title.textContent = s.name + ' 설정'; box.appendChild(title)
+  let n = 1
   if (s.settings) {
-    const m = document.createElement('button'); m.className = 'alt'; m.textContent = '모델·노력'
+    const m = document.createElement('button'); m.className = 'alt'; m.textContent = (n++) + ' 모델·노력'
     m.onclick = () => { sessSettingsOpen = sessSettingsOpen === s.id ? null : s.id; if (sessSettingsOpen) loadSessModel(s, true); render() }
-    acts.appendChild(m)
+    box.appendChild(m)
   }
-  if (!panel) { panel = document.createElement('div'); panel.id = 'ssettings'; $('session').appendChild(panel) }
-  panel.hidden = !(s.settings && sessSettingsOpen === s.id)
-  panel.replaceChildren()
-  if (!panel.hidden) {
-    if (!sm || sm.loading) panel.textContent = '불러오는 중…'
-    else if (sm.error) panel.textContent = '모델 정보를 못 읽었어요: ' + sm.error
-    else fillSettings(panel, sm, s.name, async (change) => {
+  if (canKill) {
+    const word = isLive ? '끄기' : '닫기'
+    const k = document.createElement('button'); k.className = 'kill'
+    k.textContent = killArmed === s.id ? '한 번 더 눌러 ' + word : (n++) + ' 세션 ' + word
+    k.onclick = async () => {
+      // Closing is hard to undo: the second tap does it. Live: stop that worker; finished: off the list.
+      if (killArmed !== s.id) { killArmed = s.id; return render() }
+      killArmed = null; k.disabled = true
+      try {
+        const r = await api('POST', '/sessions/close', { id: s.id })
+        msg(s.name + ': ' + (r.action === 'stopped' ? '껐어요' : '닫았어요') + (r.warning ? ' (Orca 정리 실패: ' + r.warning + ')' : ''))
+        if (r.action !== 'stopped') { level = 'sessions'; sessSetupOpen = null }
+      } catch (e) { if (e.message !== '401') msg('닫기 실패: ' + e.message) }
+      loadSessions()
+    }
+    box.appendChild(k)
+  }
+  if (s.settings && sessSettingsOpen === s.id) {
+    const pk = document.createElement('div'); box.appendChild(pk)
+    if (!sm || sm.loading) pk.textContent = '불러오는 중…'
+    else if (sm.error) pk.textContent = '모델 정보를 못 읽었어요: ' + sm.error
+    else fillSettings(pk, sm, s.name, async (change) => {
       msg('바꾸는 중…')
       try { const r = await api('POST', '/sessions/settings', { id: s.id, ...change }); sessModel[s.id] = r; msg(s.name + ': 바꿨어요 ' + settingsLine(r) + ' (대화는 그대로, 다음 답부터)') }
       catch (e) { if (e.message !== '401') msg('바꾸기 실패: ' + e.message) }
       render()
     })
   }
-  const isLive = s.state !== 'done'
-  if (isLive && !s.canStop) return
-  const word = isLive ? '끄기' : '닫기'
-  const k = document.createElement('button'); k.className = 'kill'
-  k.textContent = killArmed === s.id ? '한 번 더 눌러 ' + word : '세션 ' + word
-  k.onclick = async () => {
-    // Closing is hard to undo: the second tap does it. Live: stop that worker; finished: off the list.
-    if (killArmed !== s.id) { killArmed = s.id; return render() }
-    killArmed = null; k.disabled = true
-    try {
-      const r = await api('POST', '/sessions/close', { id: s.id })
-      msg(s.name + ': ' + (r.action === 'stopped' ? '껐어요' : '닫았어요') + (r.warning ? ' (Orca 정리 실패: ' + r.warning + ')' : ''))
-      if (r.action !== 'stopped') level = 'sessions'
-    } catch (e) { if (e.message !== '401') msg('닫기 실패: ' + e.message) }
-    loadSessions()
-  }
-  acts.appendChild(k)
 }
 async function newSession(text) {
   try {
@@ -645,7 +660,7 @@ const BI = { answer: '●', working: '●', idle: '○' }
 const BL = { answer: '답변 필요', working: '작업 중', idle: '쉬는 중' }
 let offArmed = null
 let makeArmed = false
-// ── PCs (0.8.8, docs/design/multi-pc.md): PC → 봇 → 세션 ──
+// ── PCs (0.8.9, docs/design/multi-pc.md): PC → 봇 → 세션 ──
 const PI = { on: '●', limited: '◇', off: '○' }
 const PL = { on: '켜짐', limited: '말하기만', off: '꺼짐' }
 const several = () => pcs.length > 1
@@ -1206,7 +1221,8 @@ async function start() {
       }
       if (wantSession) {
         await loadSessions()
-        if (hashParams.get('model')) sessSettingsOpen = wantSession
+        if (hashParams.get('model')) { sessSetupOpen = wantSession; sessSettingsOpen = wantSession }
+        else if (hashParams.get('set')) sessSetupOpen = wantSession
         go('session', wantSession)
       }
       return

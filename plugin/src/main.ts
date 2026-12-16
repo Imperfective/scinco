@@ -143,6 +143,8 @@ let phoneSession: string | null = null
 let phonePcArmed: string | null = null
 /** 0.8.5: the session whose model pickers are open on the phone. */
 let phoneSessSettings: string | null = null
+/** 0.8.8: the session whose 설정 row (모델·노력, 세션 끄기·닫기) is open on the phone. */
+let phoneSessSetup: string | null = null
 let phoneKey = ''
 let phoneKillArmed: string | null = null
 let phoneCloseAllArmed = false
@@ -188,7 +190,7 @@ function phoneHome(): void {
   const group = isGroup(ui)
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
-    phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
+    phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, phoneSessSetup, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
     ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk,
     ui.pc, ui.pcs?.map((p) => [p.key, p.state, p.live, p.asks, p.bots.length, p.note]), phonePcArmed, links.length])
   if (key === phoneKey) return
@@ -398,10 +400,13 @@ function phoneHome(): void {
   if (!s) return
   const sm = ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined
   $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${sm ? ` · ${settingsText(sm)}` : ''}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
-  // 0.8.5: this session's "모델·노력" (same pickers as the bot's), where it can change.
+  // 0.8.8: like the glasses, 설정 holds this session's 모델·노력 (where it can change) and 세션 끄기·닫기.
+  const canKill = s.state === 'done' || !!s.canStop
+  $('sset').hidden = !s.settings && !canKill
+  $('ssetrow').hidden = phoneSessSetup !== s.id
   $('ssettings').hidden = !s.settings
   const sbox = $('ssettingsbox')
-  sbox.hidden = !(s.settings && phoneSessSettings === s.id)
+  sbox.hidden = !(s.settings && phoneSessSetup === s.id && phoneSessSettings === s.id)
   sbox.replaceChildren()
   if (!sbox.hidden) {
     if (!sm) sbox.appendChild(el('div', 'empty', tr('불러오는 중…')))
@@ -713,14 +718,14 @@ async function refreshBots(): Promise<void> {
   draw()
 }
 
-// ── PCs (0.8.8, docs/design/multi-pc.md) ──────────────────────────────────────────────────────
+// ── PCs (0.8.9, docs/design/multi-pc.md) ──────────────────────────────────────────────────────
 // `client` talks to the active link (the bridge of the PC that is open). links[0] is the bridge this
 // phone was paired with first, kept under the old keys; the others are under `bridge_links`.
 let links: PcLink[] = []
 let active = 'main'
 const reports = new Map<string, LinkReport>()
 const others = new Map<string, BridgeClient>()
-/** Bridges without GET /pcs (before 0.8.8). */
+/** Bridges without GET /pcs (before 0.8.9). */
 const oldLinks = new Set<string>()
 let pcsAt = 0
 let pcsBusy = false
@@ -2661,6 +2666,15 @@ function wirePhoneUi(settings: Settings): void {
       phoneGo('bot')
       $('homemsg').textContent = tr('{0} 에게 물었어요', botName(ui))
     })
+  }
+  $('sset').onclick = () => {
+    const s = ui.sessions.find((x) => x.id === phoneSession)
+    if (!s) return
+    phoneSessSetup = phoneSessSetup === s.id ? null : s.id
+    phoneSessSettings = null
+    phoneKillArmed = null
+    phoneKey = ''
+    phoneHome()
   }
   $('ssettings').onclick = async () => {
     const s = ui.sessions.find((x) => x.id === phoneSession)
