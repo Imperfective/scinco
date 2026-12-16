@@ -9,8 +9,9 @@ const foot = (u: Ui) => render(u).boxes[1].text
 const labels = (u: Ui) => buttons(u).map((b) => b.label)
 const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
 
-test('봇 삭제: a button next to 봇 끄기 for a made bot, never for Glass', () => {
-  assert.deepEqual(labels(s['sec-1-botdel-button']).slice(-2), ['봇 끄기', '봇 삭제'])
+test('봇 삭제: at the end of a made bot\'s buttons (봇 끄기 is in the top four), never for Glass', () => {
+  assert.equal(labels(s['sec-1-botdel-button']).at(-1), '봇 삭제')
+  assert.equal(labels(s['sec-1-botdel-button'])[3], '봇 끄기')
   const glass = { ...s['sec-1-botdel-button'], bot: { id: 'glass', name: 'Glass', default: true } }
   assert.ok(!labels(glass).includes('봇 삭제'))
   assert.ok(!labels(botScreens['bots-7-made']).includes('봇 삭제') === false, 'a made bot has it even when alone')

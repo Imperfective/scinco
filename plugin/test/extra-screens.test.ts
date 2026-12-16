@@ -52,13 +52,13 @@ test('connection screens: pair steps, retry countdown, offline buttons', () => {
   assert.match(text(s['extra-4-offline'], 'note'), /bridge\.example\.com/)
 })
 
-test('empty: Level 1 explains Glass, with 말하기 and 세션 0', () => {
+test('empty: Level 1 explains Glass, with the four bot buttons', () => {
   const u = extraScreens['extra-5-empty']
   assert.ok(isEmptyList(u))
   assert.ok(!isEmptyList(base))
   assert.match(head(u), /^■ Glass  봇/)
-  assert.match(text(u, 'left'), /Glass 와 이야기하는 곳이에요/)
-  assert.deepEqual(labels(u), ['말하기', '세션 0', '모델·노력'])
+  assert.match(text(u, 'left'), /Glass 에게 직접 말하세요/)
+  assert.deepEqual(labels(u), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '모델·노력'])
 })
 
 test('new request: voice screens say 새 요청 and send as a new request', () => {
@@ -73,11 +73,11 @@ test('result: ■ 완료 with what changed; failed is ● 실패 with retry firs
   assert.match(head(r), /^■ Glass  완료/)
   assert.equal(text(r, 'bubble'), '결제 실패 처리 고쳐줘')
   assert.match(text(r, 'left'), /· 파일 2개: payment\.rs, payment\.rs\n· 테스트 12 통과$/)
-  assert.deepEqual(labels(r), ['말하기', '세션 1 ●', '전체 보기', '모델·노력'])
+  assert.deepEqual(labels(r), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '대화 넘겨보기', '모델·노력'])
   const f = extraScreens['extra-9-failed']
   assert.match(head(f), /^● Glass  실패/)
   assert.match(text(f, 'left'), /^실패했어요\./)
-  assert.deepEqual(labels(f), ['다시 시도', '말하기', '세션 1 ●', '전체 보기', '모델·노력'])
+  assert.deepEqual(labels(f), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '대화 넘겨보기', '다시 시도', '모델·노력'])
   assert.match(head({ ...r, done: { ...done, status: 'cancelled' } }), /^■ Glass  중단됨/)
   assert.ok(resultLines({ text: '가 '.repeat(400) }, 6).length <= 6)
 })
@@ -91,7 +91,7 @@ test('stop: 계속하기 focused, 작업 멈추기 needs a second tap; working o
   const armed = extraScreens['extra-11-stop-confirm2']
   assert.equal(text(armed, 'btn1'), '▶ 한 번 더 누름')
   assert.match(text(armed, 'footer'), /한 번 더: 멈추기/)
-  assert.deepEqual(labels({ ...base, screen: 'convo', session: main, active: true }), ['말하기', '세션 1 ●', '작업 멈추기', '전체 보기'])
+  assert.deepEqual(labels({ ...base, screen: 'convo', session: main, active: true }), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '작업 멈추기'])
 })
 
 test('banner: another session needing an answer replaces the footer, not on the list', () => {

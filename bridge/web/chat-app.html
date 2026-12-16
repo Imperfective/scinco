@@ -30,6 +30,13 @@
   #nav { padding: 6px 14px; border-bottom: 1px solid #243024; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   #nav button { padding: 5px 10px; font-size: 13px; }
   #nav .here { background: #3a3f3a; }
+  #botbar { padding: 6px 14px; border-bottom: 1px solid #243024; display: flex; gap: 6px; flex-wrap: wrap; }
+  #botbar button { padding: 7px 12px; font-size: 14px; }
+  #botbar button.kill { background: #7a3030; }
+  #botpanel { margin: 8px 14px; padding: 10px; border: 1px solid #243024; border-radius: 10px; background: #0b0f0b; white-space: pre-wrap; }
+  #botpanel.confirm { border-color: #6a5a2b; }
+  #botpanel b { display: block; margin-bottom: 6px; }
+  #botpanel button { margin: 8px 8px 0 0; }
   #nav .sep { color: #567; }
   .view { flex: 1; overflow-y: auto; padding: 12px 14px; }
   .card { display: block; width: 100%; text-align: left; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; background: #121612; color: inherit; }
@@ -93,6 +100,8 @@
 <div id="devices" hidden></div>
 <div id="botdel" hidden></div>
 <div id="nav" hidden></div>
+<div id="botbar" hidden><button id="bb-talk">직접 말하기</button><button class="alt" id="bb-status">작업 현황 정리</button><button class="alt" id="bb-all">전체 보기</button><button class="kill" id="bb-off">봇 끄기</button></div>
+<div id="botpanel" hidden></div>
 <div id="settings" hidden></div>
 <div id="where" hidden></div>
 <div id="editor" hidden></div>
@@ -394,6 +403,9 @@ function render() {
   if (level === 'session' && !s) level = 'sessions'
   const group = isGroup()
   if (group && level === 'bot') level = 'sessions'
+  $('botbar').hidden = level !== 'bot' || group
+  if (level !== 'bot' || group) closePanel()
+  $('bb-all').textContent = '전체 보기 · ' + sessionsLabel()
   $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
   // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
   $('f').hidden = level === 'bots' || (group && level !== 'session')
@@ -618,8 +630,42 @@ function banner(b, what) {
   el.append(t, go2, x); box.appendChild(el)
   setTimeout(() => el.remove(), 60000)
 }
+// 0.7.3 bot screen: 직접 말하기 / 작업 현황 정리 / 전체 보기 / 봇 끄기 (a "확인 필요" confirm first).
+function closePanel() { const p = $('botpanel'); p.hidden = true; p.className = ''; p.replaceChildren() }
+function panel(title, body, cls) {
+  const p = $('botpanel'); p.replaceChildren(); p.className = cls || ''; p.hidden = false
+  const b = document.createElement('b'); b.textContent = title; const d = document.createElement('div'); d.textContent = body
+  p.append(b, d); return p
+}
+$('bb-talk').onclick = () => { closePanel(); $('text').focus() }
+$('bb-all').onclick = () => go('sessions')
+$('bb-status').onclick = async () => {
+  panel(botLabel + ' 작업 현황', '정리하는 중…')
+  try { const r = await api('GET', '/bots/status?bot=' + encodeURIComponent(bot)); panel(botLabel + ' 작업 현황', r.lines.join('\n')) }
+  catch (e) { if (e.message !== '401') panel(botLabel + ' 작업 현황', '정리하지 못했어요: ' + e.message) }
+}
+$('bb-off').onclick = () => {
+  const b = bots.find((x) => x.id === bot) || {}
+  const n = live().filter((s) => s.canStop !== false).length
+  const p = panel('확인 필요: ' + botLabel + ' 를 끌까요?', '지금 하던 답' + (n ? '과 작업 중인 세션 ' + n + '개' : '') + '를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. '
+    + (b.default ? botLabel + ' 는 목록에 남고 다음 말에 다시 일해요.' : '목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), 'confirm')
+  const no = document.createElement('button'); no.className = 'rec'; no.textContent = '1 취소 (추천)'; no.onclick = closePanel
+  const yes = document.createElement('button'); yes.className = 'alt'; yes.textContent = '2 봇 끄기'
+  yes.onclick = async () => {
+    yes.disabled = true
+    try {
+      const r = await api('POST', '/bots/off', { id: bot })
+      closePanel()
+      msg(botLabel + ' 봇을 껐어요' + (r.stopped ? ' · 세션 ' + r.stopped + '개 멈춤' : '') + ' (폴더·대화는 남아요)' + (r.warning ? ' · 경고: ' + r.warning : ''))
+      await loadBots()
+      if (!r.kept) { setBot(bots.find((x) => x.default) || bots[0]); showBots() } else loadSessions()
+    } catch (e) { yes.disabled = false; if (e.message !== '401') msg('봇 끄기 실패: ' + e.message) }
+  }
+  p.append(no, yes)
+}
 function setBot(b) {
   gen++
+  closePanel()
   bot = b.id; botLabel = b.name; localStorage.setItem('glass_bot', b.id)
   current = null; pendingAsk = null; nextTurn = null; knownTurns = null; lastSessions = []
   $('stop').hidden = true; log.replaceChildren(); settingsOpen = false; $('settings').hidden = true

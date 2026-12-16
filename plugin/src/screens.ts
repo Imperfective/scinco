@@ -37,7 +37,7 @@ export interface Session {
   kind?: 'new' | 'closeall'
 }
 
-export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor'
+export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -149,6 +149,13 @@ export interface AgentSettings {
   modelLabel?: string | null
 }
 
+/** "작업 현황 정리" (bridge GET /bots/status, 0.7.3): ≤6 short lines, waiting on the owner first. */
+export interface BotStatus {
+  lines: string[]
+  counts: { answer: number; working: number; done: number }
+  at: number
+}
+
 /** Connection screens (shown while not connected): no token yet, first try, lost and retrying, gave up. */
 export type Link = 'pair' | 'connecting' | 'retry' | 'offline'
 
@@ -208,6 +215,10 @@ export interface Ui {
   intent?: Intent
   /** "연결된 기기" (0.7.1): the paired devices (null while loading). */
   devices?: DeviceInfo[] | null
+  /** "작업 현황 정리" (0.7.3): the bridge's short status of the open bot (null while loading). */
+  status?: BotStatus | null
+  /** "봇 끄기" confirm (0.7.3): live sessions that would be stopped. */
+  offCount?: number
   /** Model picker (Level 1 "모델·노력"): what Glass runs on, and which list is open. */
   settings?: AgentSettings
   pick?: 'model' | 'effort'
@@ -391,6 +402,26 @@ function botNav(ui: Ui): Button[] {
 
 const SETTINGS_BTN: Button = { label: tr('모델·노력'), action: 'settings' }
 
+/** The bot screen's own buttons (0.7.3), always these four first and in this order. */
+export const BOT_BUTTONS: readonly Button[] = [
+  { label: tr('직접 말하기'), action: 'speak' },
+  { label: tr('작업 현황 정리'), action: 'status', short: tr('작업 현황') },
+  { label: tr('전체 보기'), action: 'sessions' },
+  { label: tr('봇 끄기'), action: 'offask' },
+]
+
+/** "세션 보기": the session the bot's latest words are about. */
+function related(ui: Ui): Button[] {
+  return relatedSession(ui) ? [{ label: tr('세션 보기'), action: 'related' }] : []
+}
+
+/** "대화 넘겨보기 1/3": the latest conversation, paged (the full view), when it does not fit. */
+function readMore(ui: Ui): Button[] {
+  const n = fullPages(ui)
+  const said = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
+  return said.trim() ? [{ label: tr('대화 넘겨보기{0}', n > 1 ? tr(' ({0}쪽)', n) : ''), short: n > 1 ? tr('대화 {0}쪽 보기', n) : tr('대화 보기'), action: 'full' }] : []
+}
+
 /** The open entry is a group of other sessions (0.7.2), not a bot. */
 export function isGroup(ui: Pick<Ui, 'bot'>): boolean {
   return !!ui.bot?.group
@@ -483,24 +514,37 @@ export function buttons(ui: Ui): Button[] {
           { label: tr('말로 답하기'), action: 'speak' },
         ]
       }
+      // 0.7.3: the bot screen while the bot works: the four bot buttons, then stop and the rest.
       return [
-        { label: tr('말하기'), action: 'speak' },
-        ...botNav(ui),
+        ...BOT_BUTTONS,
         ...(ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
-        { label: tr('전체 보기'), action: 'full' },
+        ...readMore(ui),
+        ...related(ui),
       ]
     }
     case 'result':
+      // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
+      // first), in this order; then the rest further down the column.
       return [
+        ...BOT_BUTTONS,
+        ...readMore(ui),
         ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
-        { label: tr('말하기'), action: 'speak' },
-        ...botNav(ui),
-        ...(ui.done?.text ? [{ label: tr('전체 보기'), action: 'full' }] : []),
+        ...related(ui),
         SETTINGS_BTN,
-        // 0.7.0: a bot made with "+ 새 봇" can be turned off (second tap); Glass cannot.
-        ...(ui.bot && !ui.bot.default && ui.bots.length > 1 ? [{ label: ui.armed ? tr('한 번 더 누름') : tr('봇 끄기'), action: 'botoff', arm: true }] : []),
         // 0.7.1: delete for good (a warning screen first); never Glass.
         ...(ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
+      ]
+    case 'status':
+      return [
+        { label: tr('직접 말하기'), action: 'speak' },
+        { label: tr('전체 보기'), action: 'sessions' },
+        { label: tr('돌아가기'), action: 'back' },
+      ]
+    case 'botoff':
+      // The "확인 필요" pattern: numbered options, the safe one first (focused, recommended).
+      return [
+        { label: tr('취소'), action: 'offcancel', n: 1, rec: true },
+        { label: tr('봇 끄기'), action: 'botoff', n: 2 },
       ]
     case 'botdel':
       // 취소 is first (focused); 삭제 runs only on a second tap.
@@ -609,7 +653,7 @@ export function buttons(ui: Ui): Button[] {
 }
 
 /** Buttons that need a second tap (dangerous). Any other gesture cancels the armed state. */
-export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botoff', 'botdelete'])
+export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botdelete'])
 
 const newRow = (ui: Ui): Session => ({ id: '+new', kind: 'new', name: tr('새 세션'), state: 'done', summary: agentBot(ui) ? tr('에이전트와 폴더를 고르고 할 일을 말해요') : tr('할 일을 말하면 {0} 가 워커를 시작해요', botName(ui)) })
 
@@ -1108,7 +1152,7 @@ export function render(ui: Ui): Page {
       // Level 1 while Glass is idle: its latest answer (or how to start), paged by 전체 보기.
       if (!ui.done) {
         head = header(tr('■ {0}  봇', name), ui.settings ? modelText(ui.settings) : '')
-        addLeft([...wrap(tr('{0} 와 이야기하는 곳이에요. 길게 눌러 말하면 {1} 가 답하고, 필요하면 세션을 띄워요.', bot, bot), LEFT_TEXT_W), '', fit(tr('세션은 오른쪽 "세션" 에서 봐요'), LEFT_TEXT_W)], 38, DIM)
+        addLeft([...wrap(tr('{0} 에게 직접 말하세요. {1} 가 답하거나, 세션을 이어 맡기거나 새로 띄워요.', bot, bot), LEFT_TEXT_W), '', ...wrap(tr('세션은 "전체 보기", 요약은 "작업 현황 정리"'), LEFT_TEXT_W)], 38, DIM)
         addButtons()
         hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
         break
@@ -1122,7 +1166,34 @@ export function render(ui: Ui): Page {
       addLeft(resultLines(d, Math.floor((258 - y) / 27)), y)
       hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
       addButtons()
-      if (ui.armed) hint = tr('● 한 번 더: 봇 끄기   다른 동작: 취소')
+      break
+    }
+    case 'status': {
+      // "작업 현황 정리" (0.7.3): the bridge's short status (≤6 lines), waiting-on-the-owner first.
+      const st = ui.status
+      const icon = !st ? '○' : st.counts.answer ? '●' : st.counts.working ? '○' : '■'
+      head = header(tr('{0} {1}  작업 현황', icon, bot), st ? [st.counts.answer ? `● ${st.counts.answer}` : '', st.counts.working ? `○ ${st.counts.working}` : '', st.counts.done ? `■ ${st.counts.done}` : ''].filter(Boolean).join('  ') : '')
+      addLeft(st ? st.lines.slice(0, 6).map((l) => fit(clean(l), LEFT_TEXT_W)) : [tr('정리하는 중…')], 38, st ? BRIGHT : DIM)
+      addButtons()
+      hint = tr('▲▼ 이동  ● 선택  ●● 뒤로  길게: 말하기')
+      break
+    }
+    case 'botoff': {
+      // "봇 끄기" confirm (0.7.3), in the "확인 필요" pattern: question, what happens, 1 / 2.
+      head = tr('● {0}  확인 필요', clean(bot))
+      const n = ui.offCount ?? 0
+      addLeft(wrap(tr('{0} 를 끌까요?', bot), LEFT_TEXT_W).slice(0, 2), 38)
+      boxes.at(-1)!.h = 60
+      add({
+        id: 7, name: 'note', x: LEFT_X, y: 104, w: LEFT_W, h: 150, color: DIM,
+        text: [
+          ...wrap(tr('지금 하던 답{0}를 멈춰요.', n ? tr('과 작업 중인 세션 {0}개', n) : ''), LEFT_TEXT_W),
+          ...wrap(tr('폴더·대화·끝난 세션은 그대로예요.'), LEFT_TEXT_W),
+          ...wrap(ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), LEFT_TEXT_W),
+        ].slice(0, 5).join('\n'),
+      })
+      addButtons()
+      hint = tr('▲▼ 이동  ● 선택  ●● 취소')
       break
     }
     case 'stop': {
@@ -1190,7 +1261,7 @@ export function render(ui: Ui): Page {
   const footer = ui.toast ? fit(clean(ui.toast), FOOTER.w - 4) : fit(hint, FOOTER.w - 4)
   // Another session needs the owner: a bright bordered banner over the footer (not on the list,
   // which already sorts that session to the top, and not while speaking).
-  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model', 'where'].includes(ui.screen) ? ui.banner : undefined
+  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model', 'where', 'botoff'].includes(ui.screen) ? ui.banner : undefined
   boxes.unshift(
     { id: 1, name: 'header', ...HEADER, text: header(head), color: BRIGHT, capture: true },
     banner

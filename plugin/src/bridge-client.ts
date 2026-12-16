@@ -2,7 +2,7 @@
 // header (EventSource cannot set headers); the stream resumes from the last seq on reconnect.
 
 import type { SummaryView } from './view'
-import type { AgentChoice, EditorInfo, AgentSettings, BotCard, DeviceInfo, Session } from './screens'
+import type { AgentChoice, EditorInfo, AgentSettings, BotCard, BotStatus, DeviceInfo, Session } from './screens'
 
 export interface BridgeEvent {
   type: 'delta' | 'tool' | 'approval_request' | 'approval_resolved' | 'error' | 'done'
@@ -82,7 +82,9 @@ export class BridgeClient {
     this.call<{ ok: boolean; result?: any; error?: string }>('POST', '/editors/command', { editor, action, args })
   startSession = (agent: string, cwd: string, text: string) => this.call<{ ok: boolean; id: string }>('POST', '/sessions/start', { agent, cwd, text })
   /** "봇 끄기": ends its chat; its folder stays. */
-  botOff = (id: string) => this.call<{ ok: boolean; id: string; warning?: string }>('POST', '/bots/off', { id })
+  botOff = (id: string) => this.call<{ ok: boolean; id: string; stopped?: number; kept?: boolean; warning?: string }>('POST', '/bots/off', { id })
+  /** "작업 현황 정리" (0.7.3) of the open bot. */
+  botStatus = () => this.call<BotStatus>('GET', `/bots/status${this.bot ? `?bot=${encodeURIComponent(this.bot)}` : ''}`)
   /** The owner opened this bot: the app opens there next time. */
   openBot = (id: string) => this.call<{ ok: boolean; last: string }>('POST', '/bots/open', { id })
   turn = (text: string) => this.call<{ turnId: string }>('POST', '/turn', { text })

@@ -16,6 +16,7 @@ import { DEFAULT_ALLOWLIST } from '../src/policy.ts'
 import { createBridgeServer } from '../src/server.ts'
 import { TurnManager } from '../src/turns.ts'
 import { readSse } from '../src/adapters/sse.ts'
+import { botStatus } from '../src/status.ts'
 import { TOKEN } from './helpers.ts'
 
 function registry(dir: string) {
@@ -129,10 +130,27 @@ test('several bots over HTTP: list, + 새 봇, per-bot turns and sessions, last 
     assert.deepEqual(again.list().map((x) => x.id), ['glass', 'research'])
     assert.equal(again.last, 'research')
 
-    // 봇 끄기: Glass cannot be turned off; Research goes off the list, its turns stay on disk.
-    assert.equal((await b.api('POST', '/bots/off', { id: 'glass' })).status, 409)
+    // 작업 현황 정리 (0.7.3): short lines built in the bridge, the bot first, then its sessions.
+    const status = await b.api('GET', '/bots/status?bot=glass')
+    assert.equal(status.status, 200)
+    assert.equal(status.json.bot, 'glass')
+    assert.ok(status.json.lines.length >= 2 && status.json.lines.length <= 6, status.json.lines.join(' / '))
+    assert.match(status.json.lines[0], /^■ Glass: 쉬는 중/)
+    assert.match(status.json.lines.join('\n'), /○ 작업 중 1:/)
+    assert.equal(status.json.counts.working, 1)
+    const rstatus = (await b.api('GET', '/bots/status?bot=research')).json
+    assert.match(rstatus.lines.join('\n'), /논문 3편 요약/)
+    assert.equal((await b.api('GET', '/bots/status?bot=nope')).status, 404)
+
+    // 봇 끄기 (0.7.3): Glass stops its live sessions and stays on the list; Research also closes
+    // its chat and goes off the list, its turns stay on disk.
+    const goff = await b.api('POST', '/bots/off', { id: 'glass' })
+    assert.equal(goff.status, 200)
+    assert.deepEqual([goff.json.kept, goff.json.stopped], [true, 1])
+    assert.equal((await b.api('GET', '/bots/status?bot=glass')).json.counts.working, 0, 'its worker was stopped')
     const off = await b.api('POST', '/bots/off', { id: 'research' })
     assert.equal(off.status, 200)
+    assert.equal(off.json.kept, false)
     list = await b.api('GET', '/bots')
     assert.deepEqual(list.json.bots.map((x: any) => x.id), ['glass'])
     assert.equal(list.json.last, 'glass')
@@ -243,6 +261,10 @@ test('orca bot backend: home folder with Glass\'s rules renamed, NOTES.md, regis
   await be.prepare!({ ...bot, purpose: '특허도' })
   assert.match(readFileSync(join(bot.home!, 'NOTES.md'), 'utf8'), /다시 켬. 할 일: 특허도/)
   assert.match(botRules(null, bot), /확인 필요:/, 'fallback rules still carry the confirm convention')
+  // 0.7.3: every bot decides itself where a request goes, and starts workers that show in 전체 보기.
+  assert.match(botRules(null, bot), /요청 나누기[\s\S]*worker-start[\s\S]*전체 보기/)
+  const glassRules = '# Glass\n\n소개\n\n## 요청 나누기 (0.7.3)\n\nGlass 는 `orca orchestration worker-start` 로 띄운다.\n'
+  assert.match(botRules(glassRules, bot), /## 요청 나누기[\s\S]*Research 는 `orca orchestration worker-start`/)
 })
 
 test('봇 삭제: stops only that bot\'s live sessions, closes it, moves its folder and files to the trash; Glass cannot be deleted', async () => {
@@ -317,4 +339,26 @@ test('봇 삭제: stops only that bot\'s live sessions, closes it, moves its fol
   } finally {
     await b.close()
   }
+})
+
+test('작업 현황 정리: waiting first, at most 6 lines, a group has no line of its own', () => {
+  const now = Date.now()
+  const w = (id: string, state: 'answer' | 'working' | 'done', summary = '', extra = {}) => ({ id, name: id, state, summary, updatedAt: now - 1000, ...extra })
+  const rows = [
+    { id: 'main', name: 'Glass', main: true, state: 'working' as const, summary: '결제 모듈 고치는 중' },
+    w('결제', 'answer', '재시도는 몇 번?'), w('로그인', 'answer', '토큰 만료 시간?'), w('검색', 'answer', '정렬?'),
+    w('입력 검증', 'working'), w('README', 'working'), w('문서', 'working'), w('빌드', 'working'),
+    w('옛 일', 'done', '', { old: true, updatedAt: now - 86400_000 }), w('배포 준비', 'done'),
+  ]
+  const s = botStatus('Glass', rows, 6, now)
+  assert.ok(s.lines.length <= 6)
+  assert.match(s.lines[0], /^○ Glass: 작업 중 — 결제 모듈/)
+  assert.match(s.lines[1], /^● 결제: 재시도는 몇 번\?/)
+  assert.ok(s.lines.some((l) => /답변 기다림 \d개 더/.test(l)) || s.lines.filter((l) => l.startsWith('● ')).length >= 3)
+  assert.ok(s.lines.some((l) => /^○ 작업 중 4: 입력 검증, README, 문서 외 1$/.test(l)), s.lines.join(' / '))
+  assert.ok(s.lines.some((l) => /^■ 완료 2 \(최근: 배포 준비\)$/.test(l)), s.lines.join(' / '))
+  assert.deepEqual(s.counts, { answer: 3, working: 4, done: 2 })
+  const g = botStatus('Even2 (Mac)', [w('a', 'working')], 6, now)
+  assert.deepEqual(g.lines, ['○ 작업 중 1: a'])
+  assert.deepEqual(botStatus('Glass', [{ id: 'main', name: 'Glass', main: true, state: 'done', summary: '' }]).lines, ['■ Glass: 쉬는 중', '세션 없음 · 시킬 일을 말하면 세션을 띄워요'])
 })

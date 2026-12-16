@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -146,6 +146,9 @@ let phoneDel: { id: string; name: string } | null = null
 let phoneDelArmed = false
 let phoneDevArmed: string | null = null
 let phoneDevList: DeviceInfo[] | null = null
+/** 0.7.3 bot screen on the phone: the 작업 현황 정리 lines (null: loading) and the 봇 끄기 confirm. */
+let phoneStatus: string[] | null | undefined
+let phoneOffAsk = false
 
 const P_ICON = { answer: '●', working: '○', done: '■' } as const
 const P_LABEL = { answer: tr('답변 필요'), working: tr('작업 중'), done: tr('지난 세션') } as const
@@ -164,6 +167,8 @@ function phoneGo(level: PhoneLevel, session: string | null = null): void {
   phoneCloseAllArmed = false
   phoneBotOffArmed = null
   phoneNewArmed = false
+  phoneStatus = undefined
+  phoneOffAsk = false
   $('homemsg').textContent = ''
   phoneKey = ''
   phoneHome()
@@ -178,7 +183,7 @@ function phoneHome(): void {
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
     phoneKillArmed, phoneCloseAllArmed, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
-    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate])
+    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk])
   if (key === phoneKey) return
   phoneKey = key
   for (const lv of ['bots', 'bot', 'sessions', 'session'] as const) $(`lv-${lv}`).hidden = !ui.connected || lv !== phoneLevel
@@ -259,9 +264,57 @@ function phoneHome(): void {
     box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
     const acts = $('botacts')
     acts.replaceChildren()
-    const go = el('button', '', sessionsLabel(ui))
+    // 0.7.3: the bot's own four buttons, in the glasses' order.
+    const talk = el('button', '', tr('직접 말하기'))
+    talk.onclick = () => {
+      $('prompt').scrollIntoView({ block: 'center' })
+      $<HTMLTextAreaElement>('prompt').focus()
+    }
+    const sum = el('button', 'alt', tr('작업 현황 정리'))
+    sum.onclick = async () => {
+      phoneStatus = null
+      phoneHome()
+      try {
+        phoneStatus = (await client.botStatus()).lines
+      } catch (err) {
+        phoneStatus = [tr('정리하지 못했어요: {0}', errText(err))]
+      }
+      phoneHome()
+    }
+    const go = el('button', 'alt', tr('전체 보기 · {0}', sessionsLabel(ui)))
     go.onclick = () => phoneGo('sessions')
-    acts.appendChild(go)
+    const off = el('button', 'kill', tr('봇 끄기'))
+    off.onclick = () => {
+      phoneOffAsk = true
+      phoneHome()
+    }
+    acts.append(talk, sum, go, off)
+    if (phoneStatus !== undefined) {
+      const box = el('div', 'status')
+      box.append(el('b', '', tr('{0} 작업 현황', bot)), el('div', '', phoneStatus ? phoneStatus.join('\n') : tr('정리하는 중…')))
+      acts.appendChild(box)
+    }
+    if (phoneOffAsk) {
+      // The "확인 필요" pattern: the question, what happens, 1 취소 (추천) / 2 봇 끄기.
+      const n = liveSessions(ui).filter((x) => x.canStop !== false).length
+      const box = el('div', 'confirm')
+      box.append(el('b', '', tr('확인 필요: {0} 를 끌까요?', bot)),
+        el('div', '', tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
+      const no = el('button', '', tr('1 취소 (추천)'))
+      no.onclick = () => {
+        phoneOffAsk = false
+        phoneHome()
+      }
+      const yes = el('button', 'kill', tr('2 봇 끄기'))
+      yes.onclick = async () => {
+        phoneOffAsk = false
+        yes.disabled = true
+        await botOff(ui.bot.id)
+        $('homemsg').textContent = tr('{0} 봇을 껐어요 (폴더·대화는 남아요)', bot)
+      }
+      box.append(no, yes)
+      acts.appendChild(box)
+    }
     const rel = relatedSession(ui)
     if (rel) {
       const b = el('button', 'alt', tr('세션 보기 · {0}', rel.name))
@@ -737,13 +790,21 @@ async function deviceState(d?: DeviceState): Promise<void> {
   }
 }
 
-/** "봇 끄기" (second tap): ends that bot's chat, keeps its folder; back to the bot list. */
+/**
+ * "봇 끄기" (0.7.3, after its confirm): the bridge stops the bot's turn and its live sessions and
+ * keeps everything. Glass stays (back on its screen); a made bot leaves the list (to the bot list).
+ */
 async function botOff(id: string): Promise<void> {
   const card = ui.bots.find((b) => b.id === id)
   try {
     const r = await client.botOff(id)
-    diag('bot-off', { bot: id, warn: r.warning?.slice(0, 60) })
-    toast(tr('{0} 봇을 껐어요{1}', card?.name ?? id, r.warning ? tr(' (채팅 닫기는 실패)') : ''), 4000)
+    diag('bot-off', { bot: id, stopped: r.stopped, kept: r.kept, warn: r.warning?.slice(0, 60) })
+    const stopped = r.stopped ? tr(' · 세션 {0}개 멈춤', r.stopped) : ''
+    toast(tr('{0} 봇을 껐어요{1}', card?.name ?? id, stopped + (r.warning ? tr(' (일부 실패)') : '')), 4000)
+    if (r.kept) {
+      await Promise.all([refreshSessions(), refreshBots()])
+      return toBot()
+    }
     ui.bots = ui.bots.filter((b) => b.id !== id)
     const def = ui.bots.find((b) => b.default) ?? GLASS
     if (ui.bot.id === id) await switchBot(def.id)
@@ -874,6 +935,22 @@ async function syncMain(): Promise<void> {
     ui.done = { prompt: s.prompt, text: s.text ?? s.lines.join('\n'), status, changedFiles: s.changedFiles, tests: s.tests ?? null }
     ui.prompt = s.prompt
   }
+}
+
+/** "작업 현황 정리" (0.7.3): the bridge builds it from the bot's sessions, so it is instant. */
+async function openStatus(): Promise<void> {
+  ui.screen = 'status'
+  ui.status = null
+  ui.focus = 0
+  ui.armed = false
+  draw()
+  try {
+    ui.status = await client.botStatus()
+    diag('bot-status', { bot: ui.bot.id, lines: ui.status.lines.length })
+  } catch (err) {
+    ui.status = { lines: [tr('정리하지 못했어요: {0}', errText(err))], counts: { answer: 0, working: 0, done: 0 }, at: Date.now() }
+  }
+  if (ui.screen === 'status') draw()
 }
 
 /** Level 3: one session's content and actions. */
@@ -1501,15 +1578,20 @@ async function act(action: string): Promise<void> {
       }
       return
     }
-    case 'botoff': {
-      // Turn this bot off (not Glass); it runs on the second tap.
-      if (!ui.armed) {
-        ui.armed = true
-        return draw()
-      }
+    case 'status':
+      return openStatus()
+    case 'offask':
+      // "봇 끄기" (0.7.3): a "확인 필요" screen first, "그대로 두기" focused.
+      ui.offCount = liveSessions(ui).filter((s) => s.canStop !== false).length
+      ui.screen = 'botoff'
+      ui.focus = 0
       ui.armed = false
+      return draw()
+    case 'offcancel':
+      toast(tr('그대로 뒀어요'))
+      return toBot()
+    case 'botoff':
       return botOff(ui.bot.id)
-    }
     case 'botdel':
       // "봇 삭제": the warning first, 취소 focused.
       ui.screen = 'botdel'
@@ -1728,6 +1810,8 @@ async function onGesture(g: Gesture): Promise<void> {
     }
     case 'convo':
     case 'result':
+    case 'status':
+    case 'botoff':
     case 'stop':
     case 'session':
     case 'speak':
@@ -1738,6 +1822,8 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
       if (g === 'double') {
         if (ui.screen === 'stop') return act('resume')
+        if (ui.screen === 'botoff') return act('offcancel')
+        if (ui.screen === 'status') return toBot()
         if (ui.screen === 'session') return toList(ui.session?.id)
         if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
         // Level 1: double tap goes up to the bot list, or to what the banner points at (another

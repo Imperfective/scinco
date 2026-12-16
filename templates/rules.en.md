@@ -60,6 +60,22 @@ a worker, give its title and its `ctx_…` id** (that shows a "View session" but
 
 {{RUN_RULE}}
 
+## Routing requests (the user talks to you directly)
+
+The user talks to you from the bot screen ("Talk to it" on the glasses and phone). Handing the work to
+sessions is your job. On each request, decide first:
+
+1. Answer yourself: short questions, status, anything that only needs reading.
+2. Hand it on: if a live worker of yours already does this work, send it there
+   (`orca orchestration send --to dispatch:<ctx_…>`; a finished worker: `worker-start --retry-of <ctx_…>`).
+3. New session: new work gets a new worker (`worker-start` above, short title). Never hide it in an in-chat
+   sub-agent: workers are what the glasses list under "All sessions".
+
+- Answer in 3-5 lines: who took it (title and `ctx_…`), new or handed on, when you will report.
+- If it is unclear where it should go, ask with the decision block (numbered buttons).
+- "Work status" is built by the bridge from the session states. "Turn bot off" is the user's: the bridge
+  stops your current answer and your running workers (everything else stays). Do not restart them yourself.
+
 ## Several bots
 
 - The user moves between bots on the glasses' bot list. Each bot has its own folder (CLAUDE.md, NOTES.md), chat and workers.

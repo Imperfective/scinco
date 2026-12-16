@@ -145,7 +145,7 @@ export const botScreens: Record<string, Ui> = {
   },
   'bots-9-research-sessions': { ...rs, screen: 'list', session: undefined, listFocus: 1 },
   'bots-10-banner': { ...multi, screen: 'result', banner: { id: 'research', name: 'Research', bot: 'research', botName: 'Research', kind: 'answer' } },
-  'bots-11-botoff': { ...rs, screen: 'result', approval: undefined, done: { prompt: '오늘은 그만', status: 'completed', text: '알겠습니다. 찾은 논문 목록은 NOTES.md 에 남겨 뒀어요.' }, focus: 4, armed: true },
+  'bots-11-botoff': { ...rs, screen: 'botoff', approval: undefined, done: { prompt: '오늘은 그만', status: 'completed', text: '알겠습니다. 찾은 논문 목록은 NOTES.md 에 남겨 뒀어요.' }, focus: 1, offCount: 1 },
   'bots-12-model': { ...rs, screen: 'model', pick: 'model', focus: 2 },
 }
 Object.assign(extraScreens, botScreens)
@@ -233,3 +233,36 @@ export const editorScreens: Record<string, Ui> = {
   ] } },
 }
 Object.assign(extraScreens, editorScreens)
+
+// 0.7.3: the bot screen (talk to the bot directly; it hands work to sessions itself), 작업 현황 정리,
+// 봇 끄기 with a "확인 필요" confirm.
+const routed = {
+  prompt: '환불 API 도 붙이고, 입력 검증은 끝나면 PR 올려 줘', status: 'completed' as const,
+  text: '두 가지로 나눴어요.\n'
+    + '1) 환불 API: 새 세션 "환불 API"(ctx_91a0c3f2b7d1)를 띄웠어요. 결제 모듈과 같은 저장소예요.\n'
+    + '2) 입력 검증(ctx_2b8e44f0a913)에는 "끝나면 PR" 을 이어 맡겼어요. 지금 2/4 단계예요.\n'
+    + '결제 모듈은 아직 재시도 횟수를 기다려요. 끝나는 대로 알려드릴게요.\n\n'
+    + '세부: 환불 API 세션은 결제 모듈의 재시도 정책이 정해지면 그 값을 그대로 씁니다. 테스트는 기존 결제 테스트 옆에 추가하고, '
+    + '실패하면 바로 멈추고 보고하도록 했어요. 입력 검증 PR 은 main 대상 초안(draft)으로 올리고 리뷰어는 비워 둡니다.',
+}
+const routedSessions = sortSessions([
+  ...orchSessions.map((x) => (x.main ? { ...x, summary: '두 가지로 나눴어요' } : x)),
+  { id: 'w6', name: '환불 API', state: 'working', summary: '[1/4] 결제 모듈 구조 읽는 중', dispatchId: 'ctx_91a0c3f2b7d1', canStop: true, updatedAt: now - 5_000 },
+])
+const botView: Ui = { ...orch, bots, canCreate: true, settings, sessions: routedSessions, done: routed, session: routedSessions.find((x) => x.main) }
+export const bot073Screens: Record<string, Ui> = {
+  'bot3-1-screen': { ...botView, focus: 0 },
+  'bot3-2-status': {
+    ...botView, screen: 'status', focus: 0,
+    status: {
+      lines: ['■ Glass: 쉬는 중', '● 결제 모듈: 재시도는 몇 번으로 할까요?', '○ 작업 중 2: 환불 API, 입력 검증', '■ 완료 3 (최근: README 정리)'],
+      counts: { answer: 1, working: 2, done: 3 }, at: now,
+    },
+  },
+  'bot3-3-off-confirm': { ...botView, screen: 'botoff', focus: 0, offCount: 3 },
+  'bot3-4-off-armed': { ...botView, screen: 'botoff', focus: 1, offCount: 3 },
+  'bot3-5-working': { ...botView, screen: 'convo', active: true, prompt: '로그인 화면 다크 모드도 해 줘', reply: '어디에 맡길지 보고 있어요. 비슷한 세션이 없어 새로 띄울게요.\n', lastTool: 'orca orchestration worker-start', done: undefined },
+  'bot3-6-page2': { ...botView, screen: 'full', page: 1 },
+  'bot3-7-sessions': { ...botView, screen: 'list', session: undefined, listFocus: 2 },
+}
+Object.assign(extraScreens, bot073Screens)

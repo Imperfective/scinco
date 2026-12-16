@@ -29,7 +29,11 @@
 //   POST /test-question               -> {turnId} a fake question for the button test (never sent to Glass)
 //   GET  /bots                        -> {bots: BotCard[], last, canCreate}  (0.7.0: several bots)
 //   POST /bots {name, purpose, agent?, folder?} -> {bot, turnId}  (agent/folder: integrations/hub.ts)  "+ 새 봇": home folder + rules, its chat, a first message
-//   POST /bots/off {id}               -> {ok, id, warning?}  "봇 끄기": ends its chat, keeps its folder
+//   POST /bots/off {id}               -> {ok, id, stopped, kept, warnings, warning?}  "봇 끄기" (0.7.3): stops its
+//                                        turn and its live sessions, keeps everything; a made bot also has its
+//                                        chat closed and leaves the list, Glass stays (kept: true)
+//   GET  /bots/status?bot=<id>        -> {bot, lines, counts, at}  "작업 현황 정리" (0.7.3): ≤6 short lines
+//                                        built from the bot's sessions (waiting on the owner, working, done)
 //   POST /bots/delete {id}            -> {ok, id, stopped, trash, warnings}  "봇 삭제" (0.7.1): stops its own
 //                                        sessions, closes its chat, hides it in Orca, moves its folder to trash
 //   POST /bots/open {id}              -> {ok, last}  the owner opened this bot (clients open there next time)
@@ -57,6 +61,7 @@ import { serveStatic } from './static.ts'
 import { TurnManager } from './turns.ts'
 import { BotRegistry } from './bots.ts'
 import { OtherSessions } from './others.ts'
+import { botStatus } from './status.ts'
 import { Pairing } from './pair.ts'
 import { Devices, type Who } from './devices.ts'
 import { Guard, clientIp } from './guard.ts'
@@ -99,7 +104,7 @@ export interface ServerOptions {
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open'])
+const API_PATHS = new Set(['/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -356,7 +361,21 @@ export function createBridgeServer(opts: ServerOptions): Server {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
           if (OtherSessions.isGroupId(id)) throw new HttpError(409, '세션 묶음은 끄거나 삭제할 수 없어요')
-          return send(res, 200, { ok: true, ...(await registry.remove(id)) })
+          const r = await registry.turnOff(id)
+          console.log(`bot-off id=${id} stopped=${r.stopped} kept=${r.kept} by=${who.id}`)
+          // `warning`: what 0.7.0 clients show.
+          return send(res, 200, { ok: true, ...r, ...(r.warnings.length ? { warning: r.warnings.join('; ') } : {}) })
+        }
+        case 'GET /bots/status': {
+          // "작업 현황 정리" (0.7.3): built here from the bot's sessions, instant; a group too.
+          const id = url.searchParams.get('bot')
+          if (OtherSessions.isGroupId(id)) {
+            const group = await registry.others?.get(id!)
+            if (!group) throw new HttpError(404, `no group ${id}`)
+            return send(res, 200, { bot: group.id, ...botStatus(group.name, await group.sessions()) })
+          }
+          const spec = registry.spec(id)
+          return send(res, 200, { bot: spec.id, ...botStatus(spec.name, await registry.manager(spec.id).sessions()) })
         }
         case 'POST /bots/open': {
           const { id } = await readJson(req)
