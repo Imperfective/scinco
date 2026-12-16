@@ -55,8 +55,10 @@ export interface BotCard {
   group?: boolean
   /** Groups: finished sessions on its list. */
   past?: number
+  /** A bot on another PC (pcs.ts): `id` is `pc-<hex8>.<bot>`. */
+  remote?: boolean
   /** Groups (0.7.4): can its bot be talked to from here; `reason` (one line) when not. */
-  reach?: { ok: boolean; reason?: string }
+  reach?: { ok: boolean; reason?: string; open?: string }
 }
 
 /** What makes and drives bots on one backend. */

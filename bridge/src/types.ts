@@ -127,6 +127,8 @@ export interface SessionInfo {
   dispatchId?: string
   /** The owner may stop/close it from the glasses (POST /sessions/stop). */
   canStop?: boolean
+  /** The owner can message it without a Dispatch (a session on another PC, pcs.ts). */
+  canDirect?: boolean
   /** Finished a while ago (OLD_SESSION_MS): listed under "지난 세션", not on the home screen. */
   old?: boolean
 }

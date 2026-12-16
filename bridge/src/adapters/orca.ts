@@ -303,7 +303,7 @@ interface OrcaTurn {
 
 const SESSION_RE = /^(?:orca_session_id:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-function parse(r: ExecResult, what: string): Record<string, any> {
+export function parse(r: ExecResult, what: string): Record<string, any> {
   try {
     const j = JSON.parse(r.stdout)
     if (j.ok === false) throw new Error(j.error?.message ?? 'not ok')
@@ -353,6 +353,10 @@ export class OrcaAdapter implements Adapter {
     }
   }
 
+  get target(): string {
+    return this.opts.target
+  }
+
   private async orca(args: string[], what: string, timeoutMs = 30_000): Promise<Record<string, any>> {
     return parse(await this.opts.run([...args, '--json'], timeoutMs), what)
   }
@@ -370,7 +374,7 @@ export class OrcaAdapter implements Adapter {
     if (kind !== 'bot' || !value) throw new Error(`ORCA_TARGET must be session:<id>, bot:<name> or home:<dir>, got ${this.opts.target}`)
     const res = await this.orca(['bot', 'chats', '--bot', value], 'bot chats')
     const chats: any[] = Array.isArray(res.chats) ? res.chats : Array.isArray(res) ? res : []
-    const home = chats.find((c) => /home/i.test(String(c.title ?? c.kind ?? ''))) ?? chats[0]
+    const home = chats.find((c) => c.home === true && !c.closed) ?? chats.find((c) => /home/i.test(String(c.title ?? c.kind ?? ''))) ?? chats[0]
     const id = findKey(home, /orcaSessionId|sessionId/i) ?? findKey(home, /^id$/)
     if (!id) throw new Error(`could not find a chat session for bot ${value}`)
     return (this.session = norm(id))

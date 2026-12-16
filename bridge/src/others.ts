@@ -33,8 +33,10 @@ export interface GroupDef {
 export interface Reach {
   ok: boolean
   reason?: string
-  /** Sends the owner's words to that bot (only when ok). */
-  send?: (text: string) => Promise<void>
+  /** The PC or bot (`pc-<hex8>[.<bot>]`, pcs.ts) the clients open: where to pick a bot, or where its answer comes. */
+  open?: string
+  /** Sends the owner's words to that bot (only when ok); the turn that waits for its answer, when there is one. */
+  send?: (text: string) => Promise<string | void>
 }
 
 /** The groups there are right now (a coordinator with no worker left here has no group). */
@@ -144,7 +146,7 @@ export class SessionGroup {
   /** "직접 지시": straight into that worker. No bot carries it when its input is gone (409). */
   async direct(id: string, text: string): Promise<{ id: string; via: 'chat' | 'terminal' }> {
     const s = await this.one(id)
-    if (!s.dispatchId || !this.adapter.direct) throw new HttpError(409, `${s.name} 에는 직접 보낼 수 없어요`)
+    if ((!s.dispatchId && !s.canDirect) || !this.adapter.direct) throw new HttpError(409, `${s.name} 에는 직접 보낼 수 없어요`)
     const r = await this.adapter.direct(s.id, text)
     if (r.via === 'glass') throw new HttpError(409, `${s.name} 의 입력이 닫혀 있어 보낼 수 없어요`)
     return { id: s.id, via: r.via }
@@ -157,11 +159,11 @@ export class SessionGroup {
   }
 
   /** "직접 말하기" to the group's bot (409 with the reason when it cannot be reached). */
-  async talk(text: string): Promise<{ sent: true; to: string }> {
+  async talk(text: string): Promise<{ sent: true; to: string; open?: string; turnId?: string }> {
     const r = await this.reach()
     if (!r.ok || !r.send) throw new HttpError(409, r.reason ?? `${this.name} 에게는 여기서 말할 수 없어요`)
-    await r.send(text)
-    return { sent: true, to: this.name }
+    const turnId = await r.send(text)
+    return { sent: true, to: this.name, ...(r.open ? { open: r.open } : {}), ...(turnId ? { turnId } : {}) }
   }
 
   /**
@@ -195,7 +197,7 @@ export class SessionGroup {
       state: asks ? 'answer' : live.length ? 'working' : 'idle', live: live.length, asks, past: rows.length - live.length,
       last: newest ? flat(`${newest.name}: ${newest.summary}`).slice(0, 160) : '',
       ...(updatedAt ? { updatedAt } : {}),
-      reach: { ok: reach.ok, ...(reach.reason ? { reason: reach.reason } : {}) },
+      reach: { ok: reach.ok, ...(reach.reason ? { reason: reach.reason } : {}), ...(reach.open ? { open: reach.open } : {}) },
     }
   }
 }
@@ -315,6 +317,8 @@ export interface OrcaGroupsOptions {
   run: OrcaRunner
   /** Bots on the list (their workers are theirs) and every bot id ever made. */
   bots: () => { on: ReadonlySet<string>; known: ReadonlySet<string> }
+  /** How the bot of a computer is reached (pcs.ts: the bots that PC exposes, the last one used). */
+  reach?: (computer: string) => Promise<Reach>
   /** Coordinator names (GLASS_COORDINATOR_NAMES). */
   names?: ReadonlyMap<string, string>
 }
@@ -361,50 +365,7 @@ export function orcaGroups(o: OrcaGroupsOptions): GroupSource {
       }
       const name = coordinatorName(from, o.names ?? new Map())
       const purpose = from ? `${from} 에서 시작한 이 서버의 세션` : '목록에 없는 봇이 띄운 이 서버의 세션'
-      return { id, name, purpose, adapter, ...(from ? { reach: () => reachOf(from, o.run) } : {}) }
+      return { id, name, purpose, adapter, ...(from && o.reach ? { reach: () => o.reach!(from) } : {}) }
     })
-  }
-}
-
-/** `orca bot list --json` (the computers paired with this Orca and the bots they share), 15 s cache per runner. */
-const botLists = new WeakMap<OrcaRunner, { at: number; value: Promise<any[]> }>()
-async function pairedClients(run: OrcaRunner): Promise<Array<{ name: string; onClient: string; bots: Array<{ name?: string }> }>> {
-  let c = botLists.get(run)
-  if (!c || Date.now() - c.at > 15_000) {
-    c = {
-      at: Date.now(),
-      value: run(['bot', 'list', '--json'], 20_000).then((r) => {
-        if (r.code !== 0) throw new Error((r.stderr || r.stdout).slice(0, 120))
-        const j = JSON.parse(r.stdout)
-        return (j.result ?? j).clients ?? []
-      }),
-    }
-    botLists.set(run, c)
-  }
-  return c.value.catch((err) => {
-    botLists.delete(run)
-    throw err
-  })
-}
-
-const norm = (t: string) => t.replace(/\u00a0/g, ' ').trim()
-
-/**
- * 0.7.4: can the coordinator `from` (a computer name, e.g. the owner's Mac) be talked to from here?
- * Only when that computer is paired with this Orca right now and shares a bot; the owner's words
- * then go to that bot as a question (`orca orchestration send --to bot:<name> --on-client <id>`).
- */
-export async function reachOf(from: string, run: OrcaRunner): Promise<Reach> {
-  const client = (await pairedClients(run)).find((c) => norm(String(c.name ?? '')) === norm(from))
-  if (!client) return { ok: false, reason: `${from} 이(가) 이 서버에 연결돼 있지 않아요 (꺼졌거나 반납됨). 세션은 그대로 볼 수 있어요` }
-  const bot = (client.bots ?? []).map((b) => String(b.name ?? '')).find(Boolean)
-  if (!bot) return { ok: false, reason: `${from} 은(는) 연결돼 있지만 이 서버에 내보인 봇이 없어 직접 말할 수 없어요` }
-  return {
-    ok: true,
-    send: async (text) => {
-      const r = await run(['orchestration', 'send', '--to', `bot:${bot}`, '--on-client', client.onClient, '--type', 'question',
-        '--subject', `안경에서: ${text.slice(0, 60)}`, '--body', text, '--json'], 30_000)
-      if (r.code !== 0) throw new HttpError(502, `${bot} 에게 보내지 못했어요: ${(r.stderr || r.stdout).slice(0, 160)}`)
-    },
   }
 }

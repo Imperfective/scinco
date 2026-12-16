@@ -42,6 +42,10 @@
 //   per coordinator elsewhere, `elsewhere` when it cannot be named). With ?bot=<group>: GET /sessions,
 //   POST /sessions/close|stop and /sessions/direct work; /state, /turns, /summary are empty; everything
 //   else (talking, new session, close-past, model) is 409, and /bots/off|delete refuse a group.
+//   Every PC in one place (pcs.ts): GET /pcs -> {pcs: PcCard[]} this PC first, then the PCs its Orca is
+//   paired with; POST /pcs/forget {id} takes one that is off from the list. ?bot=pc-<hex8> = all of a
+//   PC's sessions (a group), ?bot=pc-<hex8>.<bot> = one of its bots; every bot-scoped route above works
+//   on them, read-only while the PC is off (409).
 //   /events and /summary?turn= find the bot from the turn id.
 //   GET  /healthz                     -> {ok} (no auth, nothing else)
 //   GET  /chat                        -> lock screen + loader (no auth, no data): with a stored token it
@@ -57,10 +61,12 @@ import type { EditorHub } from './integrations/editors.ts'
 import type { AgentHub } from './integrations/hub.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { serveStatic } from './static.ts'
 import { TurnManager } from './turns.ts'
 import { BotRegistry } from './bots.ts'
 import { OtherSessions } from './others.ts'
+import { OFF, PcHub, type PcCard } from './pcs.ts'
 import { botStatus } from './status.ts'
 import { Pairing } from './pair.ts'
 import { Devices, type Who } from './devices.ts'
@@ -100,13 +106,17 @@ export interface ServerOptions {
   editors?: EditorHub
   /** Agent sessions from the glasses: /agents, /folders, /sessions/start (integrations/hub.ts). */
   agents?: AgentHub
+  /** The other PCs this bridge's Orca is paired with (absent: only this PC is listed). */
+  pcs?: PcHub
+  /** This PC's name on the PC list. */
+  pcName?: () => string
   /** Continuity: GET /memory/snapshot, what the phone caches to read history with the PC off. */
   memory?: () => Promise<unknown>
 }
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
+const API_PATHS = new Set(['/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -194,6 +204,18 @@ export function createBridgeServer(opts: ServerOptions): Server {
   const send = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify(body))
+  }
+
+  /** A bot or session list on another PC (404 when this bridge has no hub). */
+  const pc = (ref: string) => {
+    if (!opts.pcs) throw new HttpError(404, 'this bridge lists no other PCs')
+    return opts.pcs.resolve(ref)
+  }
+  /** This PC's own line: its bots and groups, as on GET /bots. */
+  const herePc = async (): Promise<PcCard> => {
+    const bots = await registry.cards()
+    const live = bots.reduce((n, b) => n + b.live, 0)
+    return { id: 'here', name: opts.pcName?.() ?? hostname(), kind: 'here', state: 'on', bots, live, asks: bots.reduce((n, b) => n + b.asks, 0), lastBot: registry.last }
   }
 
   return createServer(async (req, res) => {
@@ -284,11 +306,15 @@ export function createBridgeServer(opts: ServerOptions): Server {
       // The bot this request is about (?bot=, default Glass); turn-scoped reads follow the turn.
       const turnParam = url.searchParams.get('turn')
       let picked: TurnManager | undefined
-      const bot = () => (picked ??= registry.forTurn(turnParam) ?? registry.manager(url.searchParams.get('bot')))
+      const botParam = url.searchParams.get('bot')
+      // A bot or the sessions of another PC; a PC that is off is read-only.
+      const remote = PcHub.isRef(botParam) && !turnParam && !url.pathname.startsWith('/bots') ? await pc(botParam) : undefined
+      if (remote && !remote.online && req.method !== 'GET' && !url.pathname.startsWith('/voice')) throw new HttpError(409, OFF(remote.name))
+      const bot = () => (picked ??= registry.forTurn(turnParam) ?? opts.pcs?.forTurn(turnParam) ?? remote?.manager ?? registry.manager(botParam))
       // 0.7.2: ?bot=<group> (sessions no bot started) has sessions only, no conversation.
-      const groupParam = url.searchParams.get('bot')
-      if (OtherSessions.isGroupId(groupParam) && !url.pathname.startsWith('/bots') && route !== 'POST /voice') {
-        const group = await registry.others?.get(groupParam!)
+      const groupParam = botParam
+      if ((OtherSessions.isGroupId(groupParam) || remote?.group) && !url.pathname.startsWith('/bots') && !turnParam && route !== 'POST /voice') {
+        const group = remote?.group ?? await registry.others?.get(groupParam!)
         if (!group) throw new HttpError(404, `no group ${groupParam}`)
         switch (route) {
           case 'GET /sessions':
@@ -320,7 +346,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
             if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'text is required')
             const r = await group.talk(text.trim())
             console.log(`group-talk group=${group.id} by=${who.id}`)
-            return send(res, 202, { turnId: null, ...r })
+            return send(res, 202, { ...r, turnId: r.turnId ?? null })
           }
           default:
             throw new HttpError(409, `${group.name} 은(는) 세션 묶음이라 대화·새 세션·일괄 닫기가 없어요`)
@@ -354,9 +380,19 @@ export function createBridgeServer(opts: ServerOptions): Server {
             // 0.7.1: clients show "새 기기가 연결됐어요" when `newest` changes (and is not themselves).
             device: { self: who.id, legacy: who.legacy, newest: devices.newest() },
           })
+        case 'GET /pcs':
+          return send(res, 200, { pcs: [await herePc(), ...((await opts.pcs?.cards()) ?? [])] })
+        case 'POST /pcs/forget': {
+          const { id } = await readJson(req)
+          if (typeof id !== 'string' || !PcHub.isRef(id) || !opts.pcs) throw new HttpError(400, 'a PC id is required')
+          const r = await opts.pcs.forget(id)
+          console.log(`pc-forget id=${id} by=${who.id}`)
+          return send(res, 200, { ok: true, ...r })
+        }
         case 'POST /bots/delete': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+          if (PcHub.isRef(id)) throw new HttpError(409, '다른 PC 의 봇은 그 PC 에서 삭제하세요')
           if (OtherSessions.isGroupId(id)) throw new HttpError(409, '세션 묶음은 끄거나 삭제할 수 없어요')
           const r = await registry.delete(id)
           console.log(`bot-delete id=${id} stopped=${r.stopped} trash=${r.trash ?? '-'} by=${who.id}`)
@@ -382,6 +418,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
             console.log(`group-off group=${id} stopped=${g.stopped} by=${who.id}`)
             return send(res, 200, { ok: true, id, name: group.name, stopped: g.stopped, kept: true, group: true, warnings: g.warnings, ...(g.warnings.length ? { warning: g.warnings.join('; ') } : {}) })
           }
+          if (PcHub.isRef(id)) throw new HttpError(409, '다른 PC 의 봇은 여기서 끄지 않아요. 세션은 하나씩 끌 수 있어요')
           const r = await registry.turnOff(id)
           console.log(`bot-off id=${id} stopped=${r.stopped} kept=${r.kept} by=${who.id}`)
           // `warning`: what 0.7.0 clients show.
@@ -395,12 +432,20 @@ export function createBridgeServer(opts: ServerOptions): Server {
             if (!group) throw new HttpError(404, `no group ${id}`)
             return send(res, 200, { bot: group.id, ...botStatus(group.name, await group.sessions()) })
           }
+          if (PcHub.isRef(id)) {
+            const t = await pc(id)
+            return send(res, 200, { bot: id, ...botStatus(t.group?.name ?? t.manager!.bot, await (t.group ?? t.manager!).sessions()) })
+          }
           const spec = registry.spec(id)
           return send(res, 200, { bot: spec.id, ...botStatus(spec.name, await registry.manager(spec.id).sessions()) })
         }
         case 'POST /bots/open': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+          if (PcHub.isRef(id)) {
+            await opts.pcs?.opened(id)
+            return send(res, 200, { ok: true, last: registry.last })
+          }
           // A group is not a bot: clients still open in the bot used last.
           if (OtherSessions.isGroupId(id)) return send(res, 200, { ok: true, last: registry.last })
           return send(res, 200, { ok: true, last: registry.open(id).id })

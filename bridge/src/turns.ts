@@ -456,7 +456,7 @@ export class TurnManager {
    */
   async direct(id: string, text: string): Promise<{ id: string; via: 'chat' | 'terminal' | 'glass'; turnId?: string; steered?: boolean }> {
     const s = await this.other(id)
-    if (!s.dispatchId) throw new HttpError(409, `${s.name} 은(는) ${this.bot} 가 띄운 세션이 아니에요`)
+    if (!s.dispatchId && !s.canDirect) throw new HttpError(409, `${s.name} 은(는) ${this.bot} 가 띄운 세션이 아니에요`)
     if (!this.opts.adapter.direct) throw new HttpError(501, `${this.adapterName} cannot message sessions directly`)
     const r = await this.opts.adapter.direct(s.id, text)
     if (r.via !== 'glass') return { id: s.id, via: r.via }

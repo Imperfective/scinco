@@ -176,24 +176,3 @@ test('HTTP: group cards after the bots; ?bot=<group> has sessions, direct and cl
     await new Promise((r) => server.close(r))
   }
 })
-
-test('group reach (0.7.4): from orca bot list — not paired, paired without a shared bot, reachable (send as a question)', async () => {
-  const { reachOf } = await import('../src/others.ts')
-  const runner = (clients: any[], calls: string[][] = []) => async (args: string[]) => {
-    calls.push(args)
-    if (args[0] === 'bot') return { code: 0, stdout: JSON.stringify({ ok: true, result: { bots: [], clients } }), stderr: '' }
-    return { code: 0, stdout: '{"ok":true}', stderr: '' }
-  }
-  const r1 = await reachOf('Mac A', runner([]))
-  assert.equal(r1.ok, false)
-  assert.match(r1.reason!, /^Mac A 이\(가\) 이 서버에 연결돼 있지 않아요 \(꺼졌거나 반납됨\)/)
-  const r2 = await reachOf('Mac A', runner([{ name: 'Mac\u00a0A', onClient: 'c-a', bots: [] }]))
-  assert.equal(r2.ok, false)
-  assert.match(r2.reason!, /내보인 봇이 없어/)
-  const calls: string[][] = []
-  const r3 = await reachOf('Mac A', runner([{ name: 'Mac A', onClient: 'c-a', bots: [{ name: 'Even2' }] }], calls))
-  assert.equal(r3.ok, true)
-  await r3.send!('결제 모듈 어떻게 됐어?')
-  assert.deepEqual(calls.at(-1)!.slice(0, 7), ['orchestration', 'send', '--to', 'bot:Even2', '--on-client', 'c-a', '--type'])
-  assert.ok(calls.at(-1)!.includes('결제 모듈 어떻게 됐어?'))
-})

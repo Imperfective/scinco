@@ -58,7 +58,9 @@ import { OrcaAdapter, OrcaDirectory, cliRunner } from './adapters/orca.ts'
 import { BotRegistry, type BotBackend, type BotSpec } from './bots.ts'
 import { orcaBotBackend } from './orca-bots.ts'
 import { OtherSessions, fakeGroups, orcaGroups, parseCoordinatorNames } from './others.ts'
-import { homedir } from 'node:os'
+import { Mailbox, PcHub, continuityPcs, orcaPcs } from './pcs.ts'
+import { fakePcs } from './fake-pcs.ts'
+import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { gitFacts } from './gitfacts.ts'
@@ -166,9 +168,35 @@ setInterval(purge, 6 * 3600_000).unref()
 
 // 0.7.2: workers no bot on the list started (a coordinator elsewhere, e.g. the owner's Mac-side bot)
 // as group cards. Fake backend: demo groups unless FAKE_OTHERS=0 (or FAKE_WORKERS=0).
+// The other PCs (docs/design/multi-pc.md). Never on a shared Orca: what it is paired with belongs to
+// more than one person. BRIDGE_PCS=0 turns it off.
+const herePcName = () => env.BRIDGE_PC_NAME || (continuityName ??= pcNameFromConfig()) || hostname().replace(/\.local$/, '')
+let continuityName: string | undefined
+function pcNameFromConfig(): string {
+  try {
+    return String(JSON.parse(readFileSync(join(stateDir, 'continuity', 'config.json'), 'utf8')).pcName ?? '')
+  } catch {
+    return ''
+  }
+}
+const pcManager = (ref: string, name: string, adapter: Adapter) => new TurnManager({
+  adapter, botName: name,
+  allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST),
+  approvalTimeoutMs: Number(env.BRIDGE_APPROVAL_TIMEOUT_S ?? 600) * 1000,
+  stateFile: join(stateDir, `turns-${ref}.json`),
+  dismissedFile: join(stateDir, `dismissed-${ref}.json`),
+})
+const pcs = shared || env.BRIDGE_PCS === '0' ? undefined : kind === 'orca'
+  ? new PcHub({
+      source: orcaPcs({ run, directory, mailbox: new Mailbox({ run, dir: glassHome ?? homedir(), file: join(stateDir, 'pc-mail.json') }) }),
+      file: join(stateDir, 'pcs.json'), dismissedFile: join(stateDir, 'pcs-dismissed.json'), make: pcManager,
+      saved: () => continuityPcs(stateDir, herePcName),
+    })
+  : kind === 'fake' && env.FAKE_PCS === '1' ? new PcHub({ source: fakePcs(), make: pcManager }) : undefined
+
 const others = shared ? undefined : kind === 'orca'
   ? new OtherSessions(orcaGroups({
-      directory, run, names: parseCoordinatorNames(env.GLASS_COORDINATOR_NAMES),
+      directory, run, reach: pcs ? (name) => pcs.reach(name) : undefined, names: parseCoordinatorNames(env.GLASS_COORDINATOR_NAMES),
       bots: () => ({ on: new Set(registry.list().map((b) => b.id)), known: registry.known() }),
     }), join(stateDir, 'others-dismissed.json'))
   : kind === 'fake' && env.FAKE_OTHERS !== '0' && env.FAKE_WORKERS !== '0'
@@ -248,6 +276,8 @@ const server = createBridgeServer({
   staticDir: env.BRIDGE_STATIC_DIR ? resolve(env.BRIDGE_STATIC_DIR) : undefined,
   downloadDir: env.BRIDGE_DOWNLOAD_DIR ? resolve(env.BRIDGE_DOWNLOAD_DIR) : undefined,
   voice,
+  ...(pcs ? { pcs } : {}),
+  pcName: herePcName,
   // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
   ...(env.BRIDGE_EDITORS !== '0' ? { editors: new EditorHub() } : {}),
   ...(agents ? { agents } : {}),
@@ -314,6 +344,7 @@ async function startContinuity(): Promise<void> {
       devices: () => deviceNames(stateDir),
       defaultAgent: kind,
       workers: workersOf,
+      paired: () => pcs?.snapshot() ?? [],
       log: (l) => console.log(l),
     })
     writer.start()

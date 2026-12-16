@@ -103,6 +103,7 @@ export async function restore(o: RestoreOptions): Promise<RestoreResult> {
   }
   // The phone's history (GET /memory/snapshot) shows the old PCs' sessions too.
   writeJson(archiveFile(o.stateDir), archive)
+  writePcs(o.stateDir, p.repo, read, '', archive)
   // This PC takes the restored bots (their old PC is gone or handing over).
   writeJson(p.state, { bots: {}, hashes: {}, takeLease })
   writeJson(join(o.stateDir, 'bots.json'), botsJson)
@@ -211,6 +212,29 @@ async function projectFolder(project: { name: string; remote?: string }, o: Rest
 }
 
 /**
+ * The PCs the memory repo knows, for the PC list (pcs.ts): each PC that wrote to it, with the bots and
+ * sessions it last had, and the PCs those were paired with. They show as off until they connect.
+ */
+function writePcs(stateDir: string, repoDir: string, read: (rel: string) => string | null, selfPc: string, archive: Record<string, SnapSession[]>): void {
+  type Saved = { name: string; lastSeen?: number; bots: Array<{ id: string; name: string }>; sessions: unknown[] }
+  const out = new Map<string, Saved>()
+  const root = join(repoDir, 'pcs')
+  for (const id of existsSync(root) ? readdirSync(root) : []) {
+    if (id === selfPc) continue
+    const card = JSON.parse(read(`pcs/${id}/pc.json`) ?? 'null') as { name?: string; lastSync?: string } | null
+    if (card?.name) {
+      const sessions = Object.values(archive).flat().filter((s) => s.pc === id || s.pc === card.name || s.id.startsWith(`${id}-`)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30)
+      out.set(card.name, {
+        name: card.name, lastSeen: Date.parse(card.lastSync ?? '') || undefined, bots: [],
+        sessions: sessions.map((s) => ({ id: s.id, name: s.title, state: 'done', summary: s.summary.split('\n')[0].slice(0, 200), text: s.messages.at(-1)?.text.slice(0, 1500), updatedAt: s.updatedAt })),
+      })
+    }
+    for (const p of JSON.parse(read(`pcs/${id}/paired.json`) ?? '[]') as Saved[]) if (p?.name && !out.has(p.name)) out.set(p.name, p)
+  }
+  writeJson(join(paths(stateDir).root, 'pcs-elsewhere.json'), [...out.values()])
+}
+
+/**
  * `cli.ts archive`: the sessions other PCs wrote, decrypted into archive.json so the phone's history
  * shows them on this PC too (restore does this once; run again to pick up newer ones).
  */
@@ -230,5 +254,6 @@ export function buildArchive(stateDir: string, repoDir: string, identity: string
     n += others.length
   }
   writeJson(archiveFile(stateDir), archive)
+  writePcs(stateDir, repoDir, read, selfPc, archive)
   return n
 }

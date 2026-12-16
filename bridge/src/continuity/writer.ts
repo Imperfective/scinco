@@ -43,6 +43,8 @@ export interface WriterOptions {
   defaultAgent?: string
   /** Worker sessions per bot (Orca worker-list, AgentProvider sessions()). */
   workers?: (botId: string) => Promise<WorkerInfo[]>
+  /** The other PCs this bridge reaches, with their last known bots and sessions (pcs.ts). */
+  paired?: () => Array<{ name: string; bots: unknown[]; sessions: Array<{ summary: string; text?: string }> }>
   now?: () => number
   log?: (line: string) => void
 }
@@ -75,6 +77,7 @@ export class ContinuityWriter {
   private poll?: NodeJS.Timeout
   private running?: Promise<SyncResult>
   private again = false
+  private pairedHash = ''
   private seen = new Map<string, number>()
   private lastSync = 0
   private readonly o: WriterOptions
@@ -177,6 +180,16 @@ export class ContinuityWriter {
       lang: this.o.lang ?? 'ko',
       bots: bots.filter((b) => !b.off).map((b) => b.id),
     }, null, 1))
+    const paired = this.o.paired?.() ?? []
+    // Times alone are not a change worth a commit.
+    if (paired.length) {
+      const facts = JSON.stringify(paired, (k, v) => (k === 'lastSeen' || k === 'updatedAt' ? undefined : v))
+      const h = createHash('sha256').update(facts).digest('hex')
+      if (this.pairedHash !== h) {
+        this.pairedHash = h
+        put(`${pc}/paired.json`, JSON.stringify(paired, (_k, v) => (typeof v === 'string' ? redact(v, this.extra) : v), 1))
+      }
+    }
     const devices = (this.o.devices?.() ?? []).map((d) => ({ name: d.name, first: d.first, last: d.last }))
     // Devices pair with one bridge: each PC lists its own (names only).
     put(`${pc}/devices.json`, JSON.stringify(devices, null, 1))
