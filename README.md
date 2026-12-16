@@ -59,7 +59,7 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 - **PC가 꺼지거나 초기화돼도 이어지는 기록**: 봇과 세션, 대화를 암호화해 내 GitHub 비공개 저장소에 보관합니다
   (`scinco memory connect`). 새 PC에서는 `scinco restore` 로 되살립니다.
 
-자세히: [여러 PC에서 쓰기](https://docs.scinco.dev/multi-pc/)
+자세히: [여러 PC에서 쓰기](website/docs/src/content/docs/multi-pc.md)
 
 ### 지원 도구
 
@@ -234,7 +234,7 @@ them from one pair of glasses.
 - **History that outlives the PC**: bots, sessions and conversations are encrypted and kept in a private repository on
   your own GitHub (`scinco memory connect`). On a new PC, `scinco restore` brings them back.
 
-More: [Using several PCs](https://docs.scinco.dev/en/multi-pc/)
+More: [Using several PCs](website/docs/src/content/docs/en/multi-pc.md)
 
 ### Supported tools
 
