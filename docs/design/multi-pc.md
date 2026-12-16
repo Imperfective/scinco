@@ -102,8 +102,29 @@ show it. PCs that only ever synced through Continuity appear as **꺼짐** too.
 - The SSH tunnel ends on the hub's loopback address. Other users logged in to the hub could open that
   port, but Orca still requires the pairing credentials.
 
+## Orca Items that need the owner
+
+A bot's Items in **Needs you** (`bridge/src/items.ts`) are rows of its session list with `item`, so every client lists
+them under 확인 필요 and they count in the bot's and the PC's `asks`. They are not sessions: they never count as one.
+
+- **Reading**: `orca bot item list --bot <id> --status needs-you [--environment <id>] --json`. One read per bot, kept
+  15 s and renewed behind the list; at most three at once per PC. The first read holds a list up for 2.5 s at most. When
+  a read fails the last known items stay for 5 minutes. An Orca without the command is asked again after 10 minutes.
+  `BotCard.itemsNote` says in one line why items may be missing.
+- **Left out**: snoozed items until `snoozedUntil`, and an item whose question is open in a chat on the same list.
+- **Answering**: Orca has no command that writes the owner's answer into an item. `bot item comment` and `bot item set`
+  speak as the bot, so the bridge does not use them. The answer goes to the owning bot's Home Chat as the owner's own
+  message (`agent send`), naming the item and its question, and the bot changes its item itself.
+- **Before sending** the item is read again: a changed question, a handled item or a failed read sends nothing. The same
+  answer is never sent twice. An open question in the bot's chat has to be answered first, because a new message would
+  close it. A dangerous option needs a second tap.
+- **After sending** the item is hidden while the bot works on it. It comes back at once when the message could not be
+  delivered, and after 10 minutes when the bot left it unchanged.
+- **Where not**: `limited` PCs (their Orca sends no items), PCs that are off, and bots Scinco made itself (chats in a
+  folder, not Orca bots). On the hub itself only the bot named in `ORCA_TARGET=bot:<name>` has items here.
+
 ## Limits
 
 - Model and effort of a bot on another PC are changed on that PC (Orca has no command for it remotely).
-- A `limited` PC shows no sessions, because its Orca does not send them.
+- A `limited` PC shows no sessions and no Orca Items, because its Orca does not send them.
 - New bots are made on the PC itself or on its own bridge (B).

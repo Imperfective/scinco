@@ -19,6 +19,8 @@ import { OrcaAdapter, OrcaDirectory, parse, type OrcaRunner } from './adapters/o
 import type { BotCard } from './bots.ts'
 import { answerFor, parseConfirm, parseQuestion } from './confirm.ts'
 import { SessionGroup, type GroupDef, type Reach } from './others.ts'
+import { itemsOn, unasked, type OwnerItems } from './items.ts'
+import { T } from './lang.ts'
 import type { TurnManager } from './turns.ts'
 import { HttpError, type Adapter, type ApprovalChoice, type Emit, type SessionInfo, type TurnHandle } from './types.ts'
 
@@ -66,6 +68,8 @@ export interface PcDef {
   sessions?: GroupDef['adapter']
   /** The conversation with one of its bots. */
   talk?: (bot: PcBot) => Adapter
+  /** env: the Orca Items of one of its bots that wait on the owner. */
+  items?: (bot: string) => OwnerItems
   /** What drives it (another address = another adapter). */
   via?: string
 }
@@ -97,7 +101,7 @@ export interface PcHubOptions {
   /** others-dismissed style list for closed sessions on other PCs. */
   dismissedFile?: string
   /** Builds the conversation of one remote bot. */
-  make: (ref: string, name: string, adapter: Adapter) => TurnManager
+  make: (ref: string, name: string, adapter: Adapter, items?: OwnerItems) => TurnManager
   /** PCs known only from the owner's memory repo (Continuity). */
   saved?: () => PcDef[]
   ttlMs?: number
@@ -224,12 +228,12 @@ export class PcHub {
     const state: PcState = !def.online ? 'off' : def.kind === 'client' ? 'limited' : 'on'
     const rows = group ? await group.sessions() : []
     const live = def.online ? rows.filter((s) => s.state !== 'done') : []
-    const bots = def.bots.map((b) => this.botCard(id, def, b))
+    const bots = await Promise.all(def.bots.map((b) => this.botCard(id, def, b, live)))
     if (group) {
       const g = await group.card()
       bots.push({ ...g, ...(def.online ? {} : { state: 'idle' as const, live: 0, asks: 0, past: rows.length }) })
     }
-    const asks = live.filter((s) => s.state === 'answer').length + bots.filter((b) => !b.group && b.state === 'answer').length
+    const asks = live.filter((s) => s.state === 'answer').length + bots.reduce((n, b) => n + (b.group ? 0 : b.asks), 0)
     const was = this.saved.get(id)
     return {
       id, name: pcName(def.name), kind: def.kind, state, bots, live: live.length, asks,
@@ -238,18 +242,22 @@ export class PcHub {
     }
   }
 
-  private botCard(id: string, def: PcDef, b: PcBot): BotCard {
+  private async botCard(id: string, def: PcDef, b: PcBot, rows: SessionInfo[]): Promise<BotCard> {
     const ref = `${id}.${b.id}`
     const main = this.managers.get(ref)?.m.mainSession()
     const notice = this.managers.get(ref)?.m.lastNotice()
     const said = main?.updatedAt ? main.summary : b.last
     const updatedAt = Math.max(main?.updatedAt ?? 0, b.updatedAt ?? 0) || undefined
+    const box = def.online ? def.items?.(b.id) : undefined
+    const items = box ? unasked(await box.list(), [...(main ? [main] : []), ...rows]) : []
+    const asks = (def.online && main?.state === 'answer' ? 1 : 0) + items.length
+    const note = def.online && def.kind === 'client' ? NO_ITEMS() : box?.note
     return {
       id: ref, name: b.name, purpose: b.purpose || (b.tap ? '보내면 그 PC 에서 허용을 물어요' : ''), default: false, remote: true,
-      state: !def.online ? 'idle' : main?.state === 'answer' ? 'answer' : main?.state === 'working' ? 'working' : 'idle',
-      live: 0, asks: main?.state === 'answer' ? 1 : 0, last: flat(said ?? '').slice(0, 160), ...(updatedAt ? { updatedAt } : {}),
+      state: !def.online ? 'idle' : asks ? 'answer' : main?.state === 'working' ? 'working' : 'idle',
+      live: 0, asks, last: flat(said ?? '').slice(0, 160), ...(updatedAt ? { updatedAt } : {}),
       ...(notice ? { notice: { turnId: notice.turnId, at: notice.at } } : {}),
-      reach: def.online ? { ok: true } : { ok: false, reason: OFF(def.name) },
+      reach: def.online ? { ok: true } : { ok: false, reason: OFF(def.name) }, ...(note ? { itemsNote: note } : {}),
     }
   }
 
@@ -282,7 +290,7 @@ export class PcHub {
     }
     if (!had) {
       const adapter = (l.def.online && l.def.talk?.(b)) || offAdapter(l.def)
-      had = { m: this.o.make(ref, b.name, adapter), via }
+      had = { m: this.o.make(ref, b.name, adapter, l.def.online ? l.def.items?.(b.id) : undefined), via }
       this.managers.set(ref, had)
     }
     return { online: l.def.online, name, manager: had.m }
@@ -356,6 +364,8 @@ export class PcHub {
 /** The better link to one PC first: up before down, full before mail. */
 const rank = (d: PcDef) => (d.online ? 0 : 10) + (d.kind === 'env' ? 0 : d.kind === 'ssh' ? 1 : 2)
 export const OFF = (name: string) => `${pcName(name)} 이(가) 꺼져 있어요. 마지막 상태만 볼 수 있어요`
+/** A computer that only exposes its bots by mail: what its Orca Items say stays there. */
+export const NO_ITEMS = () => T('이 PC 의 Orca 항목은 여기서 안 보여요. 그 PC 의 Orca 에서 확인하세요', 'Orca items on this PC cannot be shown here. Check them in Orca on that PC')
 export const NO_BOTS = (name: string) =>
   `${pcName(name)} 이(가) 내보인 봇이 없어요. 그 PC 의 Orca 에서 Settings → Bots → Messages from other computers 를 항상 허용으로 켜세요`
 
@@ -423,7 +433,7 @@ export interface OrcaPcsOptions {
 }
 
 export function orcaPcs(o: OrcaPcsOptions): PcSource {
-  const envs = new Map<string, { run: OrcaRunner; dir: OrcaDirectory; sessions: PcSessions }>()
+  const envs = new Map<string, { run: OrcaRunner; dir: OrcaDirectory; sessions: PcSessions; items: (bot: string) => OwnerItems; bots: string[] }>()
   const ssh = new Map<string, PcSessions>()
   const t = o.timeoutMs ?? 10_000
   return async () => {
@@ -457,26 +467,29 @@ export function orcaPcs(o: OrcaPcsOptions): PcSource {
     if (!e) {
       const run = envRunner(o.run, id)
       const dir = new OrcaDirectory(run)
-      e = { run, dir, sessions: new PcSessions(run, dir, () => true) }
+      e = { run, dir, sessions: new PcSessions(run, dir, () => true), items: itemsOn(run), bots: [] }
       envs.set(id, e)
     }
-    const { run, sessions } = e
+    const { run, sessions, items } = e
     const base = { name: String(h.name), kind: 'env' as const, via: id }
     const r = await run(['bot', 'list', '--json'], t)
     let list: any
     try {
       list = parse(r, 'bot list')
     } catch (err) {
+      for (const b of e.bots) items(b).drop() // it is off: nothing there can be answered
       // Reachable but refused = the pairing was revoked there; anything else = off.
       const refused = /unauthori|revoked|not paired|forbidden|pairing/i.test(short(err))
       return { ...base, online: false, bots: [], ...(refused ? { note: '페어링이 끊겼어요. 그 PC 에서 다시 등록하세요' } : {}) }
     }
+    e.bots = (list.bots ?? []).map((b: any) => String(b.id ?? b.name))
+    for (const b of e.bots) void items(b).list() // read beside the rest, so the list does not wait for it
     const bots = await Promise.all((list.bots ?? []).map(async (b: any): Promise<PcBot> => {
       const bot: PcBot = { id: String(b.id ?? b.name), name: String(b.name ?? b.id), ...(b.purpose ? { purpose: flat(String(b.purpose)) } : {}) }
       const home = await homeChat(run, bot.id).catch(() => undefined)
       return { ...bot, ...(home?.lastSaid ? { last: flat(String(home.lastSaid)).slice(0, 160) } : {}), ...(home?.lastActivityAt ? { updatedAt: Number(home.lastActivityAt) } : {}) }
     }))
-    return { ...base, online: true, bots, sessions, talk: (b) => new RemoteBot(run, b, sessions, pcName(base.name), o.watchMs) }
+    return { ...base, online: true, bots, sessions, items, talk: (b) => new RemoteBot(run, b, sessions, pcName(base.name), o.watchMs) }
   }
 }
 

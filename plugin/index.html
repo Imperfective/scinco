@@ -23,9 +23,10 @@
       #ask { margin: 12px 0; border: 1px solid #3a5a3a; border-radius: 10px; padding: 10px; background: #132013; }
       #ask .q { font-weight: 600; margin-bottom: 6px; }
       #ask code { display: block; color: #ffd27f; font-size: 13px; margin-bottom: 6px; }
-      #ask .opt { display: block; width: 100%; text-align: left; margin-top: 6px; background: #2b4a2b; }
-      #ask .opt.rec { background: #3a7; }
-      #ask .opt.other { background: #333; }
+      #sopts .q { font-weight: 600; margin: 10px 0 0; white-space: pre-wrap; }
+      #ask .opt, #sopts .opt { display: block; width: 100%; text-align: left; margin-top: 6px; background: #2b4a2b; }
+      #ask .opt.rec, #sopts .opt.rec { background: #3a7; }
+      #ask .opt.other, #sopts .opt.other { background: #333; }
       .card { display: block; width: 100%; text-align: left; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #151a15; color: #eee; }
       .card .t { display: flex; gap: 6px; align-items: baseline; }
       .card .t b { flex: 1; font-weight: 600; }
@@ -143,6 +144,7 @@
       <div id="stitle"></div>
       <div class="usage" id="susage"></div>
       <div id="stext"></div>
+      <div id="sopts" hidden></div>
       <textarea id="sprompt" rows="2" placeholder="이 세션에 보낼 말"></textarea>
       <div class="acts">
         <button id="sdirect">직접 지시</button>

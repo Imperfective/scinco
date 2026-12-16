@@ -61,6 +61,7 @@ import { OrcaAdapter, OrcaDirectory, cliRunner } from './adapters/orca.ts'
 import { BotRegistry, type BotBackend, type BotSpec } from './bots.ts'
 import { orcaBotBackend } from './orca-bots.ts'
 import { OtherSessions, fakeGroups, orcaGroups, parseCoordinatorNames } from './others.ts'
+import { itemsOn, type OwnerItems } from './items.ts'
 import { Mailbox, PcHub, continuityPcs, orcaPcs } from './pcs.ts'
 import { fakePcs } from './fake-pcs.ts'
 import { DemoAdapter, DemoPairing, demoPcs } from './demo.ts'
@@ -189,8 +190,8 @@ function pcNameFromConfig(): string {
     return ''
   }
 }
-const pcManager = (ref: string, name: string, adapter: Adapter) => new TurnManager({
-  adapter, botName: name,
+const pcManager = (ref: string, name: string, adapter: Adapter, items?: OwnerItems) => new TurnManager({
+  adapter, botName: name, items,
   allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST),
   approvalTimeoutMs: Number(env.BRIDGE_APPROVAL_TIMEOUT_S ?? 600) * 1000,
   stateFile: join(stateDir, `turns-${ref}.json`),
@@ -214,6 +215,10 @@ const others = shared ? undefined : kind === 'orca'
     ? new OtherSessions(fakeGroups())
     : undefined
 
+// The default bot's own Orca Items, when it is a bot of this Orca (the chats Scinco opens itself are not).
+const orcaBot = kind === 'orca' && !shared ? /^bot:(.+)$/.exec(env.ORCA_TARGET ?? '')?.[1] : undefined
+const hereItems = orcaBot ? itemsOn(run)(orcaBot) : undefined
+
 registry = new BotRegistry({
   backend,
   others,
@@ -225,6 +230,7 @@ registry = new BotRegistry({
   make: (bot) => new TurnManager({
     adapter: adapterFor(bot),
     botName: bot.name,
+    ...(bot.isDefault && hereItems ? { items: hereItems } : {}),
     allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST),
     approvalTimeoutMs: Number(env.BRIDGE_APPROVAL_TIMEOUT_S ?? 600) * 1000,
     facts: workdir ? () => gitFacts(workdir) : undefined,
@@ -389,7 +395,7 @@ async function workersOf(botId: string) {
   const bot = registry.all().find((b) => b.id === botId)
   if (!bot || bot.off) return []
   const rows = await registry.manager(botId).sessions().catch(() => [])
-  return rows.filter((s) => !s.main && !s.test).map((s) => ({ id: s.id, name: s.name, state: s.state, summary: s.summary, text: s.text, updatedAt: s.updatedAt }))
+  return rows.filter((s) => !s.main && !s.test && !s.item).map((s) => ({ id: s.id, name: s.name, state: s.state, summary: s.summary, text: s.text, updatedAt: s.updatedAt }))
 }
 
 async function memorySnapshot(): Promise<unknown> {

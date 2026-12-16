@@ -22,6 +22,8 @@
 //   POST /sessions/stop {id}         -> same as /sessions/close (0.5.0 clients)
 //   POST /sessions/close-past        -> {ok, closed, released, warnings}  every finished session
 //   POST /sessions/direct {id, text} -> {ok, id, via: chat|terminal|glass}  straight to that worker (not Glass)
+//                                       id `item:…` (a row with `item`, items.ts): the owner's answer to that Orca Item,
+//                                       sent to the bot that owns it (via glass); 409 when its question changed or is answered
 //   POST /sessions/new {text}        -> {turnId, steered}  "새 세션으로 시작: <text>" to Glass
 //   POST /sessions/tell {id, text, ask?} -> {turnId, steered}  "세션 지시|세션 문의 (<name>, <dispatch>): <text>" to Glass
 //   GET  /sessions/settings?id=<id>  -> AgentSettings of one session (0.8.5; rows with `settings`)
