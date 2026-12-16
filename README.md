@@ -27,6 +27,23 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 - 봇이 결정을 물으면 안경·폰에 번호 버튼이 뜹니다. 위험한 선택(push, 배포, 삭제 …)은 두 번 눌러야 합니다.
 - 모델·노력 바꾸기, 봇 만들기·끄기·삭제, 연결된 기기 관리.
 
+### 에이전트와 에디터 (베타)
+
+Orca 봇 말고도 PC 에 설치된 코딩 에이전트를 안경에서 바로 다룰 수 있습니다. 모두 **내 계정**으로 로그인된 내 PC 의
+CLI 를 브리지가 실행할 뿐이고, Scinco 는 AI 계정 정보를 보관하지 않습니다.
+
+- **"+ 새 세션"**: 에이전트(봇의 Orca 워커, Claude Code, Codex, ACP 에이전트)를 고르고, 최근 폴더나 "찾아보기"로
+  프로젝트 폴더를 고른 뒤 할 일을 말합니다. 세션은 그 봇의 세션 목록에 나오고, 에이전트의 질문·승인은 번호 버튼으로
+  옵니다(마지막 "기타"는 말로 답하기). 폰/브라우저 `/chat` 에서도 같습니다.
+- **"+ 새 봇"**: 할 일을 말한 뒤 에이전트와 폴더를 고르면 그 에이전트로 도는 봇이 됩니다. 고른 프로젝트 폴더는
+  "봇 삭제" 로 지워지지 않습니다.
+- 지원: Claude Code(`claude`), OpenAI Codex(`codex`), ACP(Agent Client Protocol) 에이전트 — OpenCode, Gemini CLI,
+  Claude Code ACP 어댑터, Antigravity(`agy`), GitHub Copilot CLI 등. 각 도구를 설치하고 한 번 로그인해 두세요.
+- **에디터**: `vscode/` 의 Scinco Link 확장(VS Code, Cursor, Windsurf, Antigravity, VSCodium)을 설치하고
+  "Scinco: Connect" 에 연결 코드를 넣으면, 안경 봇 목록에 "▣ 에디터" 가 생깁니다. 문제(오류·경고, 눌러서 그 줄 열기),
+  열린 파일, 작업 실행, 알림 보내기. 터미널 명령은 에디터에서 한 번 더 확인합니다.
+- 폴더 찾아보기는 홈 폴더 안만 됩니다(`AGENT_ROOTS` 로 바꿀 수 있음).
+
 ### 필요한 것
 
 - Even Realities G2 안경과 Even 앱 (iPhone 또는 Android)
@@ -135,6 +152,26 @@ scinco uninstall --purge  # 설정과 연결된 기기 목록까지
 - When a bot needs a decision, numbered buttons appear on the glasses and phone. Risky choices (push, deploy,
   delete …) need a second tap.
 - Change model and effort, make / turn off / delete bots, manage paired devices.
+
+### Agents and editors (beta)
+
+Besides Orca bots, the glasses can drive coding agents installed on your PC. The bridge only runs **your own**
+CLIs, signed in with your own accounts; Scinco never holds AI credentials.
+
+- **"+ New session"**: pick an agent (the bot's Orca worker, Claude Code, Codex or an ACP agent), then a recent
+  folder or browse to a project folder, then say the task. The session shows on that bot's session list; the
+  agent's questions and approvals come as numbered buttons (the last one, "Other", answers by voice). The same
+  works on the phone/browser `/chat` page.
+- **"+ New bot"**: after the purpose, pick an agent and a folder and the bot runs on that agent. A chosen project
+  folder is never removed by "Delete bot".
+- Supported: Claude Code (`claude`), OpenAI Codex (`codex`), ACP (Agent Client Protocol) agents such as OpenCode,
+  Gemini CLI, the Claude Code ACP adapter, Antigravity (`agy`) and GitHub Copilot CLI. Install each tool and sign
+  in once.
+- **Editors**: install the Scinco Link extension from `vscode/` (VS Code, Cursor, Windsurf, Antigravity, VSCodium)
+  and enter a pairing code in "Scinco: Connect". An "▣ Editors" entry appears on the glasses: problems (errors and
+  warnings, tap to open the line), open files, run a task, send a notice. Terminal commands are confirmed in the
+  editor first.
+- Folder browsing is limited to your home folder (change with `AGENT_ROOTS`).
 
 ### Requirements
 

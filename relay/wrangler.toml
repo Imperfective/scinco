@@ -1,5 +1,5 @@
-# Orca Glass relay (Cloudflare Worker). Deploy: ./deploy.sh  (needs `wrangler login` first)
-name = "orca-glass-relay"
+# Scinco relay (Cloudflare Worker). Deploy: ./deploy.sh (API token file or `wrangler login`)
+name = "scinco-relay"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 workers_dev = false
@@ -15,6 +15,17 @@ custom_domain = true
 [[kv_namespaces]]
 binding = "BRIDGES"
 id = "REPLACE_WITH_KV_ID"
+
+# Rate limits per client IP (see worker.js).
+[[ratelimits]]
+name = "LIMIT_FORWARD"
+namespace_id = "1001"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "LIMIT_REGISTER"
+namespace_id = "1002"
+simple = { limit = 20, period = 60 }
 
 [vars]
 # Access hook: empty = every bridge may use the relay (see worker.js).

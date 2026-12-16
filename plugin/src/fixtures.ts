@@ -194,3 +194,42 @@ export const groupScreens: Record<string, Ui> = {
   'grp-6-session-done': { ...mac, screen: 'session', session: macSessions.find((x) => x.id === 'm4')!, listFocus: 3, focus: 0 },
 }
 Object.assign(extraScreens, groupScreens)
+
+// Scinco integrations: "+ 새 세션" / "+ 새 봇" pick an agent, then a project folder.
+const agentChoices = [
+  { id: 'claude-code', label: 'Claude Code', installed: true, note: '2.1.318 (Claude Code)' },
+  { id: 'codex', label: 'Codex', installed: true, note: 'codex-cli 0.146.0' },
+  { id: 'acp:opencode', label: 'OpenCode', installed: true },
+  { id: 'acp:gemini', label: 'Gemini CLI', installed: false, note: 'npm i -g @google/gemini-cli' },
+]
+const whereBase = { ...base, screen: 'where' as const, session: main, focus: 1 }
+export const whereScreens: Record<string, Ui> = {
+  'where-1-agent': { ...whereBase, where: { for: 'session', step: 'agent', agents: agentChoices, path: null, dirs: [], recent: [], roots: ['/home/me'] } },
+  'where-2-recent': { ...whereBase, focus: 0, where: { for: 'session', step: 'folder', agent: 'claude-code', agents: agentChoices, path: null, dirs: [],
+    recent: [{ path: '/home/me/projects/g2-glasses', agent: 'claude-code' }, { path: '/home/me/projects/scinco.dev', agent: 'codex' }], roots: ['/home/me'] } },
+  'where-3-browse': { ...whereBase, focus: 2, where: { for: 'session', step: 'folder', agent: 'codex', agents: agentChoices, path: '/home/me/projects', parent: '/home/me',
+    dirs: [{ name: 'g2-glasses', path: '/home/me/projects/g2-glasses' }, { name: 'scinco.dev', path: '/home/me/projects/scinco.dev' }, { name: 'very-long-project-folder-name-here', path: '/home/me/projects/very-long-project-folder-name-here' }],
+    recent: [], roots: ['/home/me'] } },
+  'where-4-newbot': { ...whereBase, focus: 0, newBot: { name: '배포 봇', purpose: '태그 달고 배포' }, where: { for: 'bot', step: 'agent', agents: agentChoices, path: null, dirs: [], recent: [], roots: ['/home/me'] } },
+}
+Object.assign(extraScreens, whereScreens)
+
+// Scinco Link: an editor attached to the bridge (bot list row, its screen, problems list).
+const editors = [
+  { id: 'e1', name: 'g2-glasses', app: 'cursor', workspace: ['/home/me/projects/g2-glasses'], activeFile: '/home/me/projects/g2-glasses/bridge/src/server.ts', diagnostics: { errors: 2, warnings: 5 }, connected: true, lastSeen: now },
+  { id: 'e2', name: 'scinco.dev', app: 'vscode', workspace: ['/home/me/projects/scinco.dev'], diagnostics: { errors: 0, warnings: 1 }, connected: true, lastSeen: now - 60_000 },
+]
+const edBase = { ...base, screen: 'editor' as const, session: main, editors, focus: 0 }
+export const editorScreens: Record<string, Ui> = {
+  'ed-1-bots': { ...(botScreens['bots-1-list'] ?? base), editors, botFocus: 4 },
+  'ed-2-menu': { ...edBase, editor: { id: 'e1', mode: 'menu', note: '열었어요: server.ts:212' } },
+  'ed-3-problems': { ...edBase, focus: 0, editor: { id: 'e1', mode: 'problems', items: [
+    { label: '✕ server.ts:212', detail: "Property 'agents' does not exist on type 'ServerOptions'.", action: 'open', args: { path: '/home/me/projects/g2-glasses/bridge/src/server.ts', line: 212 } },
+    { label: '✕ hub.ts:88', detail: 'Cannot find name realpath.', action: 'open', args: { path: '/x/hub.ts', line: 88 } },
+    { label: '! main.ts:40', detail: "'run' is declared but never used.", action: 'open', args: { path: '/x/main.ts', line: 40 } },
+  ] } },
+  'ed-4-tasks': { ...edBase, focus: 1, editor: { id: 'e1', mode: 'tasks', items: [
+    { label: 'build', action: 'task', args: { name: 'build' } }, { label: 'test', action: 'task', args: { name: 'test' } }, { label: 'lint', action: 'task', args: { name: 'lint' } },
+  ] } },
+}
+Object.assign(extraScreens, editorScreens)

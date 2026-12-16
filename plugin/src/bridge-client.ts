@@ -2,7 +2,7 @@
 // header (EventSource cannot set headers); the stream resumes from the last seq on reconnect.
 
 import type { SummaryView } from './view'
-import type { AgentSettings, BotCard, DeviceInfo, Session } from './screens'
+import type { AgentChoice, EditorInfo, AgentSettings, BotCard, DeviceInfo, Session } from './screens'
 
 export interface BridgeEvent {
   type: 'delta' | 'tool' | 'approval_request' | 'approval_resolved' | 'error' | 'done'
@@ -70,7 +70,17 @@ export class BridgeClient {
   /** A 6-digit code for a new device (only a connected device can make one). */
   pairCode = () => this.call<{ code: string; expiresIn: number }>('POST', '/pair', {})
   /** "+ 새 봇": the bridge makes its home folder and rules and starts its chat (first message = turnId). */
-  createBot = (name: string, purpose: string) => this.call<{ ok: boolean; bot: { id: string; name: string; purpose: string }; turnId: string | null }>('POST', '/bots', { name, purpose })
+  createBot = (name: string, purpose: string, on: { agent?: string; folder?: string } = {}) =>
+    this.call<{ ok: boolean; bot: { id: string; name: string; purpose: string; provider?: string }; turnId: string | null }>('POST', '/bots', { name, purpose, ...on })
+  /** Scinco integrations: the agents this PC can run, folders to start them in, a new agent session. */
+  agents = () => this.call<{ agents: AgentChoice[] }>('GET', '/agents')
+  folders = (path?: string | null) =>
+    this.call<{ path: string | null; parent: string | null; dirs: Array<{ name: string; path: string }>; recent: Array<{ path: string; agent?: string }>; roots: string[] }>('GET', `/folders${path ? `?path=${encodeURIComponent(path)}` : ''}`)
+  /** Editors attached through the Scinco Link extension, and one command to one of them. */
+  editors = () => this.call<{ editors: EditorInfo[] }>('GET', '/editors')
+  editorCommand = (editor: string, action: string, args: Record<string, unknown> = {}) =>
+    this.call<{ ok: boolean; result?: any; error?: string }>('POST', '/editors/command', { editor, action, args })
+  startSession = (agent: string, cwd: string, text: string) => this.call<{ ok: boolean; id: string }>('POST', '/sessions/start', { agent, cwd, text })
   /** "봇 끄기": ends its chat; its folder stays. */
   botOff = (id: string) => this.call<{ ok: boolean; id: string; warning?: string }>('POST', '/bots/off', { id })
   /** The owner opened this bot: the app opens there next time. */

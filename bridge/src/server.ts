@@ -28,7 +28,7 @@
 //   POST /agent-settings {model?, effort?} -> the same, after the change
 //   POST /test-question               -> {turnId} a fake question for the button test (never sent to Glass)
 //   GET  /bots                        -> {bots: BotCard[], last, canCreate}  (0.7.0: several bots)
-//   POST /bots {name, purpose}        -> {bot, turnId}  "+ 새 봇": home folder + rules, its chat, a first message
+//   POST /bots {name, purpose, agent?, folder?} -> {bot, turnId}  (agent/folder: integrations/hub.ts)  "+ 새 봇": home folder + rules, its chat, a first message
 //   POST /bots/off {id}               -> {ok, id, warning?}  "봇 끄기": ends its chat, keeps its folder
 //   POST /bots/delete {id}            -> {ok, id, stopped, trash, warnings}  "봇 삭제" (0.7.1): stops its own
 //                                        sessions, closes its chat, hides it in Orca, moves its folder to trash
@@ -49,6 +49,8 @@
 // are never accepted in a URL. Wrong tokens are counted per IP (guard.ts): 10 in 10 minutes lock
 // that IP out for 15 minutes.
 
+import type { EditorHub } from './integrations/editors.ts'
+import type { AgentHub } from './integrations/hub.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { serveStatic } from './static.ts'
@@ -89,11 +91,15 @@ export interface ServerOptions {
   bridgeId?: string
   /** Public edition: the key the relay sends with the phone's address (see guard.ts). */
   relayKey?: string
+  /** Editors registered by the VS Code-family extension (/editors routes, integrations/editors.ts). */
+  editors?: EditorHub
+  /** Agent sessions from the glasses: /agents, /folders, /sessions/start (integrations/hub.ts). */
+  agents?: AgentHub
 }
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open'])
+const API_PATHS = new Set(['/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -188,7 +194,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
     const u0 = new URL(req.url ?? '/', 'http://bridge')
     res.on('finish', () => {
       const p = u0.pathname
-      if (!API_PATHS.has(p) && !p.startsWith('/voice') && !p.startsWith('/pair')) return
+      if (!API_PATHS.has(p) && !p.startsWith('/voice') && !p.startsWith('/pair') && !p.startsWith('/editors')) return
       const client = String(req.headers['x-glass-client'] ?? '') || u0.searchParams.get('glass_client') || (u0.pathname === '/client-log' ? 'log' : 'unknown')
       const entry = { at: t0, method: req.method ?? '', path: p, status: res.statusCode, client, ms: Date.now() - t0 }
       if (!(req.method === 'GET' && p === '/client-log')) push(requests, entry, 400)
@@ -213,7 +219,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
         if (await serveStatic(opts.downloadDir, url.pathname.slice(3), res, true)) return
         throw new HttpError(404, 'not found')
       }
-      if (req.method === 'GET' && opts.staticDir && !API_PATHS.has(url.pathname)) {
+      if (req.method === 'GET' && opts.staticDir && !API_PATHS.has(url.pathname) && !url.pathname.startsWith('/editors')) {
         if (await serveStatic(opts.staticDir, url.pathname, res)) return
       }
 
@@ -258,6 +264,10 @@ export function createBridgeServer(opts: ServerOptions): Server {
         const pcm = await readRaw(req)
         return send(res, 200, pcm.length ? opts.voice.append(id, pcm) : opts.voice.peek(id))
       }
+
+      if (opts.editors && url.pathname.startsWith('/editors') && (await opts.editors.handle(req, res, url, () => readJson(req), send))) return
+      if (opts.agents && ['/agents', '/folders', '/sessions/start'].includes(url.pathname)
+        && (await opts.agents.handle(req, res, url, () => readJson(req), send, () => registry.spec(url.searchParams.get('bot')).id))) return
 
       const route = `${req.method} ${url.pathname}`
       // The bot this request is about (?bot=, default Glass); turn-scoped reads follow the turn.
@@ -334,10 +344,12 @@ export function createBridgeServer(opts: ServerOptions): Server {
           return send(res, 200, { ok: true, ...r })
         }
         case 'POST /bots': {
-          const { name, purpose } = await readJson(req)
+          const { name, purpose, agent, folder } = await readJson(req)
           if (typeof name !== 'string' || !name.trim()) throw new HttpError(400, 'name is required')
           if (typeof purpose !== 'string' || !purpose.trim()) throw new HttpError(400, 'purpose is required')
-          const r = await registry.create(name, purpose)
+          // Scinco integrations: {agent, folder} = the bot runs on that agent in that folder.
+          const extra = opts.agents ? opts.agents.botExtra(agent, folder) : {}
+          const r = await registry.create(name, purpose, extra)
           return send(res, 201, { ok: true, bot: r.bot, turnId: r.turnId, revived: r.revived })
         }
         case 'POST /bots/off': {

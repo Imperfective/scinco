@@ -12,7 +12,13 @@ host="${RELAY_HOST:-${origin#https://}}"
 envf="${CLOUDFLARE_ENV:-$HOME/.config/scinco/cloudflare.env}"
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] && [ -f "$envf" ]; then
   [ "$(stat -c %a "$envf" 2>/dev/null || stat -f %Lp "$envf")" = "600" ] || { echo "$envf must be mode 600" >&2; exit 1; }
-  set -a; . "$envf"; set +a
+  # Only a bare KEY=value line is accepted (never sourced as shell: a pasted command must not run).
+  tok=$(sed -n 's/^CLOUDFLARE_API_TOKEN=//p' "$envf" | head -n1 | tr -d "\"' \r")
+  if ! printf '%s' "$tok" | grep -Eq '^[A-Za-z0-9_-]{30,}$'; then
+    echo "$envf: CLOUDFLARE_API_TOKEN= must be followed by the token itself (letters, digits, - and _), nothing else" >&2
+    exit 1
+  fi
+  export CLOUDFLARE_API_TOKEN="$tok"
 fi
 if [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
   # The account the token belongs to (the token is sent only to api.cloudflare.com, never echoed).

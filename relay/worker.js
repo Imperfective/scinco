@@ -9,6 +9,8 @@
 //                                           phone's IP, for the bridge's lockouts) with the bridge's
 //                                           relay key, so the bridge can trust it.
 //   GET  /healthz                           {ok: true}
+//   Rate limits per client IP: /register 20/min, /b/... 600/min (a phone long-polls and sends voice
+//   in ~0.7 s chunks, well under that). 429 beyond.
 //
 // What it sees: TLS ends at Cloudflare, so while a request passes through, this Worker has the
 // request path, headers (including the device's bearer token) and bodies (prompts, replies, voice
@@ -116,11 +118,39 @@ async function forward(request, env, id, rest) {
   return new Response(res.body, { status: res.status, headers: h })
 }
 
+// Rate limit per client IP (Workers rate-limiting bindings LIMIT_FORWARD / LIMIT_REGISTER in
+// wrangler.toml; per minute). Without the bindings (local tests) a small per-isolate counter stands in.
+const local = new Map()
+async function limited(env, binding, fallbackPerMin, key) {
+  const rl = env[binding]
+  if (rl && typeof rl.limit === 'function') {
+    try {
+      return !(await rl.limit({ key })).success
+    } catch {
+      return false
+    }
+  }
+  const k = binding + ':' + key
+  const now = Date.now()
+  const e = local.get(k)
+  if (!e || now - e.at > 60_000) {
+    local.set(k, { at: now, n: 1 })
+    if (local.size > 10_000) local.clear()
+    return false
+  }
+  return ++e.n > fallbackPerMin
+}
+const tooMany = () => json(429, { error: 'too many requests, try again in a minute' }, { 'retry-after': '60' })
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
+    const ip = request.headers.get('cf-connecting-ip') || 'unknown'
     if (url.pathname === '/healthz') return json(200, { ok: true })
-    if (url.pathname === '/register' && request.method === 'POST') return register(request, env)
+    if (url.pathname === '/register' && request.method === 'POST') {
+      if (await limited(env, 'LIMIT_REGISTER', 20, ip)) return tooMany()
+      return register(request, env)
+    }
     const m = /^\/b\/([^/]+)(\/.*)?$/.exec(url.pathname)
     if (m) {
       if (request.method === 'OPTIONS') {
@@ -131,6 +161,7 @@ export default {
           'access-control-max-age': '600',
         } })
       }
+      if (await limited(env, 'LIMIT_FORWARD', 600, ip)) return tooMany()
       return forward(request, env, m[1], m[2] || '/')
     }
     return json(404, { error: 'not found' })

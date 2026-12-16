@@ -1,0 +1,9 @@
+{
+  "name": "scinco-e2e-runner",
+  "displayName": "Scinco e2e runner",
+  "version": "0.0.0",
+  "publisher": "scinco-test",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./noop.js"
+}

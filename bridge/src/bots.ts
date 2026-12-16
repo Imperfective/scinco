@@ -24,11 +24,17 @@ export interface BotSpec {
   createdAt: number
   /** Removed from the list ("봇 끄기"); its folder and turns are kept, it can be made again. */
   off?: boolean
+  /** Scinco integrations: the agent this bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
+  provider?: string
+  /** Scinco integrations: the project folder the agent works in (never trashed, unlike `home`). */
+  folder?: string
 }
 
 /** One card of the bot list (GET /bots). */
 export interface BotCard {
   id: string
+  /** Scinco integrations: the agent the bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
+  agent?: string
   name: string
   purpose: string
   default: boolean
@@ -222,7 +228,7 @@ export class BotRegistry {
       const notice = m.lastNotice()
       const updatedAt = Math.max(main.updatedAt ?? 0, ...workers.map((s) => s.updatedAt ?? 0)) || undefined
       return {
-        id: bot.id, name: bot.name, purpose: bot.purpose, default: !!bot.isDefault, state, live: live.length, asks,
+        id: bot.id, name: bot.name, purpose: bot.purpose, default: !!bot.isDefault, state, ...(bot.provider ? { agent: bot.provider } : {}), live: live.length, asks,
         last: flat(main.summary ?? '').slice(0, 160), ...(updatedAt ? { updatedAt } : {}),
         ...(notice ? { notice: { turnId: notice.turnId, at: notice.at } } : {}),
       }
@@ -233,7 +239,7 @@ export class BotRegistry {
    * "+ 새 봇": prepares the bot (Orca: its home folder with rules copied from Glass), starts its
    * conversation and sends its first message. A removed bot of the same name comes back instead.
    */
-  async create(name: string, purpose: string): Promise<{ bot: BotSpec; turnId: string | null; revived: boolean }> {
+  async create(name: string, purpose: string, extra: Pick<BotSpec, 'provider' | 'folder'> = {}): Promise<{ bot: BotSpec; turnId: string | null; revived: boolean }> {
     if (!this.opts.backend.prepare) throw new HttpError(501, `${this.opts.backend.name} 백엔드는 새 봇을 만들 수 없어요`)
     name = flat(name).replace(/^["'“”‘’]+|["'“”‘’.]+$/g, '').slice(0, 24).trim()
     purpose = flat(purpose).slice(0, 200)
@@ -243,8 +249,8 @@ export class BotRegistry {
     if (this.list().some(same)) throw new HttpError(409, `${name} 봇이 이미 있어요`)
     const old = this.bots.find((b) => b.off && same(b))
     const draft: BotSpec = old
-      ? { ...old, purpose, off: false }
-      : { id: botId(this.opts.idPrefix ? `${this.opts.idPrefix} ${name}` : name, this.known()), name, purpose, createdAt: Date.now() }
+      ? { ...old, purpose, off: false, ...extra }
+      : { id: botId(this.opts.idPrefix ? `${this.opts.idPrefix} ${name}` : name, this.known()), name, purpose, createdAt: Date.now(), ...extra }
     let bot: BotSpec
     try {
       bot = await this.opts.backend.prepare(draft)

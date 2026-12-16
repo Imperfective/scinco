@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -526,6 +526,8 @@ let botSeen: Map<string, { state: BotCard['state']; notice?: string }> | null = 
 /** The bridge predates 0.7.0 (no /bots): one bot, no bot list. */
 let singleBot = false
 
+let noEditors = false
+
 async function refreshBots(): Promise<void> {
   if (singleBot) return
   const r = await client.bots().catch((err) => {
@@ -536,6 +538,11 @@ async function refreshBots(): Promise<void> {
   void deviceState(r.device)
   ui.bots = r.bots.length ? r.bots : [GLASS]
   ui.canCreate = r.canCreate
+  // Scinco Link: editors attached to the bridge (older bridges: none).
+  ui.editors = noEditors ? [] : await client.editors().then((x) => x.editors, (err) => {
+    if (/404|no route/.test(String(err))) noEditors = true
+    return ui.editors ?? []
+  })
   const focused = botItems(ui)[ui.botFocus]?.id
   ui.botFocus = Math.max(0, botItems(ui).findIndex((b) => b.id === focused))
   const cur = ui.bots.find((b) => b.id === ui.bot.id)
@@ -612,10 +619,10 @@ function toBots(focusId?: string): void {
 }
 
 /** "+ 새 봇" after the purpose was heard: the bridge makes it, and the app opens it. */
-async function createBot(name: string, purpose: string): Promise<void> {
+async function createBot(name: string, purpose: string, on: { agent?: string; folder?: string } = {}): Promise<void> {
   toast(tr('{0} 봇을 만드는 중…', name), 15000)
   try {
-    const r = await client.createBot(name, purpose)
+    const r = await client.createBot(name, purpose, on)
     diag('bot-new', { bot: r.bot.id })
     ui.newBot = undefined
     await refreshBots()
@@ -871,7 +878,7 @@ async function syncMain(): Promise<void> {
 
 /** Level 3: one session's content and actions. */
 function open(s: Session): Promise<void> | void {
-  if (s.kind === 'new') return startSpeak('new')
+  if (s.kind === 'new') return openWhere('session')
   if (s.kind) return
   ui.session = s
   ui.focus = 0
@@ -879,6 +886,136 @@ function open(s: Session): Promise<void> | void {
   ui.armed = false
   ui.screen = 'session'
   draw()
+}
+
+// ── Editors (Scinco Link) ────────────────────────────────────────────────────────────────────
+function openEditor(id?: string): void {
+  const e = id ? ui.editors?.find((x) => x.id === id) : currentEditor(ui)
+  ui.editor = { id: e?.id ?? '', mode: 'menu' }
+  ui.screen = 'editor'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+}
+
+async function editorDo(action: string, args: Record<string, unknown> = {}): Promise<any> {
+  const e = currentEditor(ui)
+  if (!e) throw new Error(tr('연결된 에디터가 없어요'))
+  const r = await client.editorCommand(e.id, action, args)
+  if (!r.ok) throw new Error(r.error ?? tr('에디터가 거절했어요'))
+  return r.result
+}
+
+/** Problems / open files / tasks of the editor as a list; a tap opens the file or runs the task. */
+async function editorList(mode: 'problems' | 'files' | 'tasks'): Promise<void> {
+  if (!ui.editor) return
+  ui.editor = { ...ui.editor, mode, loading: true, items: [], note: undefined }
+  ui.focus = 0
+  draw()
+  try {
+    if (mode === 'problems') {
+      const r = await editorDo('diagnostics')
+      ui.editor.items = (r.items ?? []).map((d: any) => ({ label: `${d.severity === 'error' ? '✕' : '!'} ${folderName(d.path)}:${d.line}`, detail: d.message, action: 'open' as const, args: { path: d.path, line: d.line } }))
+    } else if (mode === 'files') {
+      const r = await editorDo('files')
+      ui.editor.items = (r.files ?? []).map((f: any) => ({ label: `${f.active ? '● ' : ''}${folderName(f.path)}`, detail: f.path, action: 'open' as const, args: { path: f.path } }))
+    } else {
+      const r = await editorDo('tasks')
+      ui.editor.items = (r.tasks ?? []).map((t: string) => ({ label: t, action: 'task' as const, args: { name: t } }))
+    }
+  } catch (err) {
+    ui.editor.note = errText(err)
+  }
+  ui.editor.loading = false
+  draw()
+}
+
+async function editorItem(i: number): Promise<void> {
+  const it = ui.editor?.items?.[i]
+  if (!it || !ui.editor) return
+  try {
+    await editorDo(it.action, it.args)
+    ui.editor.note = it.action === 'open' ? tr('열었어요: {0}', it.label.replace(/^[✕!●]\s*/, '')) : tr('시작했어요: {0}', it.label)
+  } catch (err) {
+    ui.editor.note = errText(err)
+  }
+  draw()
+}
+
+// ── "+ 새 세션" / "+ 새 봇" with agents (Scinco integrations) ──────────────────────────────────
+/**
+ * The agent / folder picker. A bridge without agents (older, or none installed) keeps the old way:
+ * "+ 새 세션" goes straight to the voice screen (the bot starts a worker), "+ 새 봇" is made on Orca.
+ */
+async function openWhere(kind: 'session' | 'bot'): Promise<void> {
+  const fallback = () => {
+    ui.where = undefined
+    return kind === 'session' ? startSpeak('new') : createBot(ui.newBot?.name ?? '', ui.newBot?.purpose ?? '')
+  }
+  ui.where = { for: kind, step: 'agent', agents: null, path: null, dirs: [], recent: [], roots: [] }
+  ui.screen = 'where'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+  let agents
+  try {
+    agents = (await client.agents()).agents
+  } catch {
+    return fallback()
+  }
+  if (ui.screen !== 'where' || !ui.where) return
+  const usable = agents.filter((a) => a.installed)
+  if (!usable.length && !agentBot(ui)) return fallback()
+  ui.where.agents = agents
+  // An agent bot starts its sessions with its own agent first.
+  const own = agentBot(ui)
+  const list = buttons(ui)
+  ui.focus = Math.max(0, own && kind === 'session' ? list.findIndex((b) => b.action === `where:agent:${own}`) : 0)
+  draw()
+}
+
+async function whereFolders(path: string | null): Promise<void> {
+  const w = ui.where
+  if (!w) return
+  try {
+    const r = await client.folders(path)
+    Object.assign(w, { step: 'folder', path: r.path, parent: r.parent, dirs: r.dirs, recent: r.recent, roots: r.roots })
+    ui.focus = 0
+  } catch (err) {
+    toast(tr('폴더를 못 열었어요: {0}', errText(err)))
+  }
+  draw()
+}
+
+/** The folder is chosen: "+ 새 세션" asks for the task by voice, "+ 새 봇" makes the bot there. */
+async function wherePick(cwd: string): Promise<void> {
+  const w = ui.where
+  if (!w?.agent) return
+  w.cwd = cwd
+  if (w.for === 'bot') {
+    ui.where = undefined
+    return createBot(ui.newBot?.name ?? '', ui.newBot?.purpose ?? '', { agent: w.agent, folder: cwd })
+  }
+  toast(`${folderName(cwd)} · ${w.agents?.find((a) => a.id === w.agent)?.label ?? w.agent}`)
+  return startSpeak('new')
+}
+
+function whereBack(): void | Promise<void> {
+  const w = ui.where
+  if (!w) return toList()
+  if (w.step === 'folder' && w.path !== null) return whereFolders(w.parent ?? null)
+  if (w.step === 'folder') {
+    w.step = 'agent'
+    w.agent = undefined
+    ui.focus = 0
+    return draw()
+  }
+  ui.where = undefined
+  if (w.for === 'bot') {
+    ui.newBot = undefined
+    return toBots()
+  }
+  return toList()
 }
 
 /** Level 1: the Glass conversation (the root). */
@@ -897,6 +1034,7 @@ function toBot(): void {
 function toList(focusId?: string): void {
   ui.screen = 'list'
   ui.session = undefined
+  ui.where = undefined
   ui.armed = false
   // Coming back because of the banner: land on the session that asked.
   const want = focusId ?? ui.banner?.id
@@ -1000,6 +1138,22 @@ async function sendText(text: string, about?: Session, intent: Intent = 'glass')
       draw()
       setTimeout(() => void refreshSessions(), 1200)
       return
+    }
+    if (intent === 'notify') {
+      await editorDo('notify', { text })
+      if (ui.editor) ui.editor.note = tr('알림을 띄웠어요: {0}', text)
+      ui.screen = 'editor'
+      ui.focus = 0
+      return draw()
+    }
+    const where = ui.where
+    if (intent === 'new' && where?.agent && where.cwd) {
+      // An agent session in the chosen folder, on this bot's list (bridge POST /sessions/start).
+      ui.where = undefined
+      const r = await client.startSession(where.agent, where.cwd, text)
+      toast(tr('{0} 에서 새 세션을 시작했어요', folderName(where.cwd)))
+      await refreshSessions()
+      return toList(r.id)
     }
     if (intent === 'new' || (intent === 'tell' && worker)) {
       // Orchestration through Glass: it starts the worker / answers about it. Follow Glass's reply.
@@ -1266,6 +1420,34 @@ async function act(action: string): Promise<void> {
     ui.armed = false
     return revokeDevice(d)
   }
+  if (action === 'ed:close') return toBots('+editors')
+  if (action === 'ed:menu' && ui.editor) {
+    ui.editor = { id: ui.editor.id, mode: 'menu', note: ui.editor.note }
+    ui.focus = 0
+    return draw()
+  }
+  if (action === 'ed:problems') return editorList('problems')
+  if (action === 'ed:files') return editorList('files')
+  if (action === 'ed:tasks') return editorList('tasks')
+  if (action === 'ed:notify') return startSpeak('notify')
+  if (action === 'ed:next' && ui.editors?.length) {
+    const i = ui.editors.findIndex((e) => e.id === currentEditor(ui)?.id)
+    return openEditor(ui.editors[(i + 1) % ui.editors.length].id)
+  }
+  if (action.startsWith('ed:item:')) return editorItem(Number(action.slice(8)))
+  if (action === 'where:close') return whereBack()
+  if (action === 'where:recent') return whereFolders(null)
+  if (action === 'where:orca') {
+    const w = ui.where
+    ui.where = undefined
+    return w?.for === 'bot' ? createBot(ui.newBot?.name ?? '', ui.newBot?.purpose ?? '') : startSpeak('new')
+  }
+  if (action.startsWith('where:agent:')) {
+    if (ui.where) ui.where.agent = action.slice(12)
+    return whereFolders(null)
+  }
+  if (action.startsWith('where:browse:')) return whereFolders(action.slice(13))
+  if (action.startsWith('where:pick:')) return wherePick(action.slice(11))
   if (action.startsWith('model:')) return changeSettings({ model: action.slice(6) })
   if (action.startsWith('effort:')) return changeSettings({ effort: action.slice(7) })
   if (action.startsWith('pick:')) {
@@ -1419,7 +1601,11 @@ async function act(action: string): Promise<void> {
       voice = null
       ui.fresh = false
       ui.intent = undefined
-      if (intent === 'botpurpose') return createBot(ui.newBot?.name ?? '', text)
+      if (intent === 'botpurpose') {
+        // Which agent and folder the bot runs on (Orca as before when the bridge has no agents).
+        ui.newBot = { ...ui.newBot, purpose: text }
+        return openWhere('bot')
+      }
       return sendText(text, about, intent)
     }
   }
@@ -1460,6 +1646,7 @@ async function onGesture(g: Gesture): Promise<void> {
       const row = rows[ui.botFocus]
       if (g === 'tap' && row?.kind === 'new') return startSpeak('botname')
       if (g === 'tap' && row?.kind === 'devices') return openDevices()
+      if (g === 'tap' && row?.kind === 'editors') return openEditor()
       if (g === 'tap' && row) return switchBot(row.id)
       if (g === 'double') return exitApp()
       return draw()
@@ -1510,6 +1697,22 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
       if (g === 'double') return ui.screen === 'botdel' ? cancelDelete() : toBots()
+      return draw()
+    }
+    case 'editor': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') return ui.editor && ui.editor.mode !== 'menu' ? act('ed:menu') : toBots('+editors')
+      return draw()
+    }
+    case 'where': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') return whereBack()
       return draw()
     }
     case 'model': {

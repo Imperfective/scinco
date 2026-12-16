@@ -7,7 +7,12 @@
 //   BRIDGE_STT_PYTHON  python with faster-whisper for voice replies (BRIDGE_STT_MODEL, default small;
 //                      BRIDGE_STT_MODEL_DIR model cache). Unset = no voice.
 //   BRIDGE_DOWNLOAD_DIR  token-free one-off downloads at /dl/<path> (e.g. a packed .ehpk)
-//   BRIDGE_ADAPTER     fake | orca | hermes (default fake)
+//   BRIDGE_ADAPTER     fake | orca | hermes | claude-code | codex (default fake)
+//   AGENT_CWD          claude-code / codex: the default bot's project folder (default: cwd); other bots
+//                      get a folder under AGENT_BOTS_DIR (default ~/scinco-bots/<id>)
+//   AGENT_MODEL / AGENT_EFFORT  claude-code / codex: initial model and effort
+//   CLAUDE_BIN / CLAUDE_PERMISSION_MODE (default acceptEdits)   CODEX_BIN / CODEX_APPROVAL_POLICY
+//                      (default untrusted) / CODEX_SANDBOX (default workspace-write)
 //   BRIDGE_ALLOWLIST   comma list of command prefixes auto-approved; "none" to ask for everything
 //   BRIDGE_APPROVAL_TIMEOUT_S  deny unanswered approvals after N seconds (default 600, 0 = never)
 //   BRIDGE_WORKDIR     optional git dir; summary reads changed files + diff lines from it
@@ -41,6 +46,9 @@
 //   (devices.json in the state dir: paired devices, their tokens hashed)
 
 import { FakeAdapter } from './adapters/fake.ts'
+import { EditorHub } from './integrations/editors.ts'
+import { integrationAdapter, integrationBackend, isIntegration, withAgentBots } from './integrations/index.ts'
+import { AgentHub } from './integrations/hub.ts'
 import { HermesAdapter } from './adapters/hermes.ts'
 import { OrcaAdapter, OrcaDirectory, cliRunner } from './adapters/orca.ts'
 import { BotRegistry, type BotBackend, type BotSpec } from './bots.ts'
@@ -79,8 +87,8 @@ function need(name: string): string {
 
 const token = need('BRIDGE_TOKEN')
 const kind = env.BRIDGE_ADAPTER ?? 'fake'
-if (!['fake', 'orca', 'hermes'].includes(kind)) {
-  console.error('BRIDGE_ADAPTER must be one of fake, orca, hermes')
+if (!['fake', 'orca', 'hermes'].includes(kind) && !isIntegration(kind)) {
+  console.error('BRIDGE_ADAPTER must be one of fake, orca, hermes, claude-code, codex')
   process.exit(2)
 }
 const workdir = env.BRIDGE_WORKDIR
@@ -95,10 +103,24 @@ let registry: BotRegistry
 const shared = env.BRIDGE_SHARED_ORCA === '1'
 const runTag = env.BOT_RUN_TAG || 'scinco-main'
 
+// "+ 새 세션" with agents and the folder picker (integrations/hub.ts). AGENT_ROOTS: folders the
+// glasses may browse (default: home). BRIDGE_AGENTS=0 turns it off.
+const agents = env.BRIDGE_AGENTS !== '0'
+  ? new AgentHub({ recentFile: join(stateDir, 'recent-folders.json'), roots: env.AGENT_ROOTS?.split(':').filter(Boolean), allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST) })
+  : undefined
+
 function adapterFor(bot: BotSpec): Adapter {
+  const inner = baseAdapterFor(bot)
+  return agents ? agents.wrap(bot.id, inner) : inner
+}
+
+function baseAdapterFor(bot: BotSpec): Adapter {
+  // A bot made with an agent runs on it, whatever the bridge's backend.
+  if (bot.provider && isIntegration(bot.provider)) return integrationAdapter(bot.provider, bot, env, join(stateDir, `session-${bot.id}`))
   if (kind === 'fake') {
     return new FakeAdapter({ stepMs: Number(env.FAKE_STEP_MS ?? 600), workers: !!bot.isDefault && env.FAKE_WORKERS !== '0', botName: bot.name })
   }
+  if (isIntegration(kind)) return integrationAdapter(kind, bot, env, join(stateDir, `session-${bot.id}`))
   if (kind === 'hermes') {
     return new HermesAdapter({ baseUrl: env.HERMES_URL ?? 'http://127.0.0.1:8642', apiKey: need('HERMES_API_KEY'), sessionId: env.HERMES_SESSION_ID })
   }
@@ -117,11 +139,14 @@ function adapterFor(bot: BotSpec): Adapter {
 
 const publicEdition = env.BRIDGE_PUBLIC === '1'
 const template = env.BOT_RULES_TEMPLATE ? readFileSync(env.BOT_RULES_TEMPLATE, 'utf8') : undefined
-const backend: BotBackend = kind === 'orca'
+const baseBackend: BotBackend = kind === 'orca'
   ? orcaBotBackend({ botsDir: env.ORCA_BOTS_DIR ?? (glassHome ? join(dirname(glassHome), 'bots') : join(homedir(), 'orca-glass-bots')), glassHome, run, template })
-  : kind === 'fake'
+  : isIntegration(kind)
+    ? integrationBackend(kind, env)
+    : kind === 'fake'
     ? { name: 'fake', prepare: async (b) => b, firstMessage: (b) => `새 봇 ${b.name} 시작: ${b.purpose}` }
     : { name: kind }
+const backend: BotBackend = agents ? withAgentBots(baseBackend, env) : baseBackend
 
 const trashDir = env.BRIDGE_TRASH_DIR ?? join(homedir(), '.local', 'share', 'orca-glass', 'trash')
 const purge = () => {
@@ -218,6 +243,9 @@ const server = createBridgeServer({
   staticDir: env.BRIDGE_STATIC_DIR ? resolve(env.BRIDGE_STATIC_DIR) : undefined,
   downloadDir: env.BRIDGE_DOWNLOAD_DIR ? resolve(env.BRIDGE_DOWNLOAD_DIR) : undefined,
   voice,
+  // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
+  ...(env.BRIDGE_EDITORS !== '0' ? { editors: new EditorHub() } : {}),
+  ...(agents ? { agents } : {}),
 })
 const socket = env.BRIDGE_SOCKET
 if (socket) {
