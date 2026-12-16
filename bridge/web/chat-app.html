@@ -403,8 +403,10 @@ function render() {
   if (level === 'session' && !s) level = 'sessions'
   const group = isGroup()
   if (group && level === 'bot') level = 'sessions'
-  $('botbar').hidden = level !== 'bot' || group
-  if (level !== 'bot' || group) closePanel()
+  // 0.7.4: a group (a bot elsewhere) shows the same bar above its sessions.
+  const barHere = group ? level === 'sessions' : level === 'bot'
+  $('botbar').hidden = !barHere
+  if (!barHere) closePanel()
   $('bb-all').textContent = '전체 보기 · ' + sessionsLabel()
   $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
   // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
@@ -637,7 +639,17 @@ function panel(title, body, cls) {
   const b = document.createElement('b'); b.textContent = title; const d = document.createElement('div'); d.textContent = body
   p.append(b, d); return p
 }
-$('bb-talk').onclick = () => { closePanel(); $('text').focus() }
+$('bb-talk').onclick = async () => {
+  closePanel()
+  if (!isGroup()) return $('text').focus()
+  // A bot elsewhere: only when it can be reached from this server; otherwise the one-line reason.
+  const b = bots.find((x) => x.id === bot) || {}
+  if (!b.reach || !b.reach.ok) return panel(botLabel + ': 말하기 불가', (b.reach && b.reach.reason) || '이 봇은 이 서버에서 닿지 않아요. 세션은 그대로 볼 수 있어요', 'confirm')
+  const t = window.prompt(botLabel + ' 에게 (그 봇에게 질문으로 가요)')
+  if (!t || !t.trim()) return
+  try { await api('POST', '/turn', { text: t.trim() }); msg(botLabel + ' 에게 보냈어요. 답은 그 봇 쪽에서 와요') }
+  catch (e) { if (e.message !== '401') msg('보내지 못했어요: ' + e.message) }
+}
 $('bb-all').onclick = () => go('sessions')
 $('bb-status').onclick = async () => {
   panel(botLabel + ' 작업 현황', '정리하는 중…')
@@ -647,7 +659,9 @@ $('bb-status').onclick = async () => {
 $('bb-off').onclick = () => {
   const b = bots.find((x) => x.id === bot) || {}
   const n = live().filter((s) => s.canStop !== false).length
-  const p = panel('확인 필요: ' + botLabel + ' 를 끌까요?', '지금 하던 답' + (n ? '과 작업 중인 세션 ' + n + '개' : '') + '를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. '
+  const p = panel('확인 필요: ' + botLabel + ' 를 끌까요?', b.group
+    ? '이 서버에서 도는 세션 ' + n + '개를 멈춰요. ' + botLabel + ' 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.'
+    : '지금 하던 답' + (n ? '과 작업 중인 세션 ' + n + '개' : '') + '를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. '
     + (b.default ? botLabel + ' 는 목록에 남고 다음 말에 다시 일해요.' : '목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), 'confirm')
   const no = document.createElement('button'); no.className = 'rec'; no.textContent = '1 취소 (추천)'; no.onclick = closePanel
   const yes = document.createElement('button'); yes.className = 'alt'; yes.textContent = '2 봇 끄기'

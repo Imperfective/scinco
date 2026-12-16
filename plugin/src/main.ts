@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -38,7 +38,7 @@ const mainStub = (): Session => ({ id: 'main', name: botName(ui), state: 'done',
 
 // The bot list is the root (0.7.0); the app opens in the bot used last (Level 1).
 const ui: Ui = {
-  screen: 'result', connected: false, sessions: [], listFocus: 0, focus: 0, page: 0, armed: false,
+  screen: 'result', connected: false, sessions: [], listFocus: 0, focus: 0, page: 0, armed: false, version: VERSION,
   reply: '', active: false, levels: [], heard: '', bots: [GLASS], bot: { id: 'glass', name: 'Glass', default: true }, botFocus: 0,
 }
 ui.session = mainStub()
@@ -179,7 +179,6 @@ function phoneHome(): void {
   const s = phoneSession ? ui.sessions.find((x) => x.id === phoneSession) : undefined
   if (phoneLevel === 'session' && !s) phoneLevel = 'sessions'
   const group = isGroup(ui)
-  if (phoneLevel === 'bot' && group) phoneLevel = 'sessions'
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
     phoneKillArmed, phoneCloseAllArmed, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
@@ -201,9 +200,8 @@ function phoneHome(): void {
   const nBots = ui.bots.filter((b) => !b.group).length
   if (!singleBot) crumb(tr('봇 {0}', nBots), phoneLevel === 'bots' ? undefined : () => toBots())
   // A group (0.7.2): bots › Even2 (Mac) › <session>; its name stands for its session list.
-  if (group && phoneLevel !== 'bots') crumb(bot, phoneLevel === 'sessions' ? undefined : () => phoneGo('sessions'))
-  if (!group && phoneLevel !== 'bots') crumb(bot, phoneLevel === 'bot' ? undefined : () => phoneGo('bot'))
-  if (!group && phoneLevel !== 'bot' && phoneLevel !== 'bots') crumb(sessionsLabel(ui), phoneLevel === 'sessions' ? undefined : () => phoneGo('sessions'))
+  if (phoneLevel !== 'bots') crumb(bot, phoneLevel === 'bot' ? undefined : () => phoneGo('bot'))
+  if (phoneLevel !== 'bot' && phoneLevel !== 'bots') crumb(sessionsLabel(ui), phoneLevel === 'sessions' ? undefined : () => phoneGo('sessions'))
   if (phoneLevel === 'session' && s) crumb(s.name)
 
   $('promptlabel').textContent = tr('{0} 에게 (안경은 길게 눌러 말하기)', bot)
@@ -261,12 +259,21 @@ function phoneHome(): void {
     box.replaceChildren()
     if (prompt && !/^\(.*\)$/.test(prompt.trim())) box.appendChild(el('div', 'me', prompt))
     const lines = botText.split('\n').filter((l) => !l.startsWith(META)).join('\n').trim()
-    box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
+    if (group) {
+      // 0.7.4: a bot elsewhere: what it is, whether it can be reached from here (else why).
+      box.replaceChildren()
+      const card = ui.bots.find((b) => b.id === ui.bot.id)
+      const blocked = groupBlocked(ui)
+      box.append(el('div', 'said', card?.purpose ?? ''), el('div', blocked ? 'me' : 'said', blocked ? tr('말하기 불가: {0}', blocked) : tr('직접 말하면 그 봇에게 질문으로 가요')))
+      if (card?.last) box.appendChild(el('div', 'said', `› ${card.last}`))
+    } else box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
     const acts = $('botacts')
     acts.replaceChildren()
     // 0.7.3: the bot's own four buttons, in the glasses' order.
     const talk = el('button', '', tr('직접 말하기'))
     talk.onclick = () => {
+      const blocked = groupBlocked(ui)
+      if (blocked) return void ($('homemsg').textContent = blocked)
       $('prompt').scrollIntoView({ block: 'center' })
       $<HTMLTextAreaElement>('prompt').focus()
     }
@@ -299,7 +306,8 @@ function phoneHome(): void {
       const n = liveSessions(ui).filter((x) => x.canStop !== false).length
       const box = el('div', 'confirm')
       box.append(el('b', '', tr('확인 필요: {0} 를 끌까요?', bot)),
-        el('div', '', tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
+        el('div', '', group ? tr('이 서버에서 도는 세션 {0}개를 멈춰요. {1} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.', n, bot)
+          : tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
       const no = el('button', '', tr('1 취소 (추천)'))
       no.onclick = () => {
         phoneOffAsk = false
@@ -315,6 +323,7 @@ function phoneHome(): void {
       box.append(no, yes)
       acts.appendChild(box)
     }
+    if (group) return
     const rel = relatedSession(ui)
     if (rel) {
       const b = el('button', 'alt', tr('세션 보기 · {0}', rel.name))
@@ -628,16 +637,17 @@ async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: 
     client.bot = id
     ui.sessions = card?.group ? [] : [mainStub()]
     ui.listFocus = 0
-    phoneGo(card?.group ? 'sessions' : 'bot')
+    phoneGo('bot')
   }
   if (ui.banner?.bot === id) ui.banner = undefined
   diag('bot', { bot: id, changed })
   if (!singleBot) void client.openBot(id).catch(() => {})
-  // A group of other sessions (0.7.2) has no conversation: straight to its sessions.
+  // 0.7.4: a group (a bot elsewhere) opens on its bot screen too (reach line, the four buttons).
   if (card?.group) {
-    if (!changed) phoneGo('sessions')
+    if (!changed) phoneGo('bot')
     ui.listFocus = 0
-    toList()
+    toBot()
+    await refreshSessions()
     return
   }
   if (opts.follow) follow(opts.follow.turnId, opts.follow.prompt)
@@ -1097,8 +1107,15 @@ function whereBack(): void | Promise<void> {
 
 /** Level 1: the Glass conversation (the root). */
 function toBot(): void {
-  // A group has no Level 1: its session list is as high as it goes (then the bot list).
-  if (isGroup(ui)) return toList(ui.session && !ui.session.main ? ui.session.id : undefined)
+  // 0.7.4: a group has a bot screen too (no conversation: its reach line and the four buttons).
+  if (isGroup(ui)) {
+    ui.session = undefined
+    ui.screen = 'result'
+    ui.focus = 0
+    ui.armed = false
+    ui.banner = undefined
+    return draw()
+  }
   ui.session = mainSession()
   ui.screen = ui.approval || ui.active ? 'convo' : 'result'
   ui.focus = 0
@@ -1196,6 +1213,16 @@ async function answer(option: string | undefined, choice: 'once' | 'deny'): Prom
  */
 async function sendText(text: string, about?: Session, intent: Intent = 'glass'): Promise<void> {
   const worker = about && !about.main && !about.test ? about : undefined
+  if (isGroup(ui) && intent !== 'direct') {
+    // 0.7.4: to the bot behind the group (a question in its own chat elsewhere); its reply is not shown here.
+    try {
+      await client.turn(text)
+      toast(tr('{0} 에게 보냈어요. 답은 그 봇 쪽에서 와요', botName(ui)), 5000)
+    } catch (err) {
+      toast(errText(err), 6000)
+    }
+    return toBot()
+  }
   try {
     if (intent === 'direct' && worker) {
       const r = await client.direct(worker.id, text)
@@ -1346,10 +1373,13 @@ async function startSpeak(want?: Intent): Promise<void> {
   let intent: Intent = want ?? (again ? (voice?.intent ?? 'glass') : row?.kind === 'new' ? 'new' : worker ? (about!.dispatchId ? 'direct' : 'tell') : 'glass')
   if ((intent === 'tell' || intent === 'direct') && !worker) intent = 'glass'
   if (intent === 'direct' && !about?.dispatchId) intent = 'tell'
-  // A group (0.7.2) has no bot to talk to: only a direct instruction to one of its sessions.
+  // A group: a direct instruction to one of its sessions, or (0.7.4) words to its bot when it can be
+  // reached from here; otherwise the one-line reason.
   if (isGroup(ui) && intent !== 'direct') {
-    toast(about && !about.main ? tr('이 세션에는 직접 보낼 수 없어요') : tr('세션을 골라 길게 누르면 직접 지시해요'))
-    return
+    if (about && !about.main && !about.dispatchId) return toast(tr('이 세션에는 직접 보낼 수 없어요'))
+    const blocked = groupBlocked(ui)
+    if (blocked) return toast(blocked, 6000)
+    intent = 'glass'
   }
   if (intent === 'glass' || intent === 'new') about = mainSession()
   ui.fresh = false
@@ -1748,7 +1778,7 @@ async function onGesture(g: Gesture): Promise<void> {
         return closeAllPast()
       }
       if (g === 'tap' && row) return open(row)
-      if (g === 'double') return isGroup(ui) ? toBots() : toBot()
+      if (g === 'double') return toBot()
       return draw()
     }
     case 'full': {
@@ -1932,7 +1962,7 @@ async function connect(): Promise<void> {
     await refreshSessions()
     void loadSettings()
     if (ui.screen === 'bots') draw()
-    else if (isGroup(ui) && ui.screen !== 'session' && ui.screen !== 'full') ui.screen = 'list'
+    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'botoff'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
       ui.session = mainSession()
       ui.screen = ui.approval || ui.active ? 'convo' : 'result'

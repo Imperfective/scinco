@@ -150,7 +150,12 @@ test('HTTP: group cards after the bots; ?bot=<group> has sessions, direct and cl
       ['POST', '/sessions/tell', { id: list[0].id, text: 'x' }], ['GET', '/agent-settings', undefined]] as const) {
       assert.equal((await api(m, p + q, body)).status, 409, `${p} is refused for a group`)
     }
-    assert.equal((await api('POST', '/bots/off', { id: mac.id })).status, 409)
+    // 0.7.4: the Mac cannot be reached in the demo: one line why, and talking is refused with it.
+    assert.deepEqual(mac.reach, { ok: false, reason: 'Mac 이 이 서버에 연결돼 있지 않아요 (꺼졌거나 반납됨). 세션은 그대로 볼 수 있어요' })
+    assert.match((await api('POST', `/turn${q}`, { text: 'hi' })).json.error, /연결돼 있지 않아요/)
+    assert.equal(bots[2].reach.ok, false)
+    const st = (await api('GET', `/bots/status${q}`)).json
+    assert.match(st.lines.join('\n'), /● 브랜드 키트/)
     assert.equal((await api('POST', '/bots/delete', { id: mac.id })).status, 409)
     assert.equal((await api('POST', '/bots/open', { id: mac.id })).json.last, 'glass', 'clients still open in the bot used last')
     const d = await api('POST', `/sessions/direct${q}`, { id: list[1].id, text: '모바일도' })
@@ -160,10 +165,35 @@ test('HTTP: group cards after the bots; ?bot=<group> has sessions, direct and cl
     const gone = await api('POST', `/sessions/close${q}`, { id: 'fake-m3' })
     assert.equal(gone.json.action, 'dismissed')
     assert.ok(!(await api('GET', `/sessions${q}`)).json.sessions.some((s: any) => s.id === 'fake-m3'))
+    // 0.7.4 봇 끄기 on a group: its live sessions here are stopped, the group stays.
+    const off = await api('POST', '/bots/off', { id: mac.id })
+    assert.deepEqual([off.status, off.json.stopped, off.json.kept], [200, 1, true])
+    assert.ok(!(await api('GET', `/sessions${q}`)).json.sessions.some((s: any) => s.state !== 'done'))
     // Glass is untouched by any of this.
     assert.ok((await api('GET', '/sessions')).json.sessions.some((s: any) => s.main))
     assert.equal((await api('GET', '/sessions?bot=from-00000000')).status, 404)
   } finally {
     await new Promise((r) => server.close(r))
   }
+})
+
+test('group reach (0.7.4): from orca bot list — not paired, paired without a shared bot, reachable (send as a question)', async () => {
+  const { reachOf } = await import('../src/others.ts')
+  const runner = (clients: any[], calls: string[][] = []) => async (args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'bot') return { code: 0, stdout: JSON.stringify({ ok: true, result: { bots: [], clients } }), stderr: '' }
+    return { code: 0, stdout: '{"ok":true}', stderr: '' }
+  }
+  const r1 = await reachOf('Mac A', runner([]))
+  assert.equal(r1.ok, false)
+  assert.match(r1.reason!, /^Mac A 이\(가\) 이 서버에 연결돼 있지 않아요 \(꺼졌거나 반납됨\)/)
+  const r2 = await reachOf('Mac A', runner([{ name: 'Mac\u00a0A', onClient: 'c-a', bots: [] }]))
+  assert.equal(r2.ok, false)
+  assert.match(r2.reason!, /내보인 봇이 없어/)
+  const calls: string[][] = []
+  const r3 = await reachOf('Mac A', runner([{ name: 'Mac A', onClient: 'c-a', bots: [{ name: 'Even2' }] }], calls))
+  assert.equal(r3.ok, true)
+  await r3.send!('결제 모듈 어떻게 됐어?')
+  assert.deepEqual(calls.at(-1)!.slice(0, 7), ['orchestration', 'send', '--to', 'bot:Even2', '--on-client', 'c-a', '--type'])
+  assert.ok(calls.at(-1)!.includes('결제 모듈 어떻게 됐어?'))
 })

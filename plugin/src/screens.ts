@@ -108,6 +108,8 @@ export interface BotCard {
   past?: number
   /** Scinco integrations: the agent the bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
   agent?: string
+  /** Groups (0.7.4): can its bot be talked to from this server; `reason` (one line) when not. */
+  reach?: { ok: boolean; reason?: string }
 }
 
 /**
@@ -215,6 +217,8 @@ export interface Ui {
   intent?: Intent
   /** "연결된 기기" (0.7.1): the paired devices (null while loading). */
   devices?: DeviceInfo[] | null
+  /** The app version (0.7.4: on the bot screen header, so the owner sees which build runs). */
+  version?: string
   /** "작업 현황 정리" (0.7.3): the bridge's short status of the open bot (null while loading). */
   status?: BotStatus | null
   /** "봇 끄기" confirm (0.7.3): live sessions that would be stopped. */
@@ -410,6 +414,23 @@ export const BOT_BUTTONS: readonly Button[] = [
   { label: tr('봇 끄기'), action: 'offask' },
 ]
 
+/** "Opus 5.5 · v0.7.4": the bot screen header's right side (model when known, always the version). */
+export function headRight(ui: Ui): string {
+  return [ui.settings && !isGroup(ui) ? modelText(ui.settings) : '', ui.version ? `v${ui.version}` : ''].filter(Boolean).join(' · ')
+}
+
+/** The open group's card (0.7.4: its reach line). */
+export function groupCard(ui: Ui): BotCard | undefined {
+  return isGroup(ui) ? ui.bots.find((b) => b.id === ui.bot.id) : undefined
+}
+
+/** Why the group's bot cannot be talked to from here, or null when it can (0.7.4). */
+export function groupBlocked(ui: Ui): string | null {
+  if (!isGroup(ui)) return null
+  const r = groupCard(ui)?.reach
+  return r?.ok ? null : (r?.reason ?? tr('이 봇은 이 서버에서 닿지 않아요. 세션은 그대로 볼 수 있어요'))
+}
+
 /** "세션 보기": the session the bot's latest words are about. */
 function related(ui: Ui): Button[] {
   return relatedSession(ui) ? [{ label: tr('세션 보기'), action: 'related' }] : []
@@ -523,6 +544,8 @@ export function buttons(ui: Ui): Button[] {
       ]
     }
     case 'result':
+      // 0.7.4: a group (a bot elsewhere, e.g. on the Mac) gets the same four buttons; nothing else.
+      if (isGroup(ui)) return [...BOT_BUTTONS]
       // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
       // first), in this order; then the rest further down the column.
       return [
@@ -970,7 +993,7 @@ export function render(ui: Ui): Page {
       const past = pastSessions(ui).length
       head = header(tr('◁ {0}  세션 {1}', bot, live.length), [asks ? `● ${asks}` : '', works ? `○ ${works}` : '', past ? `■ ${past}` : ''].filter(Boolean).join('  '))
       const at = list[ui.listFocus]
-      hint = isGroup(ui) ? (list.length ? tr('▲▼ 이동  ● 열기  ●● 봇 목록  길게: 직접 지시') : tr('●● 봇 목록'))
+      hint = isGroup(ui) ? (list.length ? tr('▲▼ 이동  ● 열기  ●● {0}  길게: 직접 지시', bot) : `●● ${bot}`)
         : at?.kind === 'new' ? tr('● 또는 길게: 새 세션 말하기  ●● {0}', bot)
         : at?.kind === 'closeall' ? (ui.armed ? tr('● 한 번 더: {0}개 닫기   다른 동작: 취소', past) : tr('● 지난 세션 모두 닫기  ●● {0}', bot))
         : tr('▲▼ 이동  ● 열기  ●● {0}  길게: 직접 지시', bot)
@@ -1117,7 +1140,7 @@ export function render(ui: Ui): Page {
       const y = bubble ? 82 : 38
       const room = Math.floor((258 - y) / 27)
       if (kind === 'work') {
-        head = header(tr('○ {0}  작업 중', name), ui.settings ? modelText(ui.settings) : '')
+        head = header(tr('○ {0}  작업 중', name), headRight(ui))
         const said = saidLines(ui.reply, LEFT_TEXT_W)
         const prog = progressOf(ui.reply)
         const tool = ui.lastTool ? [fit('· ' + clean(ui.lastTool), LEFT_TEXT_W)] : []
@@ -1150,8 +1173,28 @@ export function render(ui: Ui): Page {
     }
     case 'result': {
       // Level 1 while Glass is idle: its latest answer (or how to start), paged by 전체 보기.
+      if (isGroup(ui)) {
+        // 0.7.4: a bot elsewhere (its sessions run here): what it is, whether it can be reached, its newest session.
+        const card = groupCard(ui)
+        const live = liveSessions(ui)
+        const asks = live.filter((x) => x.state === 'answer').length
+        head = header(`${asks ? '●' : live.length ? '○' : '■'} ${bot}  ${asks ? tr('답변 필요') : live.length ? tr('작업 중') : tr('쉬는 중')}`, headRight(ui))
+        const blocked = groupBlocked(ui)
+        const reach = blocked ? wrap(tr('말하기 불가: {0}', blocked), LEFT_TEXT_W).slice(0, 3) : wrap(tr('직접 말하면 그 봇에게 질문으로 가요'), LEFT_TEXT_W)
+        const lines = [
+          fit(clean(card?.purpose || tr('다른 곳에서 띄운 세션')), LEFT_TEXT_W),
+          fit(tr('세션 {0}{1} · 지난 {2}', live.length, asks ? tr(' · 답변 필요 {0}', asks) : '', pastSessions(ui).length), LEFT_TEXT_W),
+          '',
+          ...reach,
+          ...(card?.last ? ['', fit(`› ${clean(card.last)}`, LEFT_TEXT_W)] : []),
+        ]
+        addLeft(lines, 38)
+        addButtons()
+        hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록')
+        break
+      }
       if (!ui.done) {
-        head = header(tr('■ {0}  봇', name), ui.settings ? modelText(ui.settings) : '')
+        head = header(tr('■ {0}  봇', name), headRight(ui))
         addLeft([...wrap(tr('{0} 에게 직접 말하세요. {1} 가 답하거나, 세션을 이어 맡기거나 새로 띄워요.', bot, bot), LEFT_TEXT_W), '', ...wrap(tr('세션은 "전체 보기", 요약은 "작업 현황 정리"'), LEFT_TEXT_W)], 38, DIM)
         addButtons()
         hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
@@ -1160,7 +1203,7 @@ export function render(ui: Ui): Page {
       const d = ui.done
       const st = d.status ?? 'completed'
       // A failure needs the owner (●); a finished or stopped task is done (■).
-      head = header(`${st === 'failed' ? '●' : '■'} ${name}  ${DONE_TITLE[st]}`, ui.settings ? modelText(ui.settings) : '')
+      head = header(`${st === 'failed' ? '●' : '■'} ${name}  ${DONE_TITLE[st]}`, headRight(ui))
       const bubble = addBubble(d.prompt)
       const y = bubble ? 82 : 38
       addLeft(resultLines(d, Math.floor((258 - y) / 27)), y)
@@ -1187,9 +1230,14 @@ export function render(ui: Ui): Page {
       add({
         id: 7, name: 'note', x: LEFT_X, y: 104, w: LEFT_W, h: 150, color: DIM,
         text: [
-          ...wrap(tr('지금 하던 답{0}를 멈춰요.', n ? tr('과 작업 중인 세션 {0}개', n) : ''), LEFT_TEXT_W),
-          ...wrap(tr('폴더·대화·끝난 세션은 그대로예요.'), LEFT_TEXT_W),
-          ...wrap(ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), LEFT_TEXT_W),
+          ...(isGroup(ui) ? [
+            ...wrap(tr('이 서버에서 도는 세션 {0}개를 멈춰요.', n), LEFT_TEXT_W),
+            ...wrap(tr('{0} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.', bot), LEFT_TEXT_W),
+          ] : [
+            ...wrap(tr('지금 하던 답{0}를 멈춰요.', n ? tr('과 작업 중인 세션 {0}개', n) : ''), LEFT_TEXT_W),
+            ...wrap(tr('폴더·대화·끝난 세션은 그대로예요.'), LEFT_TEXT_W),
+            ...wrap(ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), LEFT_TEXT_W),
+          ]),
         ].slice(0, 5).join('\n'),
       })
       addButtons()

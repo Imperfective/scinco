@@ -24,7 +24,7 @@ test('group sessions: live first, then finished; no + 새 세션 and no 지난 �
   assert.deepEqual(homeItems(u).map((s) => s.state), ['answer', 'working', 'working', 'done', 'done'])
   assert.ok(!homeItems(u).some((s) => s.kind), 'no extra rows')
   assert.match(head(u), /^◁ Even2 \(Mac\)  세션 3 +● 1  ○ 2  ■ 2$/)
-  assert.match(foot(u), /●● 봇 목록  길게: 직접 지시/)
+  assert.match(foot(u), /●● Even2 \(Mac\)  길게: 직접 지시/)
   assert.match(cards(u)[0], /^▶ ● Glassbot brand kit/)
   const empty = { ...u, sessions: [] }
   assert.match(cards(empty)[0], /여기 남은 세션이 없어요/)
