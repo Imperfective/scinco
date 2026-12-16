@@ -7,3 +7,7 @@ session groups, voice input with its speech-to-text filters, device pairing and 
 From **0.8.0** this repository is the only codebase: one product, Scinco, developed in the open. The prototype's
 repository is kept as a private archive and receives no more changes; its builds (a different Even Hub package)
 are discontinued. Version numbers continue from it: 0.7.4 → 0.8.0.
+
+**0.8.1**: Continuity: bots and sessions are kept in the user's own encrypted GitHub repository
+(`scinco memory connect`, `scinco restore`), and the glasses and phone keep the saved history readable with
+the PC off. Design: [design/continuity.md](design/continuity.md).

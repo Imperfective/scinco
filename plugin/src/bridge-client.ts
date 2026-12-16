@@ -62,6 +62,8 @@ export class BridgeClient {
   bots = () => this.call<{ bots: BotCard[]; last: string; canCreate: boolean; device?: DeviceState }>('GET', '/bots')
   /** "봇 삭제" (0.7.1): stops its sessions, closes its chat, its folder goes to the trash (7 days). */
   deleteBot = (id: string) => this.call<{ ok: boolean; id: string; stopped: number; trash?: string; warnings: string[] }>('POST', '/bots/delete', { id })
+  /** Continuity: the saved history the phone keeps for when the PC is off (404 when off on the bridge). */
+  memorySnapshot = () => this.call<import('./memory.ts').MemorySnapshot>('GET', '/memory/snapshot')
   /** "연결된 기기" (0.7.1). */
   devices = () => this.call<{ devices: DeviceInfo[]; self: string }>('GET', '/devices')
   revokeDevice = (id: string) => this.call<{ ok: boolean; id: string }>('POST', '/devices/revoke', { id })

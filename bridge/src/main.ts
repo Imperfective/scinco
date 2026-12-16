@@ -44,6 +44,10 @@
 //   RELAY_URL          relay origin the plugin talks to (registered with this bridge's id + secret)
 //   BRIDGE_TRASH_DIR   where "봇 삭제" moves a bot's folder for 7 days (default ~/.local/share/orca-glass/trash)
 //   (devices.json in the state dir: paired devices, their tokens hashed)
+//   BRIDGE_CONTINUITY=1  Continuity (docs/design/continuity.md): after `scinco memory connect` (config in
+//                      <state dir>/continuity), sync bots and sessions to the user's encrypted memory repo, and
+//                      send restored bots their first message once after `scinco restore`. Off by default.
+//   SCINCO_GITHUB_CLIENT_ID  the GitHub App used for the memory repo (device-flow user token)
 
 import { FakeAdapter } from './adapters/fake.ts'
 import { EditorHub } from './integrations/editors.ts'
@@ -191,6 +195,7 @@ registry = new BotRegistry({
   }),
 })
 registry.startAll()
+if (env.BRIDGE_CONTINUITY === '1') void startContinuity()
 // Speech-to-text for voice replies: a Python with faster-whisper (see stt/stt_worker.py).
 const stt = env.BRIDGE_STT_PYTHON
   ? new WhisperWorker(env.BRIDGE_STT_PYTHON, fileURLToPath(new URL('../stt/stt_worker.py', import.meta.url)), {
@@ -246,6 +251,7 @@ const server = createBridgeServer({
   // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
   ...(env.BRIDGE_EDITORS !== '0' ? { editors: new EditorHub() } : {}),
   ...(agents ? { agents } : {}),
+  ...(env.BRIDGE_CONTINUITY === '1' ? { memory: () => memorySnapshot() } : {}),
 })
 const socket = env.BRIDGE_SOCKET
 if (socket) {
@@ -283,4 +289,51 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     server.close(() => process.exit(0))
     server.closeAllConnections()
   })
+}
+
+/** Continuity: only when turned on and connected; failures are logged, never fatal. */
+async function startContinuity(): Promise<void> {
+  try {
+    const { loadConfig, paths, tokenSource } = await import('./continuity/config.ts')
+    const config = loadConfig(stateDir)
+    if (!config) return console.warn('continuity: on, but not connected (scinco memory connect)')
+    const { takePrimes } = await import('./continuity/restore.ts')
+    for (const p of takePrimes(stateDir)) {
+      const id = p.botId === 'default' ? registry.defaultId : p.botId
+      await registry.adopt(id, p.message).catch((err) => console.warn(`continuity: could not start restored bot ${id}: ${err}`))
+    }
+    const { GitStore } = await import('./continuity/store.ts')
+    const { ContinuityWriter, deviceNames } = await import('./continuity/writer.ts')
+    const { currentToken } = await import('./continuity/github.ts')
+    const clientId = env.SCINCO_GITHUB_CLIENT_ID
+    const token = (config.tokenFrom ?? 'file') === 'file' && clientId ? () => currentToken(stateDir, clientId) : tokenSource(stateDir, config.tokenFrom)
+    const writer = new ContinuityWriter({
+      stateDir, config, lang: env.BRIDGE_LANG,
+      store: new GitStore({ dir: paths(stateDir).repo, remote: config.remote, token, helperDir: paths(stateDir).root, conflictTag: config.pcId }),
+      bots: () => registry.all().map((b) => ({ ...b, turnsFile: turnsFileOf(b) })),
+      devices: () => deviceNames(stateDir),
+      defaultAgent: kind,
+      workers: workersOf,
+      log: (l) => console.log(l),
+    })
+    writer.start()
+    console.log(`continuity: syncing to ${config.repo} as ${config.pcName}`)
+  } catch (err) {
+    console.warn(`continuity: not started: ${err}`)
+  }
+}
+
+const turnsFileOf = (b: BotSpec) => (b.isDefault ? env.BRIDGE_STATE_FILE ?? join(stateDir, 'turns.json') : join(stateDir, `turns-${b.id}.json`))
+
+/** A bot's worker sessions (not its main conversation, not the button test). */
+async function workersOf(botId: string) {
+  const bot = registry.all().find((b) => b.id === botId)
+  if (!bot || bot.off) return []
+  const rows = await registry.manager(botId).sessions().catch(() => [])
+  return rows.filter((s) => !s.main && !s.test).map((s) => ({ id: s.id, name: s.name, state: s.state, summary: s.summary, text: s.text, updatedAt: s.updatedAt }))
+}
+
+async function memorySnapshot(): Promise<unknown> {
+  const { buildSnapshot } = await import('./continuity/snapshot.ts')
+  return buildSnapshot({ stateDir, bots: registry.all().map((b) => ({ ...b, turnsFile: turnsFileOf(b) })), workers: workersOf })
 }

@@ -27,7 +27,7 @@ curl -fsSL https://scinco.dev/install.sh | sh     # on your PC, then: scinco pai
 ```
 
 
-> Scinco 0.8.0 · one project, one codebase: this repository. Its history: [docs/history.md](docs/history.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+> Scinco 0.8.1 · one project, one codebase: this repository. Its history: [docs/history.md](docs/history.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

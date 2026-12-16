@@ -4,6 +4,7 @@
 //   scinco setup        checks Orca, gets cloudflared, sets up voice (faster-whisper), makes the
 //                           default bot, installs the user services, prints a pairing code
 //   scinco pair         a new 6-digit pairing code (+ PC address, QR for the web chat)
+//   scinco memory …     Continuity: connect / status / sync your encrypted memory repo; scinco restore
 //   scinco status       services, tunnel URL, relay, paired devices
 //   scinco devices      paired devices;  scinco revoke <id>  cuts one off
 //   scinco url          the PC address and URLs only
@@ -473,6 +474,8 @@ async function setup(args) {
     else warn(T(`릴레이(${relay})에 등록하지 못했어요 (${rs?.error ?? '?'}). 터널 주소로 연결합니다.`, `could not register with the relay ${relay} (${rs?.error ?? '?'}). Pair with the tunnel address instead.`))
   }
   await pair()
+  console.log(T('\n다른 PC 에서 쓰던 봇과 세션이 있나요? scinco restore --repo=<내 GitHub 계정>/scinco-memory\n처음이면 기록 이어가기 켜기: scinco memory connect',
+    '\nBots and sessions from another PC? scinco restore --repo=<your GitHub account>/scinco-memory\nFirst time? Keep them across PCs: scinco memory connect'))
 }
 
 async function status() {
@@ -566,6 +569,21 @@ function uninstall(args) {
   console.log(T(`봇 폴더는 그대로 둡니다: ${BOTS_ROOT} (Orca 에서 숨기거나 직접 지우세요).`, `bot folders are kept: ${BOTS_ROOT} (hide them in Orca or delete them yourself).`))
 }
 
+/** Continuity (docs/design/continuity.md): the bridge's own CLI with the bridge's settings. */
+function continuity(args) {
+  const env = readEnv()
+  if (!env) die(T('먼저 scinco setup 을 실행하세요', 'Run scinco setup first'))
+  const r = spawnSync(process.execPath, [join(APP, 'bridge', 'src', 'continuity', 'cli.ts'), ...args], {
+    stdio: 'inherit', env: { ...process.env, ...env, ...(EDITION.githubAppClientId ? { SCINCO_GITHUB_CLIENT_ID: EDITION.githubAppClientId } : {}) },
+  })
+  if (args[0] === 'connect' && r.status === 0 && env.BRIDGE_CONTINUITY !== '1') {
+    writeEnv({ ...env, BRIDGE_CONTINUITY: '1' })
+    ok(T('브리지에서 켰어요 (scinco restart 뒤부터 저장)', 'turned on in the bridge (saves after scinco restart)'))
+  }
+  if (args[0] === 'restore' && r.status === 0 && env.BRIDGE_CONTINUITY !== '1') writeEnv({ ...env, BRIDGE_CONTINUITY: '1' })
+  if (r.status) process.exit(r.status)
+}
+
 function help() {
   console.log(`${EDITION.appName} — scinco <command>
 
@@ -574,6 +592,8 @@ function help() {
   pair                     ${T('새 6자리 연결 코드', 'a new 6-digit pairing code')}
   status | url | devices | revoke <id> | logs
   start | stop | restart | run
+  memory connect | status | sync | cat <file>   ${T('기록 이어가기 (내 GitHub 의 암호화된 비공개 저장소)', 'Continuity (your own encrypted private GitHub repo)')}
+  restore --repo=<owner/name>   ${T('다른 PC 의 봇과 세션을 이 PC 로', 'bring bots and sessions from another PC')}
   uninstall [--purge]`)
 }
 
@@ -599,6 +619,8 @@ try {
     case 'start': case 'stop': case 'restart': serviceCtl(cmd); break
     case 'run': run(); break
     case 'uninstall': uninstall(rest); break
+    case 'memory': continuity(rest); break
+    case 'restore': continuity(['restore', ...rest]); break
     default: help()
   }
 } catch (err) {

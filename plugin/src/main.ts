@@ -13,6 +13,8 @@ import { META } from './view'
 import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
 import { checkBridge, setupPublic, showSetup, wakeAudio } from './public.ts'
+import { loadMemory, saveMemory } from './memory.ts'
+import { historyBot, historyPages } from './screens'
 
 const PUBLIC = EDITION === 'public'
 
@@ -863,6 +865,7 @@ function onEvent(ev: BridgeEvent): void {
       line(tr('오류: {0}', ev.message))
       break
     case 'done':
+      void refreshMemory()
       ui.active = false
       ui.approval = undefined
       ui.armed = false
@@ -1517,6 +1520,7 @@ async function act(action: string): Promise<void> {
     ui.armed = false
     return answer(a?.options?.[Number(action.slice(4))], 'once')
   }
+  if (action.startsWith('hist:')) return history(action.slice(5))
   if (action.startsWith('devoff:')) {
     const d = ui.devices?.find((x) => x.id === action.slice(7))
     if (!d) return
@@ -1727,6 +1731,21 @@ async function onGesture(g: Gesture): Promise<void> {
   diag('gesture', { g, screen: ui.screen, focus: ui.screen === 'list' ? ui.listFocus : ui.focus })
   console.log('[g2] gesture', g, ui.screen)
   if (g === 'long_release') return
+  if (ui.screen === 'history') {
+    // Saved history (Continuity): works the same with the PC off.
+    if (ui.history?.level === 'read') {
+      if (g === 'up') ui.page = Math.max(0, ui.page - 1)
+      if (g === 'down') ui.page = Math.min(historyPages(ui) - 1, ui.page + 1)
+      if (g === 'double' || g === 'tap') return act('hist:back')
+      return draw()
+    }
+    const list = buttons(ui)
+    if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+    if (g === 'down') ui.focus = Math.min(Math.max(0, list.length - 1), ui.focus + 1)
+    if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+    if (g === 'double') return act('hist:back')
+    return draw()
+  }
   if (!ui.connected) {
     const list = buttons(ui)
     if (g === 'double') return exitApp()
@@ -1759,6 +1778,7 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'tap' && row?.kind === 'new') return startSpeak('botname')
       if (g === 'tap' && row?.kind === 'devices') return openDevices()
       if (g === 'tap' && row?.kind === 'editors') return openEditor()
+      if (g === 'tap' && row?.kind === 'history') return act('hist:open')
       if (g === 'tap' && row) return switchBot(row.id)
       if (g === 'double') return exitApp()
       return draw()
@@ -1961,6 +1981,7 @@ async function connect(): Promise<void> {
     await syncMain()
     await refreshSessions()
     void loadSettings()
+    void refreshMemory(true)
     if (ui.screen === 'bots') draw()
     else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'botoff'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
@@ -2161,6 +2182,8 @@ async function main(): Promise<void> {
   const settings = await resolveSettings()
   client = new BridgeClient(settings)
   client.poll = PUBLIC
+  // Continuity: the saved history is readable before (and without) any connection.
+  ui.memory = await loadMemory(load).catch(() => undefined)
   client.onUnauthorized = () => void unauthorized()
   wirePhoneUi(settings)
   if (PUBLIC) {
@@ -2248,3 +2271,50 @@ async function main(): Promise<void> {
 }
 
 void main()
+
+// ── Saved history (Continuity) ────────────────────────────────────────────────────────────────
+let memoryAt = 0
+/** Fetches the bridge's snapshot and keeps it on the phone (at most every minute unless forced). */
+async function refreshMemory(force = false): Promise<void> {
+  if (!ui.connected || (!force && Date.now() - memoryAt < 60_000)) return
+  memoryAt = Date.now()
+  try {
+    const snap = await client.memorySnapshot()
+    if (!snap?.bots) return
+    await saveMemory(save, snap)
+    ui.memory = await loadMemory(load) ?? snap
+    if (ui.screen === 'bots') draw()
+  } catch (err) {
+    diag('memory', { error: String(err).slice(0, 120) }) // 404: Continuity is off on this bridge
+  }
+}
+
+let historyFrom: ScreenId = 'bots'
+function history(cmd: string): void {
+  if (cmd === 'open') {
+    if (ui.screen !== 'history') historyFrom = ui.screen
+    ui.history = { level: 'bots' }
+    ui.screen = 'history'
+    ui.focus = 0
+  } else if (cmd.startsWith('bot:')) {
+    ui.history = { level: 'sessions', bot: cmd.slice(4) }
+    ui.focus = 0
+  } else if (cmd.startsWith('read:')) {
+    ui.history = { ...ui.history!, level: 'read', session: cmd.slice(5) }
+    ui.page = 0
+  } else if (cmd === 'back') {
+    const h = ui.history
+    if (h?.level === 'read') {
+      ui.history = { level: 'sessions', bot: h.bot }
+      ui.focus = Math.max(0, historyBot(ui)?.sessions.findIndex((x) => x.id === h.session) ?? 0)
+    } else if (h?.level === 'sessions') {
+      ui.history = { level: 'bots' }
+      ui.focus = Math.max(0, ui.memory?.bots.filter((b) => b.sessions.length).findIndex((b) => b.id === h.bot) ?? 0)
+    } else {
+      ui.history = undefined
+      ui.screen = ui.connected ? 'bots' : historyFrom
+      ui.focus = 0
+    }
+  }
+  draw()
+}
