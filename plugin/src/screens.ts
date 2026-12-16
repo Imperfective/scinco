@@ -93,7 +93,7 @@ export interface Where {
 }
 
 /** Short name of a folder path ("/home/me/projects/app" -> "app"). */
-export const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
+export const folderName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p
 
 /** One paired device (bridge GET /devices, 0.7.1). */
 export interface DeviceInfo {

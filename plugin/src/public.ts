@@ -64,7 +64,9 @@ export function setupPublic(h: PublicHost): void {
   $('advanced').hidden = true
   // Pairing happens on the setup card; the private build's code row (a code from the web chat) is not used here.
   for (const el of [document.querySelector('label[for="pair-code"]'), $('pair-code').closest('.row')]) if (el) (el as HTMLElement).hidden = true
-  $('setup-install').textContent = `curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sh`
+  const raw = `https://raw.githubusercontent.com/${REPO}/main`
+  $('setup-install').textContent = `curl -fsSL ${raw}/install.sh | sh`
+  $('setup-install-windows').textContent = `powershell -ExecutionPolicy Bypass -Command "irm ${raw}/install.ps1 | iex"`
   void host.load('bridge_addr').then((a) => a && !$<HTMLInputElement>('setup-addr').value && ($<HTMLInputElement>('setup-addr').value = a))
   $('setup-go').onclick = () => void pair()
   wireWake()

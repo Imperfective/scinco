@@ -1084,7 +1084,7 @@ let allAgents = []
 let sessWhere = null
 let botWhere = null
 let where = null
-const baseName = (p) => (p || '').split('/').filter(Boolean).pop() || p
+const baseName = (p) => (p || '').split(/[\\/]/).filter(Boolean).pop() || p
 const agentName = (id) => ((allAgents.find((a) => a.id === id) || {}).label || id)
 async function loadAgents() {
   if (agentsCache) return agentsCache
