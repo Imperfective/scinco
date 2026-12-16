@@ -14,6 +14,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { encrypt } from './age.ts'
 import { type ContinuityConfig, paths, readJson, writeJson } from './config.ts'
 import { compileExtra, homeFileAllowed, redact, scan } from './redact.ts'
+import type { WorkerInfo } from './snapshot.ts'
 import type { GitStore } from './store.ts'
 
 export interface WriterBot {
@@ -38,16 +39,27 @@ export interface WriterOptions {
   /** Paired devices: names only ever leave this function. */
   devices?: () => { name: string; first?: number; last?: number }[]
   lang?: string
+  /** The default bot's agent on this PC (BRIDGE_ADAPTER: orca, hermes, claude-code, codex). */
+  defaultAgent?: string
+  /** Worker sessions per bot (Orca worker-list, AgentProvider sessions()). */
+  workers?: (botId: string) => Promise<WorkerInfo[]>
   now?: () => number
   log?: (line: string) => void
 }
 
-export interface SyncResult { commit: string | null; files: number; quarantined: string[]; pushed: boolean; conflicts?: string[]; error?: string }
+/** A bot is held by one PC at a time (plain file: other PCs cannot decrypt, they must read it). */
+export interface Lease { pc: string; since: string; heartbeat: string }
+/** A lease without a heartbeat for this long is free (the PC is off or gone). */
+export const LEASE_STALE_MS = 2 * 60 * 60_000
+const LEASE_REFRESH_MS = 30 * 60_000
+
+export interface SyncResult { commit: string | null; files: number; quarantined: string[]; pushed: boolean; conflicts?: string[]; elsewhere?: Record<string, string>; error?: string }
 
 interface SavedTurn { id: string; prompt: string; startedAt: number; events: Array<Record<string, unknown> & { type: string; at?: number }> }
 
 interface BotState { turns: string[]; seq: number; bytes: number; lastAt?: number; count: number }
-interface WriterState { bots: Record<string, BotState>; hashes: Record<string, string> }
+interface WorkerState { seq: number; bytes: number; last?: string }
+interface WriterState { bots: Record<string, BotState>; hashes: Record<string, string>; workers?: Record<string, WorkerState>; takeLease?: string[] }
 
 const MAX_CHUNK = 200 * 1024
 const MAX_MESSAGE = 20 * 1024
@@ -153,7 +165,13 @@ export class ContinuityWriter {
     }
     const { config } = this.o
     const bots = this.o.bots()
-    for (const bot of bots) this.writeBot(bot, put)
+    const elsewhere: Record<string, string> = {}
+    for (const bot of bots) {
+      const holder = this.lease(bot)
+      if (holder) elsewhere[bot.id] = holder
+      this.writeBot(bot, put, !holder)
+      await this.writeWorkers(bot, put)
+    }
     const pc = `pcs/${config.pcId}`
     put(`${pc}/settings.json`, JSON.stringify({
       lang: this.o.lang ?? 'ko',
@@ -183,16 +201,44 @@ export class ContinuityWriter {
     }
     const conflicts = store.conflicts.splice(0)
     if (conflicts.length) this.o.log?.(`continuity: another PC changed the same file(s); both kept: ${conflicts.join(', ')}`)
-    const result: SyncResult = { commit, files, quarantined, pushed, ...(conflicts.length ? { conflicts } : {}), ...(error ? { error } : {}) }
+    const result: SyncResult = { commit, files, quarantined, pushed, ...(conflicts.length ? { conflicts } : {}), ...(Object.keys(elsewhere).length ? { elsewhere } : {}), ...(error ? { error } : {}) }
     writeJson(this.p.status, { at: new Date(this.now()).toISOString(), ...result, head: await store.head() })
     if (quarantined.length) this.o.log?.(`continuity: held back ${quarantined.length} file(s) that look like secrets: ${quarantined.join(', ')}`)
     return result
   }
 
-  private writeBot(bot: WriterBot, put: (rel: string, text: string) => void): void {
+  /**
+   * Takes or refreshes this PC's lease on a bot; returns the other PC's id when that PC holds it
+   * (then this PC writes only its own session files for the bot, never the shared ones).
+   */
+  private lease(bot: WriterBot): string | null {
+    const file = join(this.o.store.dir, 'bots', safe(bot.id), 'lease.json')
+    const cur = readJson<Lease | null>(file, null)
+    const me = this.o.config.pcId
+    const now = this.now()
+    const forced = this.state.takeLease?.includes(bot.id) || this.state.takeLease?.includes('*')
+    if (cur && cur.pc !== me && !forced && now - Date.parse(cur.heartbeat) < LEASE_STALE_MS) return cur.pc
+    if (!cur || cur.pc !== me || now - Date.parse(cur.heartbeat) > LEASE_REFRESH_MS) {
+      mkdirSync(dirname(file), { recursive: true })
+      const iso = new Date(now).toISOString()
+      writeFileSync(file, JSON.stringify({ pc: me, since: cur?.pc === me ? cur.since : iso, heartbeat: iso }, null, 1) + '\n')
+    }
+    if (forced) this.state.takeLease = this.state.takeLease!.filter((x) => x !== bot.id)
+    return null
+  }
+
+  /** "이 PC 로 가져오기": the next sync takes these bots' leases even from a live PC. */
+  takeLeases(ids: string[]): void {
+    this.state.takeLease = [...new Set([...(this.state.takeLease ?? []), ...ids])]
+    writeJson(this.p.state, this.state)
+  }
+
+  private writeBot(bot: WriterBot, put: (rel: string, text: string) => void, shared = true): void {
     const base = `bots/${safe(bot.id)}`
+    if (!shared) return this.writeTurns(bot, base, put)
+    const agent = bot.provider ?? (bot.isDefault ? this.o.defaultAgent : undefined)
     put(`${base}/bot.json`, JSON.stringify({
-      id: bot.id, name: bot.name, purpose: bot.purpose, ...(bot.provider ? { agent: bot.provider } : {}),
+      id: bot.id, name: bot.name, purpose: bot.purpose, ...(agent ? { agent } : {}),
       ...(bot.isDefault ? { default: true } : {}), ...(bot.off ? { off: true } : {}), createdAt: bot.createdAt,
       ...(bot.home ? { homeName: basename(bot.home) } : {}),
       ...(bot.folder ? { project: projectInfo(bot.folder) } : {}),
@@ -247,6 +293,37 @@ export class ContinuityWriter {
         updatedAt: new Date(st.lastAt ?? last.startedAt).toISOString(),
       }, null, 1))
       put(`${sbase}/summary.md`, summaryOf(bot.name, turns.slice(-5), this.extra))
+    }
+  }
+
+  /** Worker sessions: meta + summary, and each new latest message appended to its transcript. */
+  private async writeWorkers(bot: WriterBot, put: (rel: string, text: string) => void): Promise<void> {
+    const list = (await this.o.workers?.(bot.id).catch(() => [])) ?? []
+    const pcId = this.o.config.pcId
+    const ws = (this.state.workers ??= {})
+    for (const w of list) {
+      const sid = `${pcId}-w-${safe(w.id).slice(0, 12)}`
+      const sbase = `bots/${safe(bot.id)}/sessions/${sid}`
+      const st = (ws[`${bot.id}/${sid}`] ??= { seq: 1, bytes: 0 })
+      const text = (w.text ?? w.summary ?? '').trim()
+      const hash = createHash('sha256').update(text).digest('hex').slice(0, 16)
+      if (text && st.last !== hash) {
+        let md = `### ${w.name} · ${stamp(w.updatedAt ?? this.now())}\n\n${redact(clip(text), this.extra)}\n\n`
+        if (st.bytes && st.bytes + md.length > MAX_CHUNK) { st.seq++; st.bytes = 0 }
+        const chunk = join(this.p.plain, safe(bot.id), sid, `${pcId}-${String(st.seq).padStart(4, '0')}.md`)
+        mkdirSync(dirname(chunk), { recursive: true, mode: 0o700 })
+        if (!existsSync(chunk)) md = `# ${w.name} · ${this.o.config.pcName}\n\n` + md
+        writeFileSync(chunk, md, { flag: 'a', mode: 0o600 })
+        st.bytes += md.length
+        st.last = hash
+      }
+      const dir = join(this.p.plain, safe(bot.id), sid)
+      if (existsSync(dir)) for (const f of readdirSync(dir)) put(`${sbase}/transcript/${f}`, readFileSync(join(dir, f), 'utf8'))
+      put(`${sbase}/meta.json`, JSON.stringify({
+        id: sid, bot: bot.id, title: w.name, pc: pcId, worker: true, state: w.state,
+        updatedAt: new Date(w.updatedAt ?? this.now()).toISOString(),
+      }, null, 1))
+      put(`${sbase}/summary.md`, redact(`# ${w.name}\n\n${w.summary}\n`, this.extra))
     }
   }
 

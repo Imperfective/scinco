@@ -251,6 +251,7 @@ const server = createBridgeServer({
   // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
   ...(env.BRIDGE_EDITORS !== '0' ? { editors: new EditorHub() } : {}),
   ...(agents ? { agents } : {}),
+  ...(env.BRIDGE_CONTINUITY === '1' ? { memory: () => memorySnapshot() } : {}),
 })
 const socket = env.BRIDGE_SOCKET
 if (socket) {
@@ -309,10 +310,10 @@ async function startContinuity(): Promise<void> {
     const writer = new ContinuityWriter({
       stateDir, config, lang: env.BRIDGE_LANG,
       store: new GitStore({ dir: paths(stateDir).repo, remote: config.remote, token, helperDir: paths(stateDir).root, conflictTag: config.pcId }),
-      bots: () => registry.all().map((b) => ({
-        ...b, turnsFile: b.isDefault ? env.BRIDGE_STATE_FILE ?? join(stateDir, 'turns.json') : join(stateDir, `turns-${b.id}.json`),
-      })),
+      bots: () => registry.all().map((b) => ({ ...b, turnsFile: turnsFileOf(b) })),
       devices: () => deviceNames(stateDir),
+      defaultAgent: kind,
+      workers: workersOf,
       log: (l) => console.log(l),
     })
     writer.start()
@@ -320,4 +321,19 @@ async function startContinuity(): Promise<void> {
   } catch (err) {
     console.warn(`continuity: not started: ${err}`)
   }
+}
+
+const turnsFileOf = (b: BotSpec) => (b.isDefault ? env.BRIDGE_STATE_FILE ?? join(stateDir, 'turns.json') : join(stateDir, `turns-${b.id}.json`))
+
+/** A bot's worker sessions (not its main conversation, not the button test). */
+async function workersOf(botId: string) {
+  const bot = registry.all().find((b) => b.id === botId)
+  if (!bot || bot.off) return []
+  const rows = await registry.manager(botId).sessions().catch(() => [])
+  return rows.filter((s) => !s.main && !s.test).map((s) => ({ id: s.id, name: s.name, state: s.state, summary: s.summary, text: s.text, updatedAt: s.updatedAt }))
+}
+
+async function memorySnapshot(): Promise<unknown> {
+  const { buildSnapshot } = await import('./continuity/snapshot.ts')
+  return buildSnapshot({ stateDir, bots: registry.all().map((b) => ({ ...b, turnsFile: turnsFileOf(b) })), workers: workersOf })
 }

@@ -88,6 +88,7 @@ scinco-memory/
   scinco.json                   평문: { format: 1, created, encryption: "age-x25519", recipient: "age1…", retentionDays }
   keys/identity.age             평문 아님: 저장소의 비밀 키를 사용자 암호문(age scrypt)으로 감싼 것
   .gitattributes                *.age binary
+  bots/<id>/lease.json          평문: 이 봇을 가진 PC id 와 heartbeat (§3.3, P2 구현)
   pcs/<pc-id>/                  PC 마다 따로 (두 PC 가 같은 파일을 쓰지 않게, P1 시험에서 충돌을 보고 바꿈)
     pc.json                     PC 이름, 마지막 동기화 (호스트명은 사용자가 정한 이름만)
     HANDOVER.md                 자동 생성: 봇별 지금 상태, 대화 수, 요약 위치 (사람과 새 봇이 처음 읽는 곳)
@@ -314,7 +315,7 @@ GitHub 를 직접 읽는다. 폰 직접 읽기는 여러 PC 를 자주 오가는
 |---|---|---|
 | **P0 스파이크** ✅ | GitHub App (시험 앱) 디바이스 플로, 사용자 토큰으로 저장소 만들기 + 설치, 토큰 범위, 갱신, Even Hub 저장소, age (§9) | 끝 |
 | **P1 MVP** ✅ (폰 화면 제외) | `bridge/src/continuity/`: `age.ts` (age v1, node:crypto 만), `redact.ts` (가림 + 검사), `store.ts` (git, askpass, 충돌 사본), `writer.ts` (암호화, PC 별 조각, 30초 디바운스), `restore.ts`, `github.ts`, `cli.ts`; `scinco memory connect/status/sync/cat`, `scinco restore`; `BRIDGE_CONTINUITY=1` 일 때 브리지가 동기화하고 복원된 봇에 첫 메시지 (`BotRegistry.adopt`). 남은 것: 폰 연결 화면과 "마지막 저장" 표시 | 끝 (폰 화면 2일) |
-| **P2** | 리스와 "이 PC 로 가져오기", 워커 세션(Orca `worker-list`, AgentProvider `sessions()`)도 저장, 폰·안경 캐시와 "기록 보기" 화면, 이어가기 버튼, quarantine 화면. Claude Code·Codex·ACP·hermes 복원과 `primeFrom`. 보존 정리, 암호문 바꾸기 | 1주 |
+| **P2** ✅ 대부분 | 끝: 봇 리스 (`bots/<id>/lease.json`, 평문: 다른 PC 가 읽어야 하므로 PC id 와 시각만; 2시간 끊기면 풀림; `lease take` = 이 PC 로 가져오기; 복원한 PC 가 가져감), 워커 세션 저장 (브리지 안에서: `registry.manager().sessions()`), `GET /memory/snapshot` + 폰 캐시 2 MB (60 KB 키) + 안경·폰 "기록" 화면 (봇 목록 행, 오프라인·재연결·연결 필요 화면의 "기록 보기"; 봇 → 세션 → 대화 페이지), 복원 때 옛 PC 세션도 기록에 (`archive.json`), Claude Code·Codex·ACP 봇 복원 (작업 폴더를 찾거나 git clone, 대화를 첫 메시지에 바로), 기본 봇의 에이전트 기록 (hermes 등), `passphrase` (암호문 바꾸기), `watch` (훅 없는 브리지 옆 서비스). 남은 것: 폰 연결 화면 (암호문·복구 코드 입력), quarantine 화면, "이 PC 로 가져오기" 버튼, 보존 정리, 실기기 저장 한도 | 남은 것 3~4일 |
 | **P3** | 폰 직접 읽기(화이트리스트 심사), compact/purge, rekey, GitLab/Gitea/로컬 폴더, `handoff`, 세션 닫힐 때 봇이 다듬는 요약 | 1~2주 |
 
 공개판 브랜치와 같은 원칙: 비공개판(Orca Glass) 동작은 그대로, Continuity 는 `BRIDGE_CONTINUITY=1` 이고 연결했을 때만.

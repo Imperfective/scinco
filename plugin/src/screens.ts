@@ -14,6 +14,7 @@
 
 import { BODY_LINES, META, clean, fit, px, replyLines, window, wrap, type Approval } from './view.ts'
 import { EDITION, t as tr } from './i18n.ts'
+import { sessionText, stamp, type MemBot, type MemSession, type MemorySnapshot } from './memory.ts'
 
 export type SessionState = 'answer' | 'working' | 'done'
 
@@ -37,7 +38,7 @@ export interface Session {
   kind?: 'new' | 'closeall'
 }
 
-export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor'
+export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'history'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -98,7 +99,7 @@ export interface BotCard {
   updatedAt?: number
   notice?: { turnId: string; at: number }
   /** Bot-list rows that are not bots: "+ 새 봇", "연결된 기기". */
-  kind?: 'new' | 'devices' | 'editors'
+  kind?: 'new' | 'devices' | 'editors' | 'history'
   /**
    * 0.7.2: a group of sessions no bot started (one per coordinator elsewhere, e.g. "Even2 (Mac)").
    * No conversation: it opens on its sessions; only 직접 지시 and 세션 끄기/닫기 per session.
@@ -216,6 +217,9 @@ export interface Ui {
   /** Editors attached to the bridge (Scinco Link), and the open editor screen. */
   editors?: EditorInfo[]
   editor?: EditorView
+  /** Continuity: the saved history the phone keeps (readable with the PC off), and where the history screen is. */
+  memory?: MemorySnapshot
+  history?: { level: 'bots' | 'sessions' | 'read'; bot?: string; session?: string }
   // Voice.
   levels: number[]
   heard: string
@@ -341,14 +345,39 @@ function hasPreface(ui: Ui): boolean {
   return ui.reply.split('\n').some((l) => l.trim() && !l.startsWith(META))
 }
 
-/** Buttons of the connection screens. */
-function linkButtons(link: Link): Button[] {
-  switch (link) {
-    case 'pair': return [{ label: tr('다시 확인'), action: 'retry' }]
-    case 'retry': return [{ label: tr('지금 다시 시도'), action: 'retry' }]
-    case 'offline': return [{ label: tr('다시 시도'), action: 'retry' }, { label: tr('연결 코드 다시 넣기'), action: 'repair' }]
+/** Buttons of the connection screens (+ "기록 보기" when the phone keeps saved history). */
+function linkButtons(ui: Ui): Button[] {
+  const hist: Button[] = hasMemory(ui) ? [{ label: tr('기록 보기'), action: 'hist:open' }] : []
+  switch (ui.link ?? 'connecting') {
+    case 'pair': return [{ label: tr('다시 확인'), action: 'retry' }, ...hist]
+    case 'retry': return [{ label: tr('지금 다시 시도'), action: 'retry' }, ...hist]
+    case 'offline': return [{ label: tr('다시 시도'), action: 'retry' }, ...hist, { label: tr('연결 코드 다시 넣기'), action: 'repair' }]
     default: return []
   }
+}
+
+export const hasMemory = (ui: Ui) => !!ui.memory?.bots.some((b) => b.sessions.length)
+
+// ── Saved history (Continuity) ──────────────────────────────────────────────────────────────
+export function historyBot(ui: Ui): MemBot | undefined {
+  return ui.memory?.bots.find((b) => b.id === ui.history?.bot)
+}
+export function historySession(ui: Ui): MemSession | undefined {
+  return historyBot(ui)?.sessions.find((x) => x.id === ui.history?.session)
+}
+export function historyLines(ui: Ui): string[] {
+  const b = historyBot(ui), x = historySession(ui)
+  if (!b || !x) return [tr('(기록 없음)')]
+  return sessionText(x, b.name).flatMap((l) => (l ? wrap(clean(l), W - 20) : ['']))
+}
+export const historyPages = (ui: Ui) => Math.max(1, Math.ceil(historyLines(ui).length / BODY_LINES))
+
+function historyButtons(ui: Ui): Button[] {
+  const h = ui.history
+  if (!ui.memory || !h) return [{ label: tr('닫기'), action: 'hist:back' }]
+  if (h.level === 'bots') return ui.memory.bots.filter((b) => b.sessions.length).map((b) => ({ label: tr('{0} · 세션 {1}', b.name, b.sessions.length), action: `hist:bot:${b.id}` }))
+  if (h.level === 'sessions') return (historyBot(ui)?.sessions ?? []).map((x) => ({ label: `${x.worker ? '◇ ' : ''}${stamp(x.updatedAt)} ${x.title}`, action: `hist:read:${x.id}` }))
+  return []
 }
 
 /** Live (needs-answer or working) sessions Glass started. */
@@ -429,6 +458,7 @@ export function botItems(ui: Ui): BotCard[] {
     ...ui.bots,
     ...(ui.canCreate === false ? [] : [{ id: '+newbot', kind: 'new' as const, name: tr('새 봇'), purpose: '', state: 'idle' as const, live: 0, last: tr('이름과 할 일을 말하면 봇을 만들어요') }]),
     ...(ui.editors?.length ? [{ id: '+editors', kind: 'editors' as const, name: tr('에디터'), purpose: '', state: 'idle' as const, live: 0, last: editorsLine(ui.editors) }] : []),
+    ...(hasMemory(ui) ? [{ id: '+history', kind: 'history' as const, name: tr('기록'), purpose: '', state: 'idle' as const, live: 0, last: tr('저장된 봇·세션 (PC 가 꺼져도 읽기)') }] : []),
     { id: '+devices', kind: 'devices' as const, name: tr('연결된 기기'), purpose: '', state: 'idle' as const, live: 0, last: tr('이 Orca 에 연결된 폰·브라우저, 연결 끊기') },
   ]
 }
@@ -462,7 +492,8 @@ export function agentBot(ui: Ui): string | undefined {
 }
 
 export function buttons(ui: Ui): Button[] {
-  if (!ui.connected) return linkButtons(ui.link ?? 'connecting')
+  if (ui.screen === 'history') return historyButtons(ui)
+  if (!ui.connected) return linkButtons(ui)
   switch (ui.screen) {
     case 'convo': {
       const kind = convoKind(ui)
@@ -891,7 +922,7 @@ export function render(ui: Ui): Page {
       head = header(tr('Orca Glass  봇 {0}{1}', ui.bots.length - groups, groups ? tr(' · 다른 곳 {0}', groups) : ''), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : ''].filter(Boolean).join('  '))
       const at = list[ui.botFocus]
       const pos = list.length > BOT_CARDS ? ` ${ui.botFocus + 1}/${list.length}` : ''
-      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : at?.kind === 'editors' ? tr('● 에디터 열기  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
+      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'history' ? tr('● 기록 보기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : at?.kind === 'editors' ? tr('● 에디터 열기  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
       // Keep the card above the cursor in view when there is one (like the session list).
       const top = Math.max(0, Math.min(ui.botFocus - 1, list.length - BOT_CARDS))
       list.slice(top, top + BOT_CARDS).forEach((b, i) => {
@@ -901,6 +932,7 @@ export function render(ui: Ui): Page {
         if (b.kind === 'new') lines = [fit(tr('{0}+ 새 봇', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
         else if (b.kind === 'devices') lines = [fit(tr('{0}⚿ 연결된 기기', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
         else if (b.kind === 'editors') lines = [fit(tr('{0}▣ 에디터', mark), BOT_CARD_TEXT_W), fit(clean(b.last), BOT_CARD_TEXT_W), '']
+        else if (b.kind === 'history') lines = [fit(tr('{0}▤ 기록', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
         else {
           const right = botCardState(b)
           const here = b.id === ui.bot?.id ? ' ◀' : ''
@@ -1025,6 +1057,45 @@ export function render(ui: Ui): Page {
       addLeft([...lines, ...(ed?.note ? ['', ...wrap(ed.note, LEFT_TEXT_W).slice(0, 2)] : [])].slice(0, 7), 38)
       addButtons()
       hint = list.length > 1 ? tr('▲▼ 이동  ● 고르기  ●● 뒤로') : tr('●● 뒤로')
+      break
+    }
+    case 'history': {
+      // Continuity: the saved history the phone keeps (bots → sessions → reading), also with the PC off.
+      const h = ui.history ?? { level: 'bots' as const }
+      const mem = ui.memory
+      const right = ui.connected ? (mem ? tr('저장 {0}', stamp(mem.at)) : '') : tr('PC 꺼짐 · 저장본')
+      if (h.level === 'read') {
+        const x = historySession(ui)
+        const win = window(historyLines(ui), ui.page, false, BODY_LINES)
+        head = header(`◁ ${clean(x?.title ?? '')}`, `${win.page}/${win.pages}`)
+        add({ id: 6, name: 'full', ...FULL, text: win.shown.join('\n'), color: BRIGHT })
+        hint = tr('▲▼ 페이지  ●● 뒤로')
+        break
+      }
+      const list = buttons(ui)
+      if (h.level === 'bots') {
+        head = header(tr('◁ 기록  봇 {0}', list.length), right)
+        const b = mem?.bots.filter((x) => x.sessions.length)[ui.focus]
+        const last = b?.sessions[0]
+        addLeft(b ? [
+          ...wrap(clean(b.purpose || b.name), LEFT_TEXT_W).slice(0, 2),
+          fit(tr('세션 {0} · 마지막 {1}', b.sessions.length, stamp(last?.updatedAt ?? 0)), LEFT_TEXT_W),
+          ...(b.elsewhere ? [fit(tr('지금 다른 PC ({0}) 에서 실행 중', b.elsewhere), LEFT_TEXT_W)] : []),
+          '',
+          ...(last ? wrap(clean(last.summary).replace(/\s+/g, ' '), LEFT_TEXT_W).slice(0, 3) : []),
+        ] : [tr('저장된 기록이 없어요')], 38, b ? BRIGHT : DIM)
+      } else {
+        const b = historyBot(ui)
+        head = header(tr('◁ {0}  세션 {1}', clean(b?.name ?? ''), list.length), right)
+        const x = b?.sessions[ui.focus]
+        addLeft(x ? [
+          fit(`${x.pc} · ${stamp(x.updatedAt)}${x.worker ? tr(' · 워커') : ''}`, LEFT_TEXT_W),
+          '',
+          ...wrap(clean(x.summary || x.messages.at(-1)?.text || '').replace(/\s+/g, ' '), LEFT_TEXT_W).slice(0, 6),
+        ] : [tr('세션이 없어요')], 38, x ? BRIGHT : DIM)
+      }
+      addButtons()
+      hint = tr('▲▼ 이동  ● 열기  ●● 뒤로')
       break
     }
     case 'where': {
@@ -1183,7 +1254,7 @@ export function render(ui: Ui): Page {
       break
     }
   }
-  if (!ui.connected) {
+  if (!ui.connected && ui.screen !== 'history') {
     boxes.length = 0
     ;({ head, hint } = linkScreen(ui, add, addButtons))
   }

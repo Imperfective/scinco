@@ -12,6 +12,10 @@ import { dirname, join } from 'node:path'
 import { decrypt } from './age.ts'
 import { type ContinuityConfig, newPcId, paths, readJson, type RepoInfo, saveConfig, unlock, writeJson } from './config.ts'
 import { GitStore } from './store.ts'
+import { archiveFile, parseTranscript, type SnapSession } from './snapshot.ts'
+import { execFile } from 'node:child_process'
+import { homedir } from 'node:os'
+import { promisify } from 'node:util'
 
 export interface RestoreOptions {
   stateDir: string
@@ -31,9 +35,13 @@ export interface RestoreOptions {
   force?: boolean
   /** Characters of recent conversation in the priming message. */
   primeChars?: number
+  /** Agent bots (Claude Code, Codex, ACP): where their project folders are looked for / cloned (default ~). */
+  projectsDir?: string
+  /** Clone a missing project folder from its git remote (default true). */
+  clone?: boolean
 }
 
-export interface RestoredBot { id: string; name: string; home?: string; turns: number; agent: string }
+export interface RestoredBot { id: string; name: string; home?: string; folder?: string; turns: number; agent: string }
 export interface RestoreResult { bots: RestoredBot[]; devices: string[]; pcId: string; repoDir: string }
 
 /** A message the bridge sends to a restored bot as its first turn on this PC. */
@@ -56,20 +64,25 @@ export async function restore(o: RestoreOptions): Promise<RestoreResult> {
   const botsJson = readJson<{ bots: Record<string, unknown>[]; last?: string }>(join(o.stateDir, 'bots.json'), { bots: [] })
   const restored: RestoredBot[] = []
   const primes: PendingPrime[] = readJson<PendingPrime[]>(p.primes, [])
+  const archive: Record<string, SnapSession[]> = {}
+  const takeLease: string[] = []
   const botDirs = existsSync(join(p.repo, 'bots')) ? readdirSync(join(p.repo, 'bots')) : []
   for (const dir of botDirs) {
     const meta = JSON.parse(read(`bots/${dir}/bot.json`) ?? 'null') as
       | { id: string; name: string; purpose: string; agent?: string; default?: boolean; off?: boolean; createdAt?: number; project?: { name: string; remote?: string } }
       | null
     if (!meta) continue
-    const home = meta.default ? o.defaultHome : join(o.botsDir, meta.id)
+    // Agent bots (Claude Code, Codex, ACP) work in a project folder and have no home; Orca bots have a home.
+    const agentBot = !meta.default && !!meta.agent && meta.agent !== 'orca' && meta.agent !== 'hermes'
+    const home = meta.default ? o.defaultHome : agentBot ? undefined : join(o.botsDir, meta.id)
+    const folder = agentBot && meta.project ? await projectFolder(meta.project, o) : undefined
     if (home) copyHome(p.repo, `bots/${dir}/home`, home, read, !!o.force)
     const sessions = readSessions(p.repo, `bots/${dir}/sessions`, read)
     const turns = sessions.reduce((n, s) => n + s.turns, 0)
     if (!meta.default) {
       const spec = {
         id: meta.id, name: meta.name, purpose: meta.purpose, createdAt: meta.createdAt ?? Date.now(),
-        ...(home ? { home } : {}), ...(meta.agent && meta.agent !== 'orca' ? { provider: meta.agent } : {}),
+        ...(home ? { home } : {}), ...(agentBot ? { provider: meta.agent } : {}), ...(folder ? { folder } : {}),
         ...(meta.off ? { off: true } : {}), restoredFrom: info.created ? o.repo : undefined,
       }
       const i = botsJson.bots.findIndex((b) => b.id === meta.id)
@@ -84,8 +97,14 @@ export async function restore(o: RestoreOptions): Promise<RestoreResult> {
       }
       primes.push({ botId: meta.default ? 'default' : meta.id, message: primeMessage(meta.name, !!home, cont) })
     }
-    restored.push({ id: meta.id, name: meta.name, ...(home ? { home } : {}), turns, agent: meta.agent ?? 'orca' })
+    restored.push({ id: meta.id, name: meta.name, ...(home ? { home } : {}), ...(folder ? { folder } : {}), turns, agent: meta.agent ?? 'orca' })
+    archive[meta.default ? 'default' : meta.id] = sessions.map((s) => toSnap(s, meta.name))
+    takeLease.push(meta.id)
   }
+  // The phone's history (GET /memory/snapshot) shows the old PCs' sessions too.
+  writeJson(archiveFile(o.stateDir), archive)
+  // This PC takes the restored bots (their old PC is gone or handing over).
+  writeJson(p.state, { bots: {}, hashes: {}, takeLease })
   writeJson(join(o.stateDir, 'bots.json'), botsJson)
   writeJson(p.primes, primes)
   // The writer's local state starts fresh for this PC; old PCs' chunks stay as they are in the repo.
@@ -117,25 +136,25 @@ function copyHome(repo: string, rel: string, home: string, read: (rel: string) =
   walk(root)
 }
 
-interface SessionText { id: string; title: string; updatedAt: string; turns: number; summary: string; transcript: string }
+interface SessionText { id: string; title: string; updatedAt: string; turns: number; summary: string; transcript: string; pc?: string; state?: string; worker?: boolean }
 
 function readSessions(repo: string, rel: string, read: (rel: string) => string | null): SessionText[] {
   const root = join(repo, rel)
   if (!existsSync(root)) return []
   const out: SessionText[] = []
   for (const sid of readdirSync(root)) {
-    const meta = JSON.parse(read(`${rel}/${sid}/meta.json`) ?? '{}') as { title?: string; updatedAt?: string; turns?: number }
+    const meta = JSON.parse(read(`${rel}/${sid}/meta.json`) ?? '{}') as { title?: string; updatedAt?: string; turns?: number; pc?: string; state?: string; worker?: boolean }
     const tdir = join(root, sid, 'transcript')
     const chunks = existsSync(tdir) ? readdirSync(tdir).filter((f) => f.endsWith('.age')).sort() : []
     const transcript = chunks.map((f) => read(`${rel}/${sid}/transcript/${f.slice(0, -4)}`) ?? '').join('\n')
-    out.push({ id: sid, title: meta.title ?? sid, updatedAt: meta.updatedAt ?? '', turns: meta.turns ?? 0, summary: read(`${rel}/${sid}/summary.md`) ?? '', transcript })
+    out.push({ id: sid, title: meta.title ?? sid, updatedAt: meta.updatedAt ?? '', turns: meta.turns ?? 0, summary: read(`${rel}/${sid}/summary.md`) ?? '', transcript, pc: meta.pc, state: meta.state, worker: meta.worker })
   }
   return out.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
 }
 
 /** CONTINUE.md: the latest session's summary and the tail of its conversation. */
 export function continueText(name: string, sessions: SessionText[], project: { name: string; remote?: string } | undefined, chars: number): string {
-  const last = sessions.at(-1)!
+  const last = sessions.filter((s) => !s.worker).at(-1) ?? sessions.at(-1)!
   const tail = last.transcript.length > chars ? '(… 앞부분 생략)\n\n' + last.transcript.slice(-chars).replace(/^[^\n]*\n/, '') : last.transcript
   return [
     `# 이어가기: ${name}`,
@@ -167,4 +186,26 @@ export function takePrimes(stateDir: string): PendingPrime[] {
   const list = readJson<PendingPrime[]>(p.primes, [])
   if (list.length) writeJson(p.primes, [])
   return list
+}
+
+function toSnap(s: SessionText, bot: string): SnapSession {
+  const messages = parseTranscript(s.transcript, bot).slice(-40)
+  return {
+    id: s.id, title: s.title, pc: s.pc ?? s.id.split('-')[0], updatedAt: Date.parse(s.updatedAt) || 0,
+    ...(s.state === 'answer' || s.state === 'working' || s.state === 'done' ? { state: 'done' as const } : {}),
+    summary: s.summary.replace(/^#.*\n+/, '').trim().slice(0, 2000), messages, ...(s.worker ? { worker: true } : {}),
+  }
+}
+
+/** The project folder of an agent bot on this PC: `<projectsDir>/<name>`, cloned from its remote when missing. */
+async function projectFolder(project: { name: string; remote?: string }, o: RestoreOptions): Promise<string | undefined> {
+  const dir = join(o.projectsDir ?? homedir(), project.name.replace(/[\/]/g, '_'))
+  if (existsSync(dir)) return dir
+  if (!project.remote || o.clone === false) return undefined
+  try {
+    await promisify(execFile)('git', ['clone', '-q', project.remote, dir], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 300_000 })
+    return dir
+  } catch {
+    return undefined
+  }
 }

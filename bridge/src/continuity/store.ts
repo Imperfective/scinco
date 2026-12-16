@@ -127,7 +127,7 @@ export class GitStore {
           // During a rebase "theirs" (stage 3) is our own commit, "ours" (stage 2) is the remote.
           const mine = await this.gitRaw(['show', `:3:${f}`]).catch(() => null)
           await this.git(['checkout', '--ours', '--', f]).catch(async () => { await this.git(['rm', '-q', '--', f]) })
-          if (mine) {
+          if (mine && !f.endsWith('lease.json')) {
             const copy = conflictName(f, this.o.conflictTag ?? 'pc')
             mkdirSync(dirname(join(this.dir, copy)), { recursive: true })
             writeFileSync(join(this.dir, copy), mine)

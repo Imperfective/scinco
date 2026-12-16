@@ -143,7 +143,7 @@ test('writer → bare repo → restore on a new PC', async () => {
   const check = join(root, 'check')
   execFileSync('git', ['clone', '-q', remote, check])
   const files = execFileSync('git', ['-C', check, 'ls-files']).toString().trim().split('\n')
-  for (const f of files) if (!['scinco.json', 'README.md', '.gitattributes', 'keys/identity.age'].includes(f)) assert.match(f, /\.age$/, f)
+  for (const f of files) if (!['scinco.json', 'README.md', '.gitattributes', 'keys/identity.age'].includes(f) && !f.endsWith('/lease.json')) assert.match(f, /\.age$/, f)
   assert.ok(files.includes('bots/glass/home/MEMORY.md.age'))
   assert.ok(files.includes('bots/glass/home/memory/journal/d1.md.age'))
   assert.ok(!files.some((f) => /\.env|notes\.bin|devices\.json$/.test(f)), files.join(' '))
@@ -257,4 +257,86 @@ test('registry.adopt: a restored bot is prepared in the backend and gets its fir
   assert.ok(await reg.adopt(reg.defaultId, '이어가기'))
   assert.deepEqual(prepared, ['coder'], 'the default bot is not prepared again')
   assert.equal(reg.all().length, 2)
+})
+
+test('P2: leases, worker sessions, snapshot with archive, agent bot restore', async () => {
+  const { buildSnapshot, parseTranscript } = await import('../src/continuity/snapshot.ts')
+  const root = tmp('p2')
+  const remote = join(root, 'remote.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+  const a = fakeInstall(join(root, 'pc1'))
+  // An agent bot (Claude Code) working in a project folder with a git remote.
+  const proj = join(root, 'pc1', 'work', 'webapp')
+  mkdirSync(join(proj, '.git'), { recursive: true })
+  writeFileSync(join(proj, '.git', 'config'), '[remote "origin"]\n\turl = https://example.com/me/webapp.git\n')
+  const bj = JSON.parse(readFileSync(join(a.state, 'bots.json'), 'utf8'))
+  bj.bots.push({ id: 'cc', name: 'Claude', purpose: '웹앱', provider: 'claude-code', folder: proj, createdAt: 2 })
+  writeFileSync(join(a.state, 'bots.json'), JSON.stringify(bj))
+  writeFileSync(join(a.state, 'turns-cc.json'), JSON.stringify([{ id: 'x1', prompt: '로그인 고쳐', startedAt: Date.UTC(2026, 11, 16, 8), events: [{ type: 'done', status: 'completed', text: '고쳤어요', at: Date.UTC(2026, 11, 16, 8, 2) }] }]))
+  await connectLocal(a.state, remote, 'correct horse battery')
+  const c = loadConfig(a.state)!
+  let workerText = '빌드 중'
+  const w = new ContinuityWriter({
+    stateDir: a.state, config: c, defaultAgent: 'hermes',
+    store: new GitStore({ dir: paths(a.state).repo, remote, helperDir: paths(a.state).root, conflictTag: c.pcId }),
+    bots: () => botsFromState(a.state, { id: 'glass', name: 'Scinco', purpose: '기본', home: a.home, turnsFile: join(a.state, 'turns.json') }),
+    workers: async (id) => (id === 'glass' ? [{ id: 'worker-abcdef123456', name: '사이트 배포', state: 'working' as const, summary: '배포 중', text: workerText, updatedAt: Date.UTC(2026, 11, 16, 9) }] : []),
+  })
+  assert.ok((await w.sync('p2')).pushed)
+  const repo = paths(a.state).repo
+  const lease = JSON.parse(readFileSync(join(repo, 'bots', 'glass', 'lease.json'), 'utf8'))
+  assert.equal(lease.pc, c.pcId)
+  const wdir = join(repo, 'bots', 'glass', 'sessions', `${c.pcId}-w-worker-abcde`)
+  assert.ok(existsSync(join(wdir, 'meta.json.age')), readdirSync(join(repo, 'bots', 'glass', 'sessions')).join(' '))
+  workerText = '배포 끝: 200 OK'
+  await w.sync('p2b')
+  const id = unlock(repo, 'correct horse battery')
+  const chunk = readdirSync(join(wdir, 'transcript'))[0]
+  const wt = decrypt(readFileSync(join(wdir, 'transcript', chunk)), [{ x25519: id }]).toString()
+  assert.match(wt, /빌드 중[\s\S]*배포 끝/)
+  assert.match(decrypt(readFileSync(join(repo, 'bots', 'glass', 'bot.json.age')), [{ x25519: id }]).toString(), /"agent": "hermes"/)
+
+  // The phone's snapshot on this PC: main conversation + the worker.
+  const snap = await buildSnapshot({ stateDir: a.state, bots: botsFromState(a.state, { id: 'glass', name: 'Scinco', purpose: '기본', home: a.home, turnsFile: join(a.state, 'turns.json') }), workers: async () => [{ id: 'w1', name: '사이트 배포', state: 'done', summary: '끝', updatedAt: 5 }] })
+  const g = snap.bots.find((b) => b.id === 'glass')!
+  assert.ok(g.sessions.some((s) => s.worker) && g.sessions.some((s) => s.messages.some((m) => /릴레이 배포해 줘/.test(m.text))))
+  assert.ok(!JSON.stringify(snap).includes('abcdefghijklmnopqrstuvwxyz0123'), 'snapshot is redacted too')
+
+  // New PC: restore. The agent bot gets its folder (existing <projectsDir>/webapp) and an inline prime.
+  const b = { state: join(root, 'pc2', 'state'), homes: join(root, 'pc2', 'homes'), projects: join(root, 'pc2', 'src') }
+  mkdirSync(b.state, { recursive: true })
+  mkdirSync(join(b.projects, 'webapp'), { recursive: true })
+  const res = await restore({ stateDir: b.state, repo: 'local/test', remote, secret: 'correct horse battery', defaultHome: join(b.homes, 'Scinco'), botsDir: join(b.homes, 'bots'), pcName: 'new-pc', projectsDir: b.projects, clone: false })
+  const cc = res.bots.find((x) => x.id === 'cc')!
+  assert.equal(cc.folder, join(b.projects, 'webapp'))
+  assert.equal(cc.home, undefined)
+  const spec = JSON.parse(readFileSync(join(b.state, 'bots.json'), 'utf8')).bots.find((x: { id: string }) => x.id === 'cc')
+  assert.equal(spec.provider, 'claude-code')
+  assert.equal(spec.folder, join(b.projects, 'webapp'))
+  const prime = takePrimes(b.state).find((x) => x.botId === 'cc')!
+  assert.match(prime.message, /로그인 고쳐/, 'agent bots get the conversation inline')
+  // The phone sees the old PC's sessions (archive) on the new PC.
+  const snap2 = await buildSnapshot({ stateDir: b.state, bots: [{ id: 'glass', name: 'Scinco', purpose: '', isDefault: true }, { id: 'cc', name: 'Claude', purpose: '' }] })
+  assert.ok(snap2.bots[0].sessions.some((s) => s.messages.some((m) => /다음은|릴레이/.test(m.text))), JSON.stringify(snap2.bots[0].sessions.map((s) => s.title)))
+  assert.ok(snap2.bots[0].sessions.some((s) => s.worker && /배포 끝/.test(s.messages.map((m) => m.text).join(' '))))
+
+  // Leases: the new PC takes the restored bots on its first sync; the old PC then sees them elsewhere.
+  const c2 = loadConfig(b.state)!
+  const w2 = new ContinuityWriter({
+    stateDir: b.state, config: c2, store: new GitStore({ dir: paths(b.state).repo, remote, helperDir: paths(b.state).root, conflictTag: c2.pcId }),
+    bots: () => botsFromState(b.state, { id: 'glass', name: 'Scinco', purpose: '기본', home: join(b.homes, 'Scinco'), turnsFile: join(b.state, 'turns.json') }),
+  })
+  assert.ok((await w2.sync('take')).pushed)
+  writeFileSync(join(a.home, 'MEMORY.md'), '- 옛 PC 에서 고친 기억\n')
+  const r = await w.sync('old')
+  assert.equal(r.elsewhere?.glass, c2.pcId)
+  execFileSync('git', ['-C', paths(b.state).repo, 'pull', '-q'])
+  const mem = decrypt(readFileSync(join(paths(b.state).repo, 'bots', 'glass', 'home', 'MEMORY.md.age')), [{ x25519: id }]).toString()
+  assert.ok(!mem.includes('옛 PC 에서 고친 기억'), 'the old PC no longer writes a bot another PC holds')
+  // "이 PC 로 가져오기" on the old PC takes it back.
+  w.takeLeases(['glass'])
+  const r2 = await w.sync('back')
+  assert.equal(r2.elsewhere?.glass, undefined)
+  assert.equal(r2.elsewhere?.cc, c2.pcId, 'only the bot taken back moves')
+  assert.equal(parseTranscript('### 사용자 · 2026-12-16 03:00\n\n안녕\n\n### Bot · 2026-12-16 03:01 · 도구 1개\n\n네\n\n', 'Bot').map((m) => m.role).join(','), 'user,bot')
 })

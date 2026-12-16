@@ -6,15 +6,18 @@
 //   node bridge/src/continuity/cli.ts sync
 //   node bridge/src/continuity/cli.ts restore --repo=<owner/name> [--passphrase-file=f] [--force] [--remote=…]
 //   node bridge/src/continuity/cli.ts cat <path-in-repo> [--passphrase-file=f]
+//   node bridge/src/continuity/cli.ts watch          keep syncing (a service next to a bridge that has no Continuity hook)
+//   node bridge/src/continuity/cli.ts lease take <bot-id|all>   "이 PC 로 가져오기" on the next sync
+//   node bridge/src/continuity/cli.ts passphrase     change the passphrase (the recovery code stays)
 //
 // Env: BRIDGE_STATE_DIR, BRIDGE_STATE_FILE, ORCA_TARGET (home:<dir>), ORCA_BOTS_DIR, BOT_NAME,
 // BOT_PURPOSE, SCINCO_GITHUB_CLIENT_ID, SCINCO_PASSPHRASE (tests only).
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { decrypt } from './age.ts'
+import { decrypt, encrypt } from './age.ts'
 import { checkPassphrase, type ContinuityConfig, defaultPcName, loadConfig, makeKeys, newPcId, paths, readJson, saveConfig, tokenSource, unlock } from './config.ts'
 import { addToInstallation, currentToken, ensureRepo, initRepoFiles, saveToken, startDeviceFlow, waitForToken } from './github.ts'
 import { restore, type RestoreOptions } from './restore.ts'
@@ -132,7 +135,21 @@ async function connect(): Promise<void> {
     await store.commit('init: Scinco memory')
     await store.push()
     recipient = keys.recipient
-    if (!flag('quiet')) {
+    const rf = opt('recovery-file')
+    if (rf) {
+      // Unattended setups (a server): the recovery code goes only into a 600 file, never to the terminal.
+      writeFileSync(rf, [
+        '# Scinco / Orca Glass memory repo: recovery. Keep this file private (600); copy it to a password manager.',
+        `repo: ${repo}`,
+        ...(opt('passphrase-file') ? [] : []),
+        `recovery code: ${keys.identity}`,
+        '',
+        'Restore on another computer: scinco restore --repo=' + repo + '  (enter the passphrase or this recovery code)',
+        'Read one file by hand: put the recovery code in a file k, then: age -d -i k <file>.age',
+        '',
+      ].join('\n'), { mode: 0o600 })
+      console.log(`  ✓ ${T('복구 코드를 파일에만 저장', 'recovery code saved only to')} ${rf} (600)`)
+    } else if (!flag('quiet')) {
       console.log(T('\n복구 코드 (지금 한 번만 보여요, 암호 관리자나 종이에 적어 두세요):', '\nRecovery code (shown once; keep it in a password manager or on paper):'))
       console.log(`\n  ${keys.identity}\n`)
     }
@@ -151,6 +168,7 @@ function writerFor(c: ContinuityConfig): ContinuityWriter {
       turnsFile: env.BRIDGE_STATE_FILE ?? join(stateDir, 'turns.json'),
     }),
     devices: () => deviceNames(stateDir),
+    defaultAgent: env.BRIDGE_ADAPTER,
     log: (l) => console.log(l),
   })
 }
@@ -191,6 +209,42 @@ async function main(): Promise<void> {
       repo = r.repoDir
       return
     }
+    case 'watch': {
+      const c = loadConfig(stateDir) ?? die(T('연결 안 됨', 'not connected'))
+      const w = writerFor(c)
+      w.start(Number(env.CONTINUITY_POLL_MS ?? 15_000))
+      console.log(`continuity: watching ${stateDir} → ${c.repo} as ${c.pcName}`)
+      const stop = () => { w.stop(); process.exit(0) }
+      process.on('SIGTERM', stop)
+      process.on('SIGINT', stop)
+      // The writer's timers do not hold the process (inside the bridge they must not): this one does.
+      setInterval(() => {}, 1 << 30)
+      await new Promise(() => {})
+      return
+    }
+    case 'lease': {
+      const c = loadConfig(stateDir) ?? die(T('연결 안 됨', 'not connected'))
+      const id = args[2] ?? die('lease take <bot-id|all>')
+      const w = writerFor(c)
+      w.takeLeases([id === 'all' ? '*' : id])
+      const r = await w.sync('lease')
+      console.log(JSON.stringify(r))
+      return
+    }
+    case 'passphrase': {
+      const c = loadConfig(stateDir) ?? die(T('연결 안 됨', 'not connected'))
+      const p = paths(stateDir)
+      const store = new GitStore({ dir: p.repo, remote: c.remote, token: tokenFor(c.tokenFrom), helperDir: p.root, conflictTag: c.pcId })
+      await store.pull()
+      const identity = unlock(p.repo, opt('old-passphrase-file') ? readFileSync(opt('old-passphrase-file')!, 'utf8').trim() : await ask(T('지금 암호문 (또는 복구 코드): ', 'Current passphrase (or recovery code): ')))
+      const next = await secretInput(true)
+      checkPassphrase(next)
+      writeFileSync(join(p.repo, 'keys', 'identity.age'), encrypt(identity + '\n', [{ passphrase: next, logN: Number(env.SCINCO_SCRYPT_LOGN ?? 18) }]))
+      await store.commit('keys: new passphrase')
+      await store.push()
+      console.log(`  ✓ ${T('암호문을 바꿨어요 (복구 코드는 그대로)', 'passphrase changed (the recovery code stays the same)')}`)
+      return
+    }
     case 'cat': {
       const rel = args[1] ?? die('cat <path>')
       const p = paths(stateDir)
@@ -199,7 +253,7 @@ async function main(): Promise<void> {
       return
     }
     default:
-      console.log('usage: connect | status | sync | restore --repo=<owner/name> | cat <path>')
+      console.log('usage: connect | status | sync | watch | lease take <bot|all> | passphrase | restore --repo=<owner/name> | cat <path>')
   }
 }
 

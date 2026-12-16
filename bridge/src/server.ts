@@ -95,11 +95,13 @@ export interface ServerOptions {
   editors?: EditorHub
   /** Agent sessions from the glasses: /agents, /folders, /sessions/start (integrations/hub.ts). */
   agents?: AgentHub
+  /** Continuity: GET /memory/snapshot, what the phone caches to read history with the PC off. */
+  memory?: () => Promise<unknown>
 }
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open'])
+const API_PATHS = new Set(['/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -265,6 +267,10 @@ export function createBridgeServer(opts: ServerOptions): Server {
         return send(res, 200, pcm.length ? opts.voice.append(id, pcm) : opts.voice.peek(id))
       }
 
+      if (url.pathname === '/memory/snapshot' && req.method === 'GET') {
+        if (!opts.memory) throw new HttpError(404, 'continuity is off on this bridge')
+        return send(res, 200, await opts.memory())
+      }
       if (opts.editors && url.pathname.startsWith('/editors') && (await opts.editors.handle(req, res, url, () => readJson(req), send))) return
       if (opts.agents && ['/agents', '/folders', '/sessions/start'].includes(url.pathname)
         && (await opts.agents.handle(req, res, url, () => readJson(req), send, () => registry.spec(url.searchParams.get('bot')).id))) return
