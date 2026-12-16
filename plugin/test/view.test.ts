@@ -23,7 +23,7 @@ ${'x'.repeat(150)}`
 const fullText = (u: Ui) => render(u).boxes.find((b) => b.name === 'full')!.text
 const allPages = (u: Ui) => {
   const out: string[] = []
-  for (let i = 0; i < 20; i++) out.push(...fullText({ ...u, page: i }).split('\n'))
+  for (let i = 0; i < 60; i++) out.push(...fullText({ ...u, page: i }).split('\n'))
   return out
 }
 
@@ -39,7 +39,7 @@ test('no text is lost: every word of a long reply appears on some page', () => {
   const pages = allPages(s).join(' ').replace(/\s+/g, ' ')
   for (const word of ['원인을', '18px', 'firmware', 'getTextWidth(line', 'hard-broken', '나뉩니다.']) assert.ok(pages.includes(word), word)
   const head = render({ ...s, page: 1 }).boxes[0].text
-  assert.match(head, /◁ Glass +전체 보기 2\/[3-9]/, 'page indicator in the header')
+  assert.match(head, /◁ Glass +글보기 +\d+% · \d+\/\d+줄$/, '0.8.5: where the reader is, in the header (fixed)')
 })
 
 test('code blocks are framed, tabs become spaces, missing glyphs are replaced', () => {

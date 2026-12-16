@@ -19,14 +19,14 @@ test('level 1 (0.7.3 bot screen): Glass\'s latest reply, 직접 말하기 / 작�
   assert.match(head(u), /^■ Glass  완료/)
   assert.match(left(u), /결제 모듈 세션/)
   assert.equal(sessionsLabel(u), '세션 2 ●', 'two live, one needs an answer')
-  assert.deepEqual(labels(u), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '확인 필요 (1)', '대화 넘겨보기', '세션 보기', '모델·노력'])
+  assert.deepEqual(labels(u), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '모델·노력'])
   assert.equal(relatedSession(u)?.id, 'w1', 'the reply names ctx_7f3a91c2d0e4')
   assert.match(foot(u), /●● 봇 목록/, '0.7.0: the bot list is one double tap up')
   const ask = s['lv1-ask']
-  assert.deepEqual(labels(ask), ['3번', '5번', '없음', '기타 · 말로 답하기', '전체 보기', '세션 2 ●', '세션 보기'])
-  assert.deepEqual(labels(s['lv1-working']), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기', '대화 넘겨보기', '세션 보기'])
+  assert.deepEqual(labels(ask), ['3번', '5번', '없음', '기타 · 말로 답하기', '글보기', '세션 2 ●', '세션 보기'])
+  assert.deepEqual(labels(s['lv1-working']), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
   const empty = s['lv1-empty']
-  assert.deepEqual(labels(empty), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '모델·노력'])
+  assert.deepEqual(labels(empty), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '모델·노력'])
   assert.match(left(empty), /Glass 에게 직접 말하세요/)
 })
 
@@ -49,18 +49,18 @@ test('level 2: + 새 세션, live first, then past, then 지난 세션 모두 �
 test('level 3: 직접 지시 / Glass에게 묻기 / 세션 끄기 / 전체 보기; finished = 세션 닫기; second tap', () => {
   const u = s['lv3-session']
   assert.match(head(u), /^◁ ○ 입력 검증 +작업 중$/)
-  assert.deepEqual(labels(u), ['직접 지시', 'Glass에게 묻기', '세션 끄기', '전체 보기'])
+  assert.deepEqual(labels(u), ['글보기', '직접 지시', 'Glass에게 묻기', '세션 끄기'])
   assert.match(left(u), /signup 폼의 입력 검증/)
   assert.match(left(u), /━+─+  2\/4/)
   assert.match(foot(u), /●● 세션 목록/)
   const armed = s['lv3-stop-confirm2']
-  assert.equal(labels(armed)[2], '한 번 더 누름')
+  assert.equal(labels(armed)[3], '한 번 더 누름')
   assert.match(foot(armed), /한 번 더: 세션 끄기/)
   const past = s['lv3-past']
-  assert.deepEqual(labels(past), ['직접 지시', 'Glass에게 묻기', '세션 닫기', '전체 보기'])
+  assert.deepEqual(labels(past), ['글보기', '직접 지시', 'Glass에게 묻기', '세션 닫기'])
   assert.match(head(past), /지난 세션$/)
   const gone = { ...past, session: { ...past.session!, canStop: false } }
-  assert.equal(labels(gone)[2], '세션 닫기', 'a finished session can always be closed (taken off the list)')
+  assert.equal(labels(gone)[3], '세션 닫기', 'a finished session can always be closed (taken off the list)')
   const notMine = { ...u, session: { ...u.session!, dispatchId: undefined } }
   assert.ok(!labels(notMine).includes('직접 지시'), 'direct only to workers Glass started')
 })

@@ -16,21 +16,19 @@ const shown = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('btn'))
 test('bot screen: the latest conversation on the left, the four bot buttons in order on the right', () => {
   const u = s['bot3-1-screen']
   assert.match(head(u), /^■ Glass  완료 +Opus 5\.5$/)
-  assert.match(box(u, 'bubble'), /^환불 API 도 붙이고, 입력 검증은/)
+  // 0.8.5: the reply's start on the left (글보기 reads it all); no bubble, a fixed frame.
   assert.match(box(u, 'left'), /^두 가지로 나눴어요\./)
   assert.deepEqual(BOT_BUTTONS.map((b) => b.action), ['speak', 'status', 'sessions', 'offask'])
-  assert.deepEqual(labels(u).slice(0, 4), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기'])
-  assert.deepEqual(shown(u), ['▶ 직접 말하기', '작업 현황', '전체 보기', '봇 끄기'], 'four buttons on the glasses, the first focused')
-  // A long reply: the rest is paged in the full view (대화 넘겨보기 below the four).
+  assert.deepEqual(labels(u).slice(0, 5), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기'])
+  assert.equal(labels(u)[5], '확인 필요 (1)', '0.8.2: one item waits on the owner')
+  assert.match(box(u, 'menu'), /^▶ 글보기\n   직접 말하기\n   작업 현황\n   전체 세션 보기\n   봇 끄기/, 'one fixed menu box, the first focused')
   assert.ok(fullPages(u) > 1)
-  assert.equal(labels(u)[4], '확인 필요 (1)', '0.8.2: one item waits on the owner')
-  assert.equal(labels(u)[5], `대화 넘겨보기 (${fullPages(u)}쪽)`)
-  assert.match(head(s['bot3-6-page2']), new RegExp(`^◁ Glass  전체 보기 2/${fullPages(u)}`))
-  assert.match(foot(s['bot3-6-page2']), /▲▼ 페이지/)
+  assert.match(head(s['bot3-6-page2']), /^◁ Glass  글보기/)
+  assert.match(foot(s['bot3-6-page2']), /▲▼ 스크롤/)
   // While the bot works: the same four, then 작업 멈추기.
   const w = s['bot3-5-working']
   assert.match(head(w), /^○ Glass  작업 중/)
-  assert.deepEqual(labels(w).slice(0, 6), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
+  assert.deepEqual(labels(w).slice(0, 7), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
   // 전체 보기 = the bot's session list, with the session it just started.
   assert.match(head(s['bot3-7-sessions']), /^◁ Glass  세션 3/)
 })

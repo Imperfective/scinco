@@ -1,6 +1,6 @@
 // Fixture states for the extra screens (tests, and `?fixture=<name>` in the simulator for the
 // design mockups under design/extra/). Not used on the phone.
-import { buttons, replyPages, sortSessions, type BotCard, type DeviceInfo, type Ui } from './screens.ts'
+import { buttons, readerLast, sortSessions, type BotCard, type DeviceInfo, type Ui } from './screens.ts'
 
 const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
 const sessions = sortSessions([
@@ -101,7 +101,7 @@ export const orchScreens: Record<string, Ui> = {
   'lv2-past': { ...list, listFocus: 4 },
   'lv2-closeall': { ...list, listFocus: 6, armed: true },
   'lv3-session': { ...orch, screen: 'session', session: w2 },
-  'lv3-stop-confirm2': { ...orch, screen: 'session', session: w2, focus: 2, armed: true },
+  'lv3-stop-confirm2': { ...orch, screen: 'session', session: w2, focus: 3, armed: true },
   'lv3-past': { ...orch, screen: 'session', session: w3 },
   'lv3-direct-heard': { ...orch, screen: 'heard', session: w2, intent: 'direct', heard: '경계값 테스트는 빼고 먼저 PR 올려 줘' },
   'lv3-ask-heard': { ...orch, screen: 'heard', session: w2, intent: 'tell', heard: '이거 언제쯤 끝나?' },
@@ -191,7 +191,7 @@ export const groupScreens: Record<string, Ui> = {
   'grp-2-sessions': { ...mac, listFocus: 0 },
   'grp-3-sessions-past': { ...mac, listFocus: 3 },
   'grp-4-session-live': { ...mac, screen: 'session', session: macLive, listFocus: 1, focus: 0 },
-  'grp-5-session-armed': { ...mac, screen: 'session', session: macLive, listFocus: 1, focus: 1, armed: true },
+  'grp-5-session-armed': { ...mac, screen: 'session', session: macLive, listFocus: 1, focus: 2, armed: true },
   'grp-6-session-done': { ...mac, screen: 'session', session: macSessions.find((x) => x.id === 'm4')!, listFocus: 3, focus: 0 },
 }
 Object.assign(extraScreens, groupScreens)
@@ -291,7 +291,7 @@ export const itemScreens: Record<string, Ui> = {
   'items-1b-focus': { ...orch, settings, version: '0.8.2', focus: 6 },
   'items-2-asks': { ...orch, settings, version: '0.8.2', screen: 'asks', focus: 0, sessions: itemSessions },
   'items-2b-asks-2': { ...orch, settings, version: '0.8.2', screen: 'asks', focus: 1, sessions: itemSessions },
-  'items-3-session-options': { ...orch, settings, version: '0.8.2', screen: 'session', session: w1, focus: 0 },
+  'items-3-session-options': { ...orch, settings, version: '0.8.2', screen: 'session', session: w1, focus: 1 },
   'items-4-group': { ...v074Screens['v4-2-group-blocked'], version: '0.8.2' },
 }
 // 0.8.3: a long Korean reply on the bot screen is paged, never cut ("…" was a regression).
@@ -306,14 +306,12 @@ const longReply = {
     '마지막 줄까지 보이면 페이지가 제대로 넘어간 거예요. 끝.',
   ].join('\n'),
 }
-const longView: Ui = { ...orch, settings, version: '0.8.3', done: longReply, sessions: orchSessions }
-const pageAt = (u: Ui, k: number) => buttons(u).findIndex((b) => b.action === `page:${k}`)
-const longPages = replyPages(longView).pages
+const longView: Ui = { ...orch, settings, version: '0.8.5', done: longReply, sessions: orchSessions }
 Object.assign(itemScreens, {
-  'items-5-long-p1': { ...longView, focus: 0 },
-  'items-5b-long-p2': { ...longView, focus: pageAt(longView, 2) },
-  'items-5c-long-last': { ...longView, focus: pageAt(longView, longPages) },
-  'items-5d-long-full': { ...longView, screen: 'full', page: 0 },
-  'items-5e-long-full-last': { ...longView, screen: 'full', page: 99 },
+  'items-5-long-bot': { ...longView, focus: 0 },
+  'items-5b-long-read-top': { ...longView, screen: 'full', page: 0 },
+  'items-5c-long-read-end': { ...longView, screen: 'full', page: readerLast({ ...longView, screen: 'full' }) },
+  'items-5d-long-menu': { ...longView, screen: 'readmenu', page: 2, focus: 0 },
+  'items-5e-long-bot-item': { ...longView, focus: buttons(longView).findIndex((b) => b.action === 'item:w1') },
 })
 Object.assign(extraScreens, itemScreens)

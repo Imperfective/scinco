@@ -22,7 +22,7 @@ for _ in $(seq 30); do curl -sf "http://127.0.0.1:$VP/" >/dev/null && break; sle
 shot() { sleep "${2:-1}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/glasses"; echo "saved shots/$1.png"; }
 phone() { sleep "${2:-0.5}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/webview"; echo "saved shots/$1.png"; }
 
-for f in items-1-bot items-1b-focus items-2-asks items-2b-asks-2 items-3-session-options items-4-group items-5-long-p1 items-5b-long-p2 items-5c-long-last items-5d-long-full items-5e-long-full-last; do
+for f in items-1-bot items-1b-focus items-2-asks items-2b-asks-2 items-3-session-options items-4-group items-5-long-bot items-5b-long-read-top items-5c-long-read-end items-5d-long-menu items-5e-long-bot-item; do
   "$root/scripts/sim.sh" "http://127.0.0.1:$VP/?fixture=$f&lang=ko" >/dev/null
   shot "$f" 4
 done

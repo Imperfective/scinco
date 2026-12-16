@@ -72,21 +72,22 @@ test('session list (level 2): + 새 세션, needs-answer, working, then past; fo
 test('answer screen: numbered options (recommended marked), then 기타 · 말로 답하기 and full view', () => {
   const u = { ...screens['ui-2-ask'], approval: { ...ask, recommended: 0 } }
   assert.equal(convoKind(u), 'ask')
-  assert.deepEqual(buttons(u).map(choiceText), ['1 3번 (추천)', '2 5번', '3 재시도 없음', '기타 · 말로 답하기', '전체 보기', '세션 1 ○'])
+  assert.deepEqual(buttons(u).map(choiceText), ['1 3번 (추천)', '2 5번', '3 재시도 없음', '기타 · 말로 답하기', '글보기', '세션 1 ○'])
   assert.equal(askLayout(u), 'column', 'short labels: right column')
-  const btns = render(u).boxes.filter((b) => b.name.startsWith('btn'))
-  assert.deepEqual(btns.map((b) => b.text), ['▶ 1 3번 (추천)', '2 5번', '3 재시도 없음', '기타 · 말로'])
-  assert.match(render({ ...u, focus: 4 }).boxes.filter((b) => b.name.startsWith('btn')).at(-1)!.text, /^▶ 전체 보기/, 'button list scrolls')
+  // 0.8.5: more than four: one fixed menu box, only ▶ moves.
+  const menu = (x: Ui) => render(x).boxes.find((b) => b.name === 'menu')!.text.split('\n')
+  assert.deepEqual(menu(u).slice(0, 4), ['▶ 1 3번 (추천)', '   2 5번', '   3 재시도 없음', '   기타 · 말로'])
+  assert.equal(menu({ ...u, focus: 4 })[4], '▶ 글보기', 'the menu stays, ▶ moves')
   assert.match(render(u).boxes[0].text, /^● 결제 모듈  답변 필요/)
   const long = { ...u, approval: { ...ask, options: ['안경 진동·배너 강화', '휴대폰 푸시 알림', '취소/보류'] } }
   assert.equal(askLayout(long), 'list', 'a label too long for the column: full-width list')
   const rows = render(long).boxes.filter((b) => b.name.startsWith('opt'))
-  assert.deepEqual(rows.map((b) => b.text.trim()), ['▶ 1 안경 진동·배너 강화', '2 휴대폰 푸시 알림', '3 취소/보류', '기타 · 말로 답하기', '전체 보기'], 'first page; 세션 1 ○ on the next')
+  assert.deepEqual(rows.map((b) => b.text.trim()), ['▶ 1 안경 진동·배너 강화', '2 휴대폰 푸시 알림', '3 취소/보류', '기타 · 말로 답하기', '글보기'], 'first page; 세션 1 ○ on the next')
   const six = { ...long, focus: 6, approval: { ...ask, options: ['안경 진동·배너 강화', '휴대폰 푸시 알림', '2분마다 진행 알림', '매일 아침 요약', '취소/보류'] } }
   assert.match(render(six).boxes[0].text, /선택지 2\/2$/, 'more rows than fit: paged, the focused row is shown')
-  assert.ok(render(six).boxes.filter((b) => b.name.startsWith('opt')).some((b) => /^▶ 전체 보기/.test(b.text)))
+  assert.ok(render(six).boxes.filter((b) => b.name.startsWith('opt')).some((b) => /^▶ 글보기/.test(b.text)))
   assert.ok(!render(long).boxes.some((b) => b.name === 'bubble'), 'the list layout drops the bubble')
-  assert.ok(!buttons({ ...u, reply: '' }).some((b) => b.label === '전체 보기'), 'no full view without text before the question')
+  assert.ok(!buttons({ ...u, reply: '' }).some((b) => b.label === '글보기'), 'no full view without text before the question')
 })
 
 test('approval: safe default focused, the action needs a second tap', () => {

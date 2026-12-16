@@ -7,9 +7,9 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, askItems, replyPages, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
-import { BODY_LINES, META } from './view'
+import { META } from './view'
 import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
 import { checkBridge, setupPublic, showSetup, wakeAudio } from './public.ts'
@@ -991,7 +991,8 @@ function open(s: Session): Promise<void> | void {
   if (s.kind === 'new') return openWhere('session')
   if (s.kind) return
   ui.session = s
-  ui.focus = 0
+  // 0.8.5: 글보기 is the first button; a question with numbered options lands on option 1.
+  ui.focus = sessionOptions(s).length ? 1 : 0
   ui.page = 0
   ui.armed = false
   ui.screen = 'session'
@@ -1542,13 +1543,6 @@ async function act(action: string): Promise<void> {
   }
   if (action.startsWith('hist:')) return history(action.slice(5))
   if (action.startsWith('item:')) return openItem(action.slice(5))
-  if (action.startsWith('page:')) {
-    // 0.8.3: a reply page of the bot screen: tap = the full-width view, near the same place.
-    const { room } = replyPages(ui)
-    ui.page = Math.min(fullPages(ui) - 1, Math.floor(((Number(action.slice(5)) - 1) * room * 0.63) / BODY_LINES))
-    ui.screen = 'full'
-    return draw()
-  }
   if (action.startsWith('sopt:')) {
     // 0.8.2: a numbered option of a worker's question, sent to it as a direct instruction.
     const s = ui.session
@@ -1692,8 +1686,14 @@ async function act(action: string): Promise<void> {
     case 'devclose':
       return toBots()
     case 'full':
+      // 0.8.5 "글보기": the reader from the top.
       ui.screen = 'full'
       ui.page = 0
+      ui.armed = false
+      return draw()
+    case 'resume-read':
+      // The reader's menu: back to where the owner was reading.
+      ui.screen = 'full'
       return draw()
     case 'later':
       return answer(a?.options?.at(-1), 'deny')
@@ -1850,23 +1850,30 @@ async function onGesture(g: Gesture): Promise<void> {
       return draw()
     }
     case 'full': {
-      if (g === 'up') ui.page = Math.max(0, ui.page - 1)
-      if (g === 'down') ui.page = Math.min(fullPages(ui) - 1, ui.page + 1)
-      if (g === 'tap') {
+      // 0.8.5 reader: ▲▼ scroll a few lines; ● / ●● open the menu (an open question: ● answers it).
+      if (g === 'up') ui.page = Math.max(0, Math.min(ui.page, readerLast(ui)) - 1)
+      if (g === 'down') ui.page = Math.min(readerLast(ui), ui.page + 1)
+      if (g === 'tap' || g === 'double') {
+        if (onMain() && ui.approval && g === 'tap') {
+          ui.screen = 'convo'
+          ui.focus = 0
+          return draw()
+        }
+        if (!onMain() && ui.session) {
+          // A session's menu is its own screen (직접 지시, 묻기, 끄기·닫기).
+          ui.screen = 'session'
+          ui.focus = 0
+          return draw()
+        }
         if (onMain() && ui.approval) {
           ui.screen = 'convo'
           ui.focus = 0
           return draw()
         }
-        return startSpeak()
-      }
-      if (g === 'double') {
-        if (!onMain() && ui.session) {
-          ui.screen = 'session'
-          ui.focus = 0
-          return draw()
-        }
-        return toBot()
+        ui.screen = 'readmenu'
+        ui.focus = 0
+        ui.armed = false
+        return draw()
       }
       return draw()
     }
@@ -1910,6 +1917,7 @@ async function onGesture(g: Gesture): Promise<void> {
     case 'result':
     case 'status':
     case 'asks':
+    case 'readmenu':
     case 'botoff':
     case 'stop':
     case 'session':
@@ -1922,7 +1930,7 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'double') {
         if (ui.screen === 'stop') return act('resume')
         if (ui.screen === 'botoff') return act('offcancel')
-        if (ui.screen === 'status' || ui.screen === 'asks') return toBot()
+        if (ui.screen === 'status' || ui.screen === 'asks' || ui.screen === 'readmenu') return toBot()
         if (ui.screen === 'session') return toList(ui.session?.id)
         if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
         // Level 1: double tap goes up to the bot list, or to what the banner points at (another
