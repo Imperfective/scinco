@@ -5,11 +5,11 @@ and terms, which the homepage build also serves as `/privacy`, `/terms`, `/en/pr
 
 | | Source | Build | Pages project → domain |
 |---|---|---|---|
-| Homepage (KO `/`, EN `/en/`, JA `/ja/`, ZH `/zh/`) | `site/` | `node site/build.mjs` → `site/dist` (no dependencies, one small script) | `scinco-site` → scinco.dev |
+| Homepage (KO `/`, EN `/en/`, JA `/ja/`, ZH `/zh/`) | `site/` | `node site/build.mjs` → `site/dist` (no dependencies) | `scinco-site` → scinco.dev |
 | Docs (KO `/`, EN `/en/`) | `docs/` (Astro Starlight) | `cd docs && npm ci && npx astro build` → `docs/dist` | `scinco-docs` → docs.scinco.dev |
 
-Stylesheets, scripts and fonts are requested as `/name?v=<hash of the file>` (`site/theme/asset-urls.mjs`), because browsers keep
-fixed-name files for hours. Both builds fail when a page or stylesheet asks for one without its current hash.
+Stylesheets, scripts, fonts and the hero's drawings are requested as `/name?v=<hash of the file>` (`site/theme/asset-urls.mjs`), because browsers keep
+fixed-name files for hours. For the modules that a script loads, the build writes the hash into the script. Both builds fail when a page or stylesheet asks for one without its current hash.
 
 ## Brand
 
@@ -28,8 +28,36 @@ Light theme by default, dark with the system setting (docs: Starlight's theme sw
 
 ## Glasses screens
 
-The screens are the kit's re-shot app screens (`brand/promo/raw/promo-*.png`, 576x288, green on transparent, with the
-app named 신코), shown over a black lens. They are the Korean UI on the English pages too.
+The homepage draws them live: `site/public/live.js` is the released app's own screen code (`plugin/src/screens.ts`, `i18n.ts` at
+the tag `RELEASE` names in `site/tools/live/bundle.mjs`) bundled with the demo (`site/tools/live/`), and draws each page as SVG. `build.mjs` uses the same file for the pictures that are in
+the HTML before, or without, JavaScript.
+
+- `words.ts`: what the agents say, in four languages. The app itself speaks Korean and English, so on the Japanese and
+  Chinese pages its buttons and the voice example are in English.
+- `story.ts`: the hero's demo (a request, the question, the answer, the result) and what each gesture does. `scenes.ts`: the
+  loops in the other sections. `draw.ts`: the SVG.
+- After a release of the app (change `RELEASE` first; needs the tag in the clone) or a change to the demo:
+  `node site/tools/live/bundle.mjs` (needs `npm ci` in `plugin/`),
+  then `node --test site/tools/live/live.test.mjs`, which fails when `live.js` is out of date. If the words changed, run
+  `site/tools/subset-fonts.sh` too.
+
+The docs use the kit's re-shot app screens (`website/screens/`, 576x288, green on transparent).
+
+## The hero
+
+A drawn person wears the glasses; the button (or scrolling) takes the camera into a lens, and there the visitor drives the app.
+
+- `site/public/hero/art.js`: the drawing (the person, 신코, the glasses, the town, the view through the lens) as plain data, with two
+  ways to draw it: `paint` on a canvas and `svg` as a file. `build.mjs` writes `hero/person.svg`, `city.svg` and `view.svg` from it:
+  what the page shows before, or without, JavaScript. No picture here comes from anywhere else.
+- `site/public/hero/hero.js`: the stage. Camera, pointer and blinking, the touchpad, keys, taps and swipes, the demonstration for
+  someone who does nothing, the result and the way back. With `prefers-reduced-motion` nothing moves by itself and the button
+  switches between the two pictures.
+- The words are `wear` in `site/content/*.mjs`.
+- `install(id)` in `build.mjs` is the install command's one component: in the hero, in the result and at the end of the page.
+- `node --test site/tools/hero.test.mjs` builds the site and checks the drawing, the camera, the copy in four languages, the page
+  without JavaScript and the security policy. `node --test site/tools/hero.browser.test.mjs` opens it in Chrome (skipped where there
+  is none) and checks that bringing any control into view, as screen readers do, moves neither the stage nor the camera.
 
 ## Deploy
 

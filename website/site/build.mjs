@@ -1,24 +1,24 @@
 #!/usr/bin/env node
 // scinco.dev: a static homepage in Korean (/), English (/en/), Japanese (/ja/) and Simplified Chinese (/zh/). No dependencies and no external requests (fonts,
-// analytics, CDNs); one small same-origin script (public/site.js) for the demo, tabs and reveals, and the page works
-// without it. usage: node build.mjs  → dist/
+// analytics, CDNs). A small script (public/site.js) does the menu, the copy buttons and the reveals; after the page has loaded
+// it brings in the drawn character and the glasses screens in motion (public/hero/, live.js). The page works without any of it.
+// usage: node build.mjs [folder]  → dist/, or that folder (emptied first)
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEMO, LANGS, MULTI_PC_SHIPPED, TOOLS } from './content/index.mjs'
-import { checkAssetUrls, versioned } from './theme/asset-urls.mjs'
+import { LANGS, MULTI_PC_SHIPPED, TOOLS } from './content/index.mjs'
+import { checkAssetUrls, stamp, versioned } from './theme/asset-urls.mjs'
 import { brandCss } from './theme/brand-css.mjs'
 import { loadBrand } from './theme/load-brand.mjs'
+import * as art from './public/hero/art.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const out = join(here, 'dist')
+const out = process.argv[2] ? resolve(process.argv[2]) : join(here, 'dist')
 const brand = loadBrand()
 /** The address of a built stylesheet, script or font: new exactly when the file is. */
 const asset = (path) => versioned(out, path)
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-const SCREEN = { w: 576, h: 288 }
 
 /** The 신코 sprite inline (from the kit's mark), with a peach "eyelid" over the eye cells for the blink. */
 function sprite(cls = '') {
@@ -27,6 +27,85 @@ function sprite(cls = '') {
   const peach = brand.tokens.color.peach
   return `<svg class="sprite ${cls}" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true" focusable="false"><g class="sprite-body">${inner}<g class="lid"><rect x="7" y="4" width="2" height="1" fill="${peach}"/><rect x="11" y="4" width="2" height="1" fill="${peach}"/></g></g></svg>`
 }
+
+// The live glasses screen (public/live.js, from tools/live): the released app's own screen code, also used here for the
+// pictures that are in the page before, or without, JavaScript. One copy per language of the app.
+const live = Object.fromEntries(await Promise.all(['ko', 'en'].map(async (ui) => [ui, await import(`./public/live.js?ui=${ui}`)])))
+/** The language of the demo's content. */
+const says = (t) => (t.code === 'zh-Hans' ? 'zh' : t.code)
+// translate="no": a browser's page translation would take the lines of a screen apart. It is on the HTML around each one too,
+// because the attribute is defined for HTML. Commands, code and the terminal have it as well.
+const g2 = (body, attrs) => `<svg class="g2" translate="no" viewBox="0 0 576 288" ${attrs}>${body}</svg>`
+/** One of the sections' screens (tools/live/scenes.ts): a still picture that hero.js sets in motion. */
+function scene(t, name, alt) {
+  const s = live[t.ui].sceneOf(name, says(t))
+  return g2(live[t.ui].draw(live[t.ui].pageOf(s.ui(s.still))), `data-scene="${name}" role="img" aria-label="${esc(alt)}"`)
+}
+/** The screen in the lens: the agent at work; without JavaScript the question. */
+function heroScreens(t) {
+  const { Demo, draw } = live[t.ui]
+  const d = new Demo(says(t))
+  d.tick(900)
+  const first = draw(d.page())
+  d.again()
+  return g2(first, 'data-live aria-hidden="true"') + `<noscript>${g2(draw(d.page()), `role="img" aria-label="${esc(t.hero.alt)}"`)}</noscript>`
+}
+
+/**
+ * The hero: the character (public/hero/art.js) with the headline beside it, and the same stage seen through the glasses.
+ * `install(id)` is the install command's one component, also used at the end of the page.
+ */
+function hero(t, { install, start, docs }) {
+  const w = t.wear
+  const key = (g, mark) => `<button type="button" data-g="${g}"><i aria-hidden="true">${mark}</i><span>${esc(w.keys[g])}</span></button>`
+  const say = Object.fromEntries(['keys', 'start', 'ask', 'show', 'turn', 'toAsk', 'work', 'done', 'not', 'exit', 'changed'].map((k) => [k, w[k]]))
+  const glasses = '<svg viewBox="0 0 34 16" aria-hidden="true"><path d="M3 4h10l1 2c0 5-2 7-6 7S2 11 2 6zM21 4h10l1 2c0 5-2 7-6 7s-6-2-6-7zM14 6c1-2 5-2 6 0"/></svg>'
+  return `<section class="hero" data-ui="${t.ui}" data-says="${says(t)}">
+  <div class="hero-stage">
+    <img class="city" src="${asset('/hero/city.svg')}" width="${art.CITY[0]}" height="${art.CITY[1]}" alt="">
+    <canvas class="art" aria-hidden="true"></canvas>
+    <div class="wrap out">
+      <div class="copy"><p class="pill">${esc(t.hero.pill)}</p><h1>${title(t.hero.title, t.code)}</h1><p class="lead">${esc(t.hero.lead)}</p></div>
+      <div class="figure"><img src="${asset('/hero/person.svg')}" width="800" height="1010" alt="${esc(w.personAlt)}"></div>
+      <div class="act">
+        <p class="hero-links"><a class="btn btn-primary try" href="#glasses">${glasses}${esc(w.tryOn)}</a><a class="btn btn-ghost" href="${docs}">${esc(t.hero.docs)}</a></p>
+        <div id="install">${install('top')}</div>
+      </div>
+    </div>
+    <div class="worn" id="glasses">
+      <div class="in-top"><button type="button" class="off"><span aria-hidden="true">←</span> ${esc(w.takeOff)}</button><p class="wear-tag"><b>${esc(w.tag)}</b><span> · ${esc(w.tagMore)}</span></p></div>
+      <div class="spot"><div class="lens-live" translate="no" role="group" tabindex="0" aria-label="${esc(w.viewLabel)}" aria-describedby="wear-help">${heroScreens(t)}</div></div>
+      <div class="dock">
+        <div class="ctl">
+          <p class="tip"></p>
+          <div class="keys" role="group" aria-label="${esc(w.padLabel)}">${key('up', '▲')}${key('down', '▼')}${key('tap', '●')}${key('double', '●●')}</div>
+        </div>
+        <div class="payoff" hidden>
+          <p class="pay-title">${esc(w.done)}</p>
+          <p class="pay-lead"></p>
+          <pre class="diff"><code translate="no"><del></del>
+<ins></ins></code></pre>
+          <div class="pay-next">${install('done')}</div>
+          <p class="pay-more"><a class="btn btn-primary" href="${start}">${esc(t.start)}</a><button type="button" class="another">${esc(w.another)}</button><button type="button" class="more-app">${esc(w.more)}</button></p>
+        </div>
+        <p class="sr" id="wear-help">${esc(w.help)}</p><p class="sr said" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+  <script type="application/json" class="say">${JSON.stringify(say).replace(/</g, '\\u003c')}</script>
+</section>
+<p class="wear-note"><span class="wrap">${esc([w.note, t.hero.uiNote].filter(Boolean).join(' '))}</span></p>`
+}
+
+/** Every PC wired into one pair of glasses: the app's PC list, live. */
+const pcStage = (t) => `<div class="stage reveal">
+      <ul class="pcs-col">${t.hero.pcs.map((name, i) => `<li class="pc pc-${['answer', 'working', 'working', 'done'][i]}"><i aria-hidden="true"></i><b>${esc(name)}</b><span>${esc(t.hero.states[i])}</span></li>`).join('')}</ul>
+      <svg class="wires" viewBox="0 0 100 400" preserveAspectRatio="none" aria-hidden="true">${[50, 150, 250, 350].map((y, i) => `<path d="M0 ${y} H50 V200 H100"/><path class="pulse p${i}" d="M0 ${y} H50 V200 H100" pathLength="100"/>`).join('')}</svg>
+      <div class="glasses"><div class="walker">${sprite('bob')}</div><div class="lens" translate="no">${scene(t, 'pcs', t.pcs.items[0][0])}</div></div>
+    </div>`
+
+/** The install tabs' names where there is little room; the full name stays the accessible one. */
+const OS_SHORT = ['macOS · Linux', 'PowerShell', 'cmd']
 
 /** A title's "\n" is a line break; English lines are long, so there it applies on wide screens only. */
 const title = (s, lang) => esc(s).replace('\n', lang === 'en' ? ' <br class="wide">' : '<br>')
@@ -38,10 +117,6 @@ function page(t) {
   const b = brand
   const docs = b.urls.docs + t.docs
   const start = docs + 'start/requirements/'
-  const demo = DEMO[t.ui]
-  const order = MULTI_PC_SHIPPED ? ['pcs', 'talk', 'choose'] : ['talk', 'choose', 'pcs']
-  const scripts = Object.fromEntries(order.map((k) => [k, demo[k]]))
-  const first = scripts[order[0]].at(-1)
   const soon = `<span class="tag-soon">${esc(t.soon)}</span>`
   // Where to paste what: one command per system, each with the start of the line that window shows.
   const commands = [
@@ -52,14 +127,13 @@ function page(t) {
   // As built, all three are shown one below the other, each with its system's name, and need neither script nor style.
   // site.js turns them into tabs (.os-on) and picks the visitor's system.
   const install = (id) => `<div class="os" data-os-box>
-      <div class="os-tabs" role="tablist" aria-label="${esc(t.os.pick)}" hidden>${commands.map(([os], i) => `<button type="button" role="tab" class="tab" id="${id}-${os}" aria-controls="${id}-${os}-panel" data-os="${os}" aria-selected="${i === 0}">${esc(t.os.tabs[i])}</button>`).join('')}</div>
+      <div class="os-tabs" role="tablist" aria-label="${esc(t.os.pick)}" hidden>${commands.map(([os], i) => `<button type="button" role="tab" class="tab" id="${id}-${os}" aria-controls="${id}-${os}-panel" data-os="${os}" aria-selected="${i === 0}" aria-label="${esc(t.os.tabs[i])}"><span class="long">${esc(t.os.tabs[i])}</span><span class="short" translate="no">${esc(OS_SHORT[i])}</span></button>`).join('')}</div>
       ${commands.map(([os, prompt, command], i) => `<div class="os-panel" role="tabpanel" id="${id}-${os}-panel" aria-labelledby="${id}-${os}" data-os="${os}">
         <p class="os-name">${esc(t.os.tabs[i])}</p>
-        <div class="install"><code data-prompt="${esc(prompt)}" tabindex="0">${esc(command)}</code><button type="button" data-copy="${esc(command)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
+        <div class="install"><code translate="no" data-prompt="${esc(prompt)}" tabindex="0">${esc(command)}</code><button type="button" data-copy="${esc(command)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
         <p class="os-where">${os === 'posix' ? '' : badge('beta') + ' '}${esc(t.os.where[i])}</p>
       </div>`).join('\n      ')}
     </div>`
-  const screen = (key, alt) => `<img src="/screens/${t.ui}/${key}.png" width="${SCREEN.w}" height="${SCREEN.h}" alt="${esc(alt)}" loading="lazy" decoding="async">`
   const logo = `<img class="scinco-pixel" src="/logo-on-dark.svg" alt="${esc(b.name)}" width="132" height="32">`
   const ext = (href, label) => `<li><a href="${href}">${esc(label)}</a></li>`
   const badge = (s) => `<span class="badge badge-${s}">${esc(t.tools.badges[s])}</span>`
@@ -93,6 +167,7 @@ ${alternates((l) => l.path)}
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="${asset(`/fonts/Pretendard${jp ? 'JP' : ''}-Regular.woff2`)}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${asset(`/fonts/Pretendard${jp ? 'JP' : ''}-Bold.woff2`)}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${asset('/hero/person.svg')}" as="image" type="image/svg+xml" fetchpriority="high">
 <link rel="stylesheet" href="${asset('/brand.css')}">
 <link rel="stylesheet" href="${asset('/site.css')}">
 <script src="${asset('/site.js')}" defer></script>
@@ -120,33 +195,12 @@ ${alternates((l) => l.path)}
 </header>
 
 <main id="main">
-<section class="hero">
-  <div class="wrap hero-in">
-    <p class="pill rise">${esc(t.hero.pill)}</p>
-    <h1 class="rise">${title(t.hero.title, t.code)}</h1>
-    <p class="lead rise">${esc(t.hero.lead)}</p>
-    <div class="rise" id="install">${install('top')}</div>
-    <p class="hero-links rise"><a class="btn btn-primary" href="${start}">${esc(t.start)}</a><a class="btn btn-ghost" href="${docs}">${esc(t.hero.docs)}</a></p>
-  </div>
-
-  <div class="wrap stage rise">
-    <ul class="pcs-col">${t.hero.pcs.map((name, i) => `<li class="pc pc-${['answer', 'working', 'working', 'done'][i]}"><i aria-hidden="true"></i><b>${esc(name)}</b><span>${esc(t.hero.states[i])}</span></li>`).join('')}</ul>
-    <svg class="wires" viewBox="0 0 100 400" preserveAspectRatio="none" aria-hidden="true">${[50, 150, 250, 350].map((y, i) => `<path d="M0 ${y} H50 V200 H100"/><path class="pulse p${i}" d="M0 ${y} H50 V200 H100" pathLength="100"/>`).join('')}</svg>
-    <div class="glasses">
-      <div class="walker">${sprite('bob')}</div>
-      <div class="g2" role="img" aria-label="${esc(t.hero.alt)}">
-        <div class="g2-screen" data-demo>${frame(first)}</div>
-      </div>
-      <div class="tabs" role="tablist" aria-label="${esc(t.hero.alt)}">${order.map((k, i) => `<button type="button" role="tab" class="tab" data-tab="${k}" aria-selected="${i === 0}">${esc(t.hero.tabs[k])}${k === 'pcs' && !MULTI_PC_SHIPPED ? soon : ''}</button>`).join('')}</div>
-    </div>
-  </div>
-  ${MULTI_PC_SHIPPED && !t.hero.uiNote ? '' : `<p class="wrap note">${esc([MULTI_PC_SHIPPED ? '' : t.hero.coming, t.hero.uiNote].filter(Boolean).join(' '))}</p>`}
-  <script type="application/json" id="demo-data">${JSON.stringify(scripts).replace(/</g, '\\u003c')}</script>
-</section>
+${hero(t, { install, start, docs })}
 
 <section id="pcs" class="paper">
   <div class="wrap">
     <div class="head reveal"><h2>${title(t.pcs.title, t.code)}</h2><p>${esc(t.pcs.lead)}</p></div>
+    ${pcStage(t)}
     <ul class="three">${t.pcs.items.map(([h, body, coming], i) => `<li class="reveal"><span class="glyph g-${['path', 'lock', 'loop'][i]}" aria-hidden="true">${GLYPHS[i]}</span><h3>${esc(h)}${coming && !MULTI_PC_SHIPPED ? soon : ''}</h3><p>${esc(body)}</p></li>`).join('')}</ul>
     <p class="reveal"><a class="more" href="${docs}multi-pc/">${esc(t.pcs.more)} →</a></p>
   </div>
@@ -155,7 +209,7 @@ ${alternates((l) => l.path)}
 <section id="features">
   <div class="wrap">
     <div class="head reveal"><h2>${title(t.features.title, t.code)}</h2><p>${esc(t.features.lead)}</p></div>
-    <ul class="shots">${t.features.items.map(([key, h, body, alt]) => `<li class="reveal"><div class="lens">${screen(key, alt)}</div><h3>${esc(h)}</h3><p>${esc(body)}</p></li>`).join('')}</ul>
+    <ul class="shots">${t.features.items.map(([key, h, body, alt]) => `<li class="reveal"><div class="lens" translate="no">${scene(t, key, alt)}</div><h3>${esc(h)}</h3><p>${esc(body)}</p></li>`).join('')}</ul>
   </div>
 </section>
 
@@ -172,7 +226,7 @@ ${alternates((l) => l.path)}
       <div class="head reveal"><h2>${title(t.how.title, t.code)}</h2></div>
       <ol class="steps">${t.how.steps.map(([h, body]) => `<li class="reveal"><h3>${esc(h)}</h3><p>${esc(body)}</p></li>`).join('')}</ol>
     </div>
-    <div class="term reveal" aria-hidden="true"><pre><code>${commands.map(([os, prompt, command], i) => `<span data-os="${os}"${i ? ' hidden' : ''}><span class="c-p">${esc(prompt)}</span> ${esc(command)}
+    <div class="term reveal" aria-hidden="true"><pre translate="no"><code>${commands.map(([os, prompt, command], i) => `<span data-os="${os}"${i ? ' hidden' : ''}><span class="c-p">${esc(prompt)}</span> ${esc(command)}
 <span class="c-p">${esc(prompt)}</span> scinco pair</span>`).join('')}
 
 <span class="c-dim">${esc(t.how.term[0])}</span>  abcd-efgh-jkmn
@@ -184,7 +238,7 @@ ${alternates((l) => l.path)}
 
 <section id="security" class="band">
   <div class="wrap">
-    <div class="head reveal"><h2>${title(t.security.title, t.code)}</h2><p>${esc(t.security.lead)}</p></div>
+    <div class="beside"><div class="head reveal"><h2>${title(t.security.title, t.code)}</h2><p>${esc(t.security.lead)}</p></div><div class="lens reveal" translate="no">${scene(t, 'twice', t.security.items[2].join('. '))}</div></div>
     <dl class="facts">${t.security.items.map(([h, body]) => `<div class="reveal"><dt>${esc(h)}</dt><dd>${esc(body)}</dd></div>`).join('')}</dl>
     <p class="reveal links"><a class="more" href="${docsPage(t, 'security/')}">${esc(t.security.more)} →</a><a class="more" href="${b.urls.github}">GitHub →</a></p>
   </div>
@@ -193,7 +247,7 @@ ${alternates((l) => l.path)}
 <section id="faq">
   <div class="wrap split">
     <div class="head reveal"><h2>${title(t.faq.title, t.code)}</h2></div>
-    <div class="faq">${t.faq.items.map(([q, a]) => `<details class="reveal"><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
+    <div class="faq">${t.faq.items.map(([q, a]) => `<details class="reveal"><summary>${esc(q)}</summary><p>${esc(a).replace(/scinco add-pc/g, '<span translate="no">$&</span>')}</p></details>`).join('')}</div>
   </div>
 </section>
 
@@ -227,15 +281,6 @@ ${alternates((l) => l.path)}
 
 /** Docs pages that exist only in Korean and English: the others link to the English one. */
 const docsPage = (t, p) => brand.urls.docs + (t.code === 'ko' ? '/' : '/en/') + p
-
-/** A demo frame as static HTML: the no-JS and first-paint view (site.js draws the same markup). */
-function frame(f) {
-  const items = (f.list || f.buttons).map((x, i) => `<li${i === f.focus ? ' class="on"' : ''}>${esc(x)}</li>`).join('')
-  const body = (f.body || []).map((l) => `<p>${esc(l)}</p>`).join('')
-  return `<div class="g2-head"><span class="g2-h">${esc(f.head)}</span><span class="g2-r">${esc(f.right || '')}</span></div>` +
-    (f.list ? `<div class="g2-main full"><div class="g2-body">${body}<ul class="g2-list">${items}</ul></div></div>` : `<div class="g2-main"><div class="g2-body">${body}</div><ul class="g2-btns">${items}</ul></div>`) +
-    `<div class="g2-hint">${esc(f.hint)}</div>`
-}
 
 /** 12x12 pixel glyphs in the mascot's style, from rows of # cells. */
 const pixels = (rows) => `<svg viewBox="0 0 12 12" shape-rendering="crispEdges">${rows.flatMap((r, y) => [...r].map((c, x) => (c === '#' ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : ''))).join('')}</svg>`
@@ -307,8 +352,14 @@ ${markdown(src)}
 rmSync(out, { recursive: true, force: true })
 cpSync(join(here, 'public'), out, { recursive: true })
 for (const [path, file] of Object.entries(brand.files)) cpSync(file, join(out, path))
-cpSync(join(here, '../screens'), join(out, 'screens'), { recursive: true })
+// The drawings as files: what the page shows before, or without, JavaScript.
+const { CITY, VIEW } = art
+writeFileSync(join(out, 'hero/person.svg'), art.svg(art.figure({ tilt: art.TILT }), art.FIGURE.join(' ')))
+writeFileSync(join(out, 'hero/city.svg'), art.svg(art.city(), `0 0 ${CITY[0]} ${CITY[1]}`))
+writeFileSync(join(out, 'hero/view.svg'), art.svg([...art.view(), ...art.glow(0)], `0 0 ${VIEW[0]} ${VIEW[1]}`))
 writeFileSync(join(out, 'brand.css'), brandCss(brand, asset))
+// Files that name others get those files' hashes; from the innermost out, so that a change reaches every address above it.
+for (const f of ['hero/hero.js', 'site.js', 'site.css']) stamp(out, f)
 writeFileSync(join(out, 'manifest.webmanifest'), JSON.stringify({
   name: brand.name, short_name: brand.name, start_url: '/', display: 'browser',
   background_color: brand.tokens.color.mint, theme_color: brand.tokens.theme.light.bg,
