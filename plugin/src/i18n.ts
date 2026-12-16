@@ -219,6 +219,7 @@ export const EN: Record<string, string> = {
   'PC 주소 (예: abcd-efgh-jkmn)': 'PC address (e.g. abcd-efgh-jkmn)',
   '연결': 'Connect',
   'PC 주소를 확인하세요 (PC 화면에 나온 그대로)': 'Check the PC address (exactly as your PC shows it)',
+  'PC 주소 (PC 화면에 나온 그대로)': 'PC address (as your PC shows it)',
   'PC 주소만 바꿨어요. 다시 연결합니다.': 'PC address updated. Reconnecting.',
   '이 주소는 연결했던 PC 가 아니에요. 그 PC 의 새 코드로 연결하세요.': 'This address is not the PC you paired with. Pair with a new code from that PC.',
   'PC 에 연결할 수 없어요: {0}': 'Cannot reach your PC: {0}',

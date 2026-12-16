@@ -31,6 +31,9 @@ const WORDS = {
 
 export const W = WORDS[LANG]
 
+/** A line the glasses show as it is, in the bridge's language. */
+export const T = (ko: string, en: string): string => (LANG === 'en' ? en : ko)
+
 /** Every language's "확인 필요:" marker (a reply is read the same way whatever BRIDGE_LANG is). */
 export const CONFIRM_MARKERS: readonly string[] = [WORDS.ko.confirm, WORDS.en.confirm]
 export const COMMAND_MARKERS: readonly string[] = [WORDS.ko.command, WORDS.en.command]

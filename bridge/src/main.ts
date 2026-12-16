@@ -7,7 +7,8 @@
 //   BRIDGE_STT_PYTHON  python with faster-whisper for voice replies (BRIDGE_STT_MODEL, default small;
 //                      BRIDGE_STT_MODEL_DIR model cache). Unset = no voice.
 //   BRIDGE_DOWNLOAD_DIR  token-free one-off downloads at /dl/<path> (e.g. a packed .ehpk)
-//   BRIDGE_ADAPTER     fake | orca | hermes | claude-code | codex (default fake)
+//   BRIDGE_ADAPTER     fake | orca | hermes | claude-code | codex (default fake) | demo (deploy/demo/: made-up
+//                      English content for store reviewers, with DEMO_CODE and DEMO_UNTIL; src/demo.ts)
 //   AGENT_CWD          claude-code / codex: the default bot's project folder (default: cwd); other bots
 //                      get a folder under AGENT_BOTS_DIR (default ~/scinco-bots/<id>)
 //   AGENT_MODEL / AGENT_EFFORT  claude-code / codex: initial model and effort
@@ -60,6 +61,7 @@ import { orcaBotBackend } from './orca-bots.ts'
 import { OtherSessions, fakeGroups, orcaGroups, parseCoordinatorNames } from './others.ts'
 import { Mailbox, PcHub, continuityPcs, orcaPcs } from './pcs.ts'
 import { fakePcs } from './fake-pcs.ts'
+import { DemoAdapter, DemoPairing, demoPcs } from './demo.ts'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { mkdirSync } from 'node:fs'
@@ -93,8 +95,9 @@ function need(name: string): string {
 
 const token = need('BRIDGE_TOKEN')
 const kind = env.BRIDGE_ADAPTER ?? 'fake'
-if (!['fake', 'orca', 'hermes'].includes(kind) && !isIntegration(kind)) {
-  console.error('BRIDGE_ADAPTER must be one of fake, orca, hermes, claude-code, codex')
+const demo = kind === 'demo'
+if (!['fake', 'orca', 'hermes', 'demo'].includes(kind) && !isIntegration(kind)) {
+  console.error('BRIDGE_ADAPTER must be one of fake, orca, hermes, claude-code, codex, demo')
   process.exit(2)
 }
 const workdir = env.BRIDGE_WORKDIR
@@ -111,7 +114,7 @@ const runTag = env.BOT_RUN_TAG || 'scinco-main'
 
 // "+ 새 세션" with agents and the folder picker (integrations/hub.ts). AGENT_ROOTS: folders the
 // glasses may browse (default: home). BRIDGE_AGENTS=0 turns it off.
-const agents = env.BRIDGE_AGENTS !== '0'
+const agents = env.BRIDGE_AGENTS !== '0' && !demo // the demo runs no agent and shows no folder
   ? new AgentHub({ recentFile: join(stateDir, 'recent-folders.json'), roots: env.AGENT_ROOTS?.split(':').filter(Boolean), allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST) })
   : undefined
 
@@ -122,6 +125,7 @@ function adapterFor(bot: BotSpec): Adapter {
 
 function baseAdapterFor(bot: BotSpec): Adapter {
   // A bot made with an agent runs on it, whatever the bridge's backend.
+  if (demo) return new DemoAdapter({ stepMs: Number(env.FAKE_STEP_MS ?? 700), workers: !!bot.isDefault, botName: bot.name })
   if (bot.provider && isIntegration(bot.provider)) return integrationAdapter(bot.provider, bot, env, join(stateDir, `session-${bot.id}`))
   if (kind === 'fake') {
     return new FakeAdapter({ stepMs: Number(env.FAKE_STEP_MS ?? 600), workers: !!bot.isDefault && env.FAKE_WORKERS !== '0', botName: bot.name })
@@ -151,6 +155,8 @@ const baseBackend: BotBackend = kind === 'orca'
     ? integrationBackend(kind, env)
     : kind === 'fake'
     ? { name: 'fake', prepare: async (b) => b, firstMessage: (b) => `새 봇 ${b.name} 시작: ${b.purpose}` }
+    : demo
+    ? { name: 'demo', prepare: async (b) => b, firstMessage: (b) => `New bot ${b.name}: ${b.purpose}` }
     : { name: kind }
 const backend: BotBackend = agents ? withAgentBots(baseBackend, env) : baseBackend
 
@@ -192,7 +198,8 @@ const pcs = shared || env.BRIDGE_PCS === '0' ? undefined : kind === 'orca'
       file: join(stateDir, 'pcs.json'), dismissedFile: join(stateDir, 'pcs-dismissed.json'), make: pcManager,
       saved: () => continuityPcs(stateDir, herePcName),
     })
-  : kind === 'fake' && env.FAKE_PCS === '1' ? new PcHub({ source: fakePcs(), make: pcManager }) : undefined
+  : kind === 'fake' && env.FAKE_PCS === '1' ? new PcHub({ source: fakePcs(), make: pcManager })
+  : demo ? new PcHub({ source: demoPcs(Number(env.FAKE_STEP_MS ?? 700)), make: pcManager }) : undefined
 
 const others = shared ? undefined : kind === 'orca'
   ? new OtherSessions(orcaGroups({
@@ -223,7 +230,7 @@ registry = new BotRegistry({
   }),
 })
 registry.startAll()
-if (env.BRIDGE_CONTINUITY === '1') void startContinuity()
+if (env.BRIDGE_CONTINUITY === '1' && !demo) void startContinuity()
 // Speech-to-text for voice replies: a Python with faster-whisper (see stt/stt_worker.py).
 const stt = env.BRIDGE_STT_PYTHON
   ? new WhisperWorker(env.BRIDGE_STT_PYTHON, fileURLToPath(new URL('../stt/stt_worker.py', import.meta.url)), {
@@ -267,8 +274,15 @@ if (publicEdition) {
   })
   tunnel.start()
 }
+// The demo ends by itself: nothing is served after DEMO_UNTIL, also after a container restart.
+const demoUntil = demo ? Date.parse(need('DEMO_UNTIL')) : 0
+if (demo && !(demoUntil > Date.now())) {
+  console.error('the demo is over (DEMO_UNTIL)')
+  await new Promise(() => setInterval(() => {}, 3600_000))
+}
 const server = createBridgeServer({
   registry, token, corsOrigin: env.BRIDGE_CORS_ORIGIN,
+  ...(demo ? { pairing: new DemoPairing(need('DEMO_CODE'), demoUntil) } : {}),
   devices,
   adminSocketOnly: publicEdition,
   bridgeId,
@@ -279,7 +293,7 @@ const server = createBridgeServer({
   ...(pcs ? { pcs } : {}),
   pcName: herePcName,
   // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
-  ...(env.BRIDGE_EDITORS !== '0' ? { editors: new EditorHub() } : {}),
+  ...(env.BRIDGE_EDITORS !== '0' && !demo ? { editors: new EditorHub() } : {}),
   ...(agents ? { agents } : {}),
   ...(env.BRIDGE_CONTINUITY === '1' ? { memory: () => memorySnapshot() } : {}),
 })
@@ -309,6 +323,8 @@ if (adminSocket) {
     console.log(`admin socket unix:${adminSocket}`)
   })
 }
+// The demo starts fresh every day (exit 0, the container restarts it) and at its end.
+if (demo) setTimeout(() => process.exit(0), Math.min(24 * 3600_000, demoUntil - Date.now()))
 // Open SSE streams would hold server.close() forever; drop them and let the unix socket unlink.
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, () => {

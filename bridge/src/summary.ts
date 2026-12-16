@@ -2,6 +2,7 @@
 // Measured in the EvenHub simulator: ~64 Latin columns (Hangul counts 2) and 8 body lines under
 // the plugin's status line, so the summary is a fixed shape: status, headline, files, tests, diff.
 
+import { T } from './lang.ts'
 import type { BridgeEvent, TestCounts, TurnFacts } from './types.ts'
 
 export const SCREEN_COLS = 64
@@ -103,7 +104,7 @@ export function summarize(turnId: string, prompt: string, events: BridgeEvent[])
   const tests = given.tests ?? inferred.tests ?? parseTestCounts(text) ?? null
   const diff = (given.diff ?? []).slice(0, MAX_DIFF_LINES)
   const head = headlineLines(text)
-  const headline = head.join(' ') || (status === 'running' ? '진행 중…' : '(응답 없음)')
+  const headline = head.join(' ') || (status === 'running' ? T('진행 중…', 'Working…') : T('(응답 없음)', '(no reply)'))
 
   const mark = { running: '…', completed: 'OK', failed: 'FAIL', cancelled: 'STOP' }[status]
   const lines: string[] = [clip(`[${mark}] ${prompt}`)]

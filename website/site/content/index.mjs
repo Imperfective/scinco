@@ -4,8 +4,8 @@ import en from './en.mjs'
 import ja from './ja.mjs'
 import zh from './zh.mjs'
 
-// Has the multi-PC list (PC → bot → session) shipped in the public build? false = the pages mark it as coming.
-export const MULTI_PC_SHIPPED = false
+// The multi-PC list (PC → bot → session) shipped in 0.8.9. false = the pages mark it as coming.
+export const MULTI_PC_SHIPPED = true
 
 // The README's "Supported tools" table. status: now | beta | later
 export const TOOLS = [

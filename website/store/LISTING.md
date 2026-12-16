@@ -1,6 +1,7 @@
-# Even Hub store listing: Scinco (prepared, not submitted)
+# Even Hub store listing: Scinco (final build 0.8.10 on Beta, not submitted)
 
-Project **Scinco**, package `dev.scinco.glasses`, hub.evenrealities.com. Field limits and review rules:
+Project **Scinco**, package `dev.scinco.glasses`, hub.evenrealities.com. Name, tagline and
+description are set with `evenhub update`; the rest is done in the portal (below). Field limits and review rules:
 [CLI › Apps](https://hub.evenrealities.com/docs/cli/apps), [App submission](https://hub.evenrealities.com/docs/ship/app-submission).
 
 ## What to paste
@@ -11,7 +12,7 @@ Project **Scinco**, package `dev.scinco.glasses`, hub.evenrealities.com. Field l
 | Tagline (≤ 50), English | `Your AI coding agents, on your glasses` |
 | Tagline (≤ 50), Korean | `내 PC의 AI 코딩 에이전트를 안경에서` |
 | Description (≤ 2000) | `description.en.txt` and `description.ko.txt`. If the portal has one field only: English, a blank line, then Korean (together under 2000) |
-| Screenshots | `screenshots/en/01…05.png`, `screenshots/ko/01…05.png`, in that order |
+| Screenshots | `screenshots/en/01…06.png`, `screenshots/ko/01…06.png`, in that order (06 = the PC list) |
 | Icon | `images/evenhub/scinco-icon-24.png` (repository root), 24×24; the background layer is drawn in the portal |
 | Privacy policy | https://scinco.dev/en/privacy (Korean: https://scinco.dev/privacy) |
 | Terms | https://scinco.dev/en/terms (Korean: https://scinco.dev/terms) |
@@ -20,7 +21,8 @@ Project **Scinco**, package `dev.scinco.glasses`, hub.evenrealities.com. Field l
 
 The Even Hub docs give no pixel size for screenshots, only "capture them via the simulator's screenshot function".
 Ours are the simulator's captures at the display's own 576×288, with made-up content. Take them again when the screens
-or the version change: `PY=python-with-Pillow scripts/store-shots.sh`.
+or the version change: `PY=python-with-Pillow scripts/store-shots.sh`
+(01 to 05). 06 is the PC list of the same app: English from the demo PC, Korean from `scripts/pcs-shots.sh` (pcs-2-list).
 
 ## Permissions
 
@@ -47,30 +49,32 @@ or the version change: `PY=python-with-Pillow scripts/store-shots.sh`.
 
 ## Note to the reviewer
 
-> Scinco needs a PC running our open-source bridge, so please use the review PC below. In the app on the phone, enter
-> the PC address and the 6-digit code; after that everything works from the glasses, also with the phone locked.
-> PC address: `<address>`. Code: write to hello@scinco.dev and we send a fresh one (a code is valid for 5 minutes).
+> Scinco needs a PC running our open-source bridge. Please use our demo PC: in the app on the phone, enter the PC address
+> and the 6-digit code. After that everything works from the glasses, also with the phone locked. The content is made up
+> and nothing real runs, so please press everything. What to try:
+> https://github.com/Imperfective/scinco/blob/main/website/store/REVIEWER.md
+> PC address: `<address>` · Code: `<code>` · works until `<date>` · questions: hello@scinco.dev
 
-The review PC should be a separate bridge with made-up data, never someone's real one: `cd bridge && npm run demo`
-(`BRIDGE_ADAPTER=fake`) behind its own tunnel, kept on during the review. It is not set up yet.
+`deploy/demo/demo.sh note` prints the three values. They go into the portal only, never into this repository. Extend the
+demo before it ends while the review is open: `deploy/demo/demo.sh start 14`.
 
 ## What the owner clicks
 
-Before submitting:
+Before submitting, on the glasses with the Beta build: lock the phone for 5 minutes and check the app still answers;
+double-tap on the first screen and check the system exit dialog; then open Conversate.
 
-1. Decide the name. `dev.scinco.glasses` is permanent once published, and "Scinco" must be cleared as a trademark.
-2. Read `privacy.*.md` and `terms.*.md`, which are live at the addresses above.
-3. Set up the review PC (above) and choose how the reviewer gets a code.
-4. On the glasses, with the Beta build: lock the phone for 5 minutes and check the app still answers; double-tap on the
-   first screen and check the system exit dialog; then open Conversate.
+In hub.evenrealities.com → **Scinco** → **Edit listing**:
 
-In hub.evenrealities.com → **Scinco**:
+1. **Requires the user's own backend**: change to **Yes**.
+2. **Privacy policy** https://scinco.dev/en/privacy and **Terms** https://scinco.dev/en/terms.
+3. **Screenshots**: upload `screenshots/en/01…06.png` (and `ko/` if the portal takes a second language).
+4. **Permissions**, account, API key and domain answers: from the tables above.
+5. **Developer, contact**: Imperfective, hello@scinco.dev, https://scinco.dev.
+6. **Note to the reviewer**: the text above with the values of `deploy/demo/demo.sh note`.
+7. Check the name, tagline, description and icon, which are already set. Save.
 
-1. **Builds** → upload the final `.ehpk` → paste the changelog → **Add build**.
-2. Click its **Private** tag → **Beta** → **Promote to Beta**. Do the glasses checks with this build.
-3. **Edit listing**: paste name, tagline, description, permissions, developer information, privacy policy; add the
-   screenshots; set the icon and its background. Save.
-4. Click the build's tag → **Public** → **Submit this build for review?** → **Confirm**. This is the submission.
-   Confirm stays grey while a listing field is missing.
-5. The decision comes by email from noreply@evenrealities.com; the result itself is in the portal. A published version
-   cannot be rolled back, only replaced by a higher one.
+Then **Builds** → 0.8.10 → its **Beta** tag → **Public** → **Submit this build for review?** → **Confirm**. This is the
+submission. Confirm stays grey while a listing field is missing. Paste the changelog above if the portal asks for one.
+
+`dev.scinco.glasses` is permanent once published. The decision comes by email from noreply@evenrealities.com; the result
+itself is in the portal. A published version cannot be rolled back, only replaced by a higher one.

@@ -232,8 +232,10 @@ Scinco 는 무료입니다. 연결, 봇, 세션, 승인, 음성, 알림이 모�
 A server, a MacBook, a PC at home, a machine you reach over SSH: Scinco’s goal is to show and drive the Orca on all of
 them from one pair of glasses.
 
-- **PC → bot → session** (coming): one list of every PC, with the one that needs you on top. Today you install the
-  bridge on each PC and connect to one at a time.
+- **PC → bot → session** (0.8.9): one list of every PC, with the one that needs you on top. A PC that is off shows
+  **off** and its last known state.
+- **Two ways to add a PC**: `scripts/add-pc.sh`, run once on that PC, puts it on a hub (that PC only needs Orca); or
+  install the bridge there too and add it on the phone with its address and 6-digit code.
 - **History that outlives the PC**: bots, sessions and conversations are encrypted and kept in a private repository on
   your own GitHub (`scinco memory connect`). On a new PC, `scinco restore` brings them back.
 

@@ -1,0 +1,6 @@
+*
+!bridge/package.json
+!bridge/src
+!bridge/stt
+!bridge/web
+!deploy/demo/start.sh

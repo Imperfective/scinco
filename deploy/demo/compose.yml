@@ -1,0 +1,53 @@
+# The reviewer demo (website/store/REVIEWER.md). Run it with deploy/demo/demo.sh, not by hand.
+# No host folder but the speech model (read-only), no host port, no Docker socket, no capabilities, its own network.
+name: scinco-demo
+x-locked: &locked
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [demo]
+  logging: { driver: json-file, options: { max-size: 5m, max-file: "2" } }
+services:
+  bridge:
+    <<: *locked
+    build: { context: ../.., dockerfile: deploy/demo/Dockerfile }
+    image: scinco-demo
+    init: true
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 128
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    volumes: ["state:/state", "${DEMO_MODEL_DIR:?}:/models:ro"]
+    environment:
+      BRIDGE_ADAPTER: demo
+      BRIDGE_PUBLIC: "1"
+      BRIDGE_HOST: 0.0.0.0 # inside the container; only the tunnel container can reach it
+      BRIDGE_PORT: "8790"
+      BRIDGE_STATE_DIR: /state
+      BRIDGE_STATE_FILE: /state/turns.json
+      BRIDGE_TRASH_DIR: /tmp/trash
+      BRIDGE_LANG: en
+      BRIDGE_PC_NAME: Demo PC
+      BOT_NAME: Scinco
+      BOT_PURPOSE: Default bot · coding requests and sessions
+      RELAY_URL: https://relay.scinco.dev
+      TUNNEL_METRICS: tunnel:20249
+      BRIDGE_STT_PYTHON: /stt/bin/python
+      BRIDGE_STT_MODEL: small
+      BRIDGE_STT_MODEL_DIR: /models
+      STT_LANGUAGE: en
+      HF_HUB_OFFLINE: "1"
+      HOME: /tmp
+      DEMO_CODE: ${DEMO_CODE:?}
+      DEMO_UNTIL: ${DEMO_UNTIL:?}
+  tunnel:
+    <<: *locked
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://bridge:8790 --metrics 0.0.0.0:20249
+    mem_limit: 128m
+    pids_limit: 64
+volumes:
+  state:
+networks:
+  demo:

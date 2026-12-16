@@ -3,6 +3,8 @@ Scinco puts the AI coding agents on your own PC on your Even Realities G2 glasse
 - Talk: hold, or say "Hey Scinco". Your words appear as you speak; check, then send.
 - Pick: when an agent asks, tap a numbered button. Push, deploy and delete need a second tap.
 - Watch: every session at a glance. ● needs answer ○ working ■ done.
+- Read: open a long answer and scroll through all of it.
+- Every PC in one list: PC, then bot, then session. The PC that needs you comes first.
 - Several bots: each has its own folder and rules.
 
 YOU NEED YOUR OWN PC

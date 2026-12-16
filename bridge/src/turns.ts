@@ -2,7 +2,7 @@
 // and the approval policy sitting between the adapter and the glasses.
 
 import { answerFor, parseQuestion, type ConfirmRequest } from './confirm.ts'
-import { W } from './lang.ts'
+import { T, W } from './lang.ts'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { classify } from './policy.ts'
@@ -348,7 +348,7 @@ export class TurnManager {
     if (!turn || turn.ask) return { turnId: this.startTurn(text), steered: false }
     if (!this.opts.adapter.steer) throw new HttpError(409, `turn ${turn.id} is still running`)
     await this.opts.adapter.steer(turn.id, text)
-    this.record(turn, { type: 'tool', name: '지시 전달', detail: text })
+    this.record(turn, { type: 'tool', name: T('지시 전달', 'Instruction'), detail: text })
     return { turnId: turn.id, steered: true }
   }
 
@@ -521,7 +521,7 @@ export class TurnManager {
     // The button test has its own card; the Glass row keeps showing Glass's own last turn.
     const turn = this.turns.findLast((t) => !t.test)
     const base = { id: 'main', name: this.bot, main: true as const }
-    if (!turn) return { ...base, state: 'done', summary: '길게 눌러 말을 걸어 보세요' }
+    if (!turn) return { ...base, state: 'done', summary: T('길게 눌러 말을 걸어 보세요', 'Hold and talk to me') }
     const line = (s: string) => s.replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim()
     if (!turn.closed) {
       const ask = turn.events.findLast((e) => e.type === 'approval_request' && turn.pending.has((e as { id: string }).id))
