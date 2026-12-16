@@ -8,7 +8,8 @@ import { bot073Screens as s } from '../src/fixtures.ts'
 
 const head = (u: Ui) => render(u).boxes[0].text
 const foot = (u: Ui) => render(u).boxes[1].text
-const labels = (u: Ui) => buttons(u).map((b) => b.label)
+// 0.8.2: the right column only (the numbered work items are drawn on the left).
+const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
 const shown = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('btn')).map((b) => b.text)
 
@@ -22,13 +23,14 @@ test('bot screen: the latest conversation on the left, the four bot buttons in o
   assert.deepEqual(shown(u), ['▶ 직접 말하기', '작업 현황', '전체 보기', '봇 끄기'], 'four buttons on the glasses, the first focused')
   // A long reply: the rest is paged in the full view (대화 넘겨보기 below the four).
   assert.ok(fullPages(u) > 1)
-  assert.equal(labels(u)[4], `대화 넘겨보기 (${fullPages(u)}쪽)`)
+  assert.equal(labels(u)[4], '확인 필요 (1)', '0.8.2: one item waits on the owner')
+  assert.equal(labels(u)[5], `대화 넘겨보기 (${fullPages(u)}쪽)`)
   assert.match(head(s['bot3-6-page2']), new RegExp(`^◁ Glass  전체 보기 2/${fullPages(u)}`))
   assert.match(foot(s['bot3-6-page2']), /▲▼ 페이지/)
   // While the bot works: the same four, then 작업 멈추기.
   const w = s['bot3-5-working']
   assert.match(head(w), /^○ Glass  작업 중/)
-  assert.deepEqual(labels(w).slice(0, 5), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '작업 멈추기'])
+  assert.deepEqual(labels(w).slice(0, 6), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
   // 전체 보기 = the bot's session list, with the session it just started.
   assert.match(head(s['bot3-7-sessions']), /^◁ Glass  세션 3/)
 })

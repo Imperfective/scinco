@@ -9,7 +9,8 @@ const s = botScreens
 const head = (u: Ui) => render(u).boxes[0].text
 const foot = (u: Ui) => render(u).boxes[1].text
 const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('bot')).map((b) => b.text)
-const labels = (u: Ui) => buttons(u).map((b) => b.label)
+// 0.8.2: the right column only (the numbered work items are drawn on the left).
+const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
 const texts = (u: Ui) => render(u).boxes.map((b) => b.text).join('\n')
 
@@ -55,7 +56,7 @@ test('another bot\'s Level 1: its name, its model with the version, its sessions
   assert.match(texts(off).replace(/\n/g, ' '), /같은 이름으로 만들면 돌아와요/)
   const res = { ...off, screen: 'result' as const, focus: 0 }
   assert.match(head(res), /^■ Research  완료 +Sonnet 5\.5$/, 'the current model with its version in the header')
-  assert.deepEqual(labels(res), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '대화 넘겨보기', '모델·노력', '봇 삭제'])
+  assert.deepEqual(labels(res), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '확인 필요 (1)', '대화 넘겨보기', '모델·노력', '봇 삭제'])
   assert.match(head(s['bots-12-model']), /모델·노력 +Sonnet 5\.5 · high$/)
   assert.deepEqual(labels(s['bots-12-model']).slice(0, 4), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5'])
   assert.match(head(s['bots-7-made']), /^■ 문서 정리  완료 +Opus 5\.5$/)

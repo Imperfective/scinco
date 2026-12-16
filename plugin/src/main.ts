@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, askItems, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -555,8 +555,16 @@ async function refreshSessions(): Promise<void> {
   if (mainAsks && !ui.approval) await syncMain().catch(() => {})
   const list = r.sessions.map((s) => (s.main ? mainRow(s) : s))
   const focused = homeItems(ui)[ui.listFocus]?.id
+  // 0.8.2: the bot screen's numbered items move as sessions change: keep the cursor on the same one.
+  const onButton = ['result', 'convo', 'asks'].includes(ui.screen) ? buttons(ui)[ui.focus]?.action : undefined
   ui.sessions = sortSessions(list.length || isGroup(ui) ? list : [mainRow(mainStub())])
   ui.listFocus = Math.max(0, homeItems(ui).findIndex((s) => s.id === focused))
+  if (onButton) {
+    const now = buttons(ui)
+    const i = now.findIndex((b) => b.action === onButton)
+    ui.focus = i >= 0 ? i : Math.min(ui.focus, Math.max(0, now.length - 1))
+    if (ui.screen === 'asks' && !askItems(ui).length) ui.screen = 'result'
+  }
   if (ui.session) {
     const now = ui.sessions.find((s) => s.id === ui.session!.id)
     if (now) ui.session = now
@@ -964,6 +972,18 @@ async function openStatus(): Promise<void> {
     ui.status = { lines: [tr('정리하지 못했어요: {0}', errText(err))], counts: { answer: 0, working: 0, done: 0 }, at: Date.now() }
   }
   if (ui.screen === 'status') draw()
+}
+
+/**
+ * 0.8.2: a numbered work item (bot screen list, "확인 필요"): the bot's own question opens the bot
+ * conversation with its numbered option buttons; a session opens its content (and its options).
+ */
+function openItem(id: string): Promise<void> | void {
+  const s = ui.sessions.find((x) => x.id === id)
+  if (!s) return draw()
+  if (s.main) return toBot()
+  ui.listFocus = Math.max(0, homeItems(ui).findIndex((x) => x.id === s.id))
+  return open(s)
 }
 
 /** Level 3: one session's content and actions. */
@@ -1521,6 +1541,21 @@ async function act(action: string): Promise<void> {
     return answer(a?.options?.[Number(action.slice(4))], 'once')
   }
   if (action.startsWith('hist:')) return history(action.slice(5))
+  if (action.startsWith('item:')) return openItem(action.slice(5))
+  if (action.startsWith('sopt:')) {
+    // 0.8.2: a numbered option of a worker's question, sent to it as a direct instruction.
+    const s = ui.session
+    const opts = sessionOptions(s)
+    const i = Number(action.slice(5))
+    const b = buttons(ui)[ui.focus]
+    if (b?.arm && b.action === action && !ui.armed) {
+      ui.armed = true
+      return draw()
+    }
+    ui.armed = false
+    if (!s || !opts[i]) return
+    return sendText(`${i + 1}. ${opts[i]}`, s, 'direct')
+  }
   if (action.startsWith('devoff:')) {
     const d = ui.devices?.find((x) => x.id === action.slice(7))
     if (!d) return
@@ -1614,6 +1649,12 @@ async function act(action: string): Promise<void> {
     }
     case 'status':
       return openStatus()
+    case 'asks':
+      // 0.8.2 "확인 필요 (n)": only the items waiting on the owner, numbered as on the bot screen.
+      ui.screen = 'asks'
+      ui.focus = 0
+      ui.armed = false
+      return draw()
     case 'offask':
       // "봇 끄기" (0.7.3): a "확인 필요" screen first, "그대로 두기" focused.
       ui.offCount = liveSessions(ui).filter((s) => s.canStop !== false).length
@@ -1861,6 +1902,7 @@ async function onGesture(g: Gesture): Promise<void> {
     case 'convo':
     case 'result':
     case 'status':
+    case 'asks':
     case 'botoff':
     case 'stop':
     case 'session':
@@ -1873,7 +1915,7 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'double') {
         if (ui.screen === 'stop') return act('resume')
         if (ui.screen === 'botoff') return act('offcancel')
-        if (ui.screen === 'status') return toBot()
+        if (ui.screen === 'status' || ui.screen === 'asks') return toBot()
         if (ui.screen === 'session') return toList(ui.session?.id)
         if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
         // Level 1: double tap goes up to the bot list, or to what the banner points at (another
@@ -1983,7 +2025,7 @@ async function connect(): Promise<void> {
     void loadSettings()
     void refreshMemory(true)
     if (ui.screen === 'bots') draw()
-    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'botoff'].includes(ui.screen)) ui.screen = 'result'
+    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
       ui.session = mainSession()
       ui.screen = ui.approval || ui.active ? 'convo' : 'result'

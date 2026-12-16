@@ -33,6 +33,10 @@
   #botbar { padding: 6px 14px; border-bottom: 1px solid #243024; display: flex; gap: 6px; flex-wrap: wrap; }
   #botbar button { padding: 7px 12px; font-size: 14px; }
   #botbar button.kill { background: #7a3030; }
+  #botbar button.asks { background: #8a6a1f; }
+  #items { max-height: 34vh; overflow-y: auto; padding: 4px 14px 6px; border-bottom: 1px solid #243024; }
+  #items button, #botpanel button.item { display: block; width: 100%; text-align: left; margin: 4px 0 0; padding: 6px 10px; font-size: 14px; background: #121612; border: 1px solid #2c3a2c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #items button.answer, #botpanel button.item { border-color: #8a6a1f; }
   #botpanel { margin: 8px 14px; padding: 10px; border: 1px solid #243024; border-radius: 10px; background: #0b0f0b; white-space: pre-wrap; }
   #botpanel.confirm { border-color: #6a5a2b; }
   #botpanel b { display: block; margin-bottom: 6px; }
@@ -100,7 +104,8 @@
 <div id="devices" hidden></div>
 <div id="botdel" hidden></div>
 <div id="nav" hidden></div>
-<div id="botbar" hidden><button id="bb-talk">직접 말하기</button><button class="alt" id="bb-status">작업 현황 정리</button><button class="alt" id="bb-all">전체 보기</button><button class="kill" id="bb-off">봇 끄기</button></div>
+<div id="botbar" hidden><button id="bb-talk">직접 말하기</button><button class="alt" id="bb-status">작업 현황 정리</button><button class="alt" id="bb-all">전체 보기</button><button class="kill" id="bb-off">봇 끄기</button><button class="asks" id="bb-asks" hidden>확인 필요</button></div>
+<div id="items" hidden></div>
 <div id="botpanel" hidden></div>
 <div id="settings" hidden></div>
 <div id="where" hidden></div>
@@ -377,6 +382,50 @@ let killArmed = null
 let closeAllArmed = false
 let lastSessions = []
 const workers = () => lastSessions.filter((s) => !s.main && !s.test)
+// 0.8.2: the bot's work items as "#1 …" (needs answer first: the bot's own question, then sessions;
+// then working, then done; newest first inside each). "확인 필요 (n)" = the needs-answer ones, same numbers.
+const RANK = { answer: 0, working: 1, done: 2 }
+const workItems = () => lastSessions.filter((s) => !s.test && (!s.main || s.state === 'answer' || pendingAsk))
+  .map((s) => (s.main && pendingAsk ? { ...s, state: 'answer' } : s))
+  .sort((a, b) => RANK[a.state] - RANK[b.state] || Number(!!b.main) - Number(!!a.main) || (b.updatedAt || 0) - (a.updatedAt || 0))
+const askItems = () => workItems().filter((s) => s.state === 'answer')
+const itemText = (s, i) => ICON[s.state] + ' #' + (i + 1) + ' ' + (s.main ? botLabel : s.name) + (s.summary ? ' — ' + s.summary.replace(/\s+/g, ' ') : '')
+function openItem(s) {
+  closePanel()
+  if (!s.main) return go('session', s.id)
+  go('bot')
+  // The bot's own question: its numbered option buttons in the conversation.
+  if (pendingAsk) pendingAsk.box.scrollIntoView({ block: 'center' })
+}
+function renderItems(show) {
+  const box = $('items'); box.replaceChildren()
+  const list = show ? workItems() : []
+  box.hidden = !list.length
+  list.forEach((s, i) => {
+    const b = document.createElement('button'); b.className = s.state; b.textContent = itemText(s, i); b.title = s.summary || ''
+    b.onclick = () => openItem(s); box.appendChild(b)
+  })
+  const n = show ? askItems().length : 0
+  $('bb-asks').hidden = !n; $('bb-asks').textContent = '확인 필요 (' + n + ')'
+}
+/** Numbered options at the end of a worker's question ("1. 진행" / "- 보류" under a "?" line). */
+function sessionChoices(s) {
+  if (!s || s.state !== 'answer' || !s.dispatchId) return { options: [] }
+  const lines = (s.text || s.summary || '').split('\n').map((l) => l.trim())
+  while (lines.length && !lines[lines.length - 1]) lines.pop()
+  const out = []; let bullets = false; let i = lines.length - 1
+  for (; i >= 0; i--) {
+    const m = /^(?:[-*]\s*)?\(?(\d{1,2})[.)]\s+(.+)$/.exec(lines[i]); const d = m ? null : /^[-*•]\s+(.+)$/.exec(lines[i])
+    if (!m && !d) break
+    if (d) bullets = true
+    out.unshift((m ? m[2] : d[1]).replace(/[*`]/g, '').trim())
+    if (m && Number(m[1]) === 1) { i--; break }
+  }
+  if (bullets && !/[?？]\s*$/.test(lines[i] || '')) return { options: [] }
+  if (out.length < 2 || out.length > 6) return { options: [] }
+  const rec = out.findIndex((o) => /\((추천|recommended)\)/i.test(o))
+  return { options: out.map((o) => o.replace(/\s*\((추천|recommended)\)\s*/i, ' ').trim()), recommended: rec >= 0 ? rec : undefined }
+}
 const live = () => workers().filter((s) => s.state !== 'done')
 const past = () => workers().filter((s) => s.state === 'done').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
 function sessionsLabel() {
@@ -407,6 +456,7 @@ function render() {
   const barHere = group ? level === 'sessions' : level === 'bot'
   $('botbar').hidden = !barHere
   if (!barHere) closePanel()
+  renderItems(barHere && !group) // a group's bar sits above its session list already
   $('bb-all').textContent = '전체 보기 · ' + sessionsLabel()
   $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
   // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
@@ -473,6 +523,24 @@ function renderSession(s) {
   let acts = $('sacts')
   if (!acts) { acts = document.createElement('div'); acts.id = 'sacts'; $('session').appendChild(acts) }
   acts.replaceChildren()
+  // 0.8.2: a worker's question with numbered options: numbered buttons, sent to it directly.
+  const c = sessionChoices(s)
+  const danger = DANGER.test(s.summary || '')
+  c.options.forEach((o, i) => {
+    const label = (i + 1) + '  ' + o + (i === c.recommended ? '  (추천)' : '')
+    const b = document.createElement('button'); b.className = 'opt' + (i === c.recommended ? ' rec' : ''); b.textContent = label
+    b.style.display = 'block'
+    b.onclick = async () => {
+      if (danger && !SAFE.test(o) && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = label + '  · 한 번 더 눌러 확인'; return }
+      b.disabled = true
+      try {
+        const r = await api('POST', '/sessions/direct', { id: s.id, text: (i + 1) + '. ' + o })
+        msg(s.name + ': ' + (i + 1) + '번 보냈어요' + (r.via === 'glass' ? ' (' + botLabel + ' 를 거쳐)' : ''))
+        setTimeout(loadSessions, 1500)
+      } catch (e) { b.disabled = false; if (e.message !== '401') msg('보내기 실패: ' + e.message) }
+    }
+    acts.appendChild(b)
+  })
   const isLive = s.state !== 'done'
   if (isLive && !s.canStop) return
   const word = isLive ? '끄기' : '닫기'
@@ -655,6 +723,15 @@ $('bb-status').onclick = async () => {
   panel(botLabel + ' 작업 현황', '정리하는 중…')
   try { const r = await api('GET', '/bots/status?bot=' + encodeURIComponent(bot)); panel(botLabel + ' 작업 현황', r.lines.join('\n')) }
   catch (e) { if (e.message !== '401') panel(botLabel + ' 작업 현황', '정리하지 못했어요: ' + e.message) }
+}
+$('bb-asks').onclick = () => {
+  const list = askItems()
+  const p = panel('확인 필요 (' + list.length + ')', list.length ? '답이나 승인을 기다리는 것만, 같은 번호로' : '확인할 것이 없어요', 'confirm')
+  const all = workItems()
+  for (const s of list) {
+    const b = document.createElement('button'); b.className = 'item'; b.textContent = itemText(s, all.indexOf(s)); b.onclick = () => openItem(s); p.appendChild(b)
+  }
+  const x = document.createElement('button'); x.className = 'alt'; x.textContent = '닫기'; x.onclick = closePanel; p.appendChild(x)
 }
 $('bb-off').onclick = () => {
   const b = bots.find((x) => x.id === bot) || {}

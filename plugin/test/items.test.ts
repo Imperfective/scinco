@@ -1,0 +1,56 @@
+// 0.8.2: the bot screen lists the bot's work items as "#1 …" lines (● needs answer / ○ working /
+// ■ done; needs-answer first, newest first), scrollable, tap opens the session; "확인 필요 (n)"
+// lists only what waits on the owner, numbered the same way, hidden at 0.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { askItems, buttons, render, sessionOptions, workItems, type Session, type Ui } from '../src/screens.ts'
+import { orchScreens, itemScreens } from '../src/fixtures.ts'
+
+const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const foot = (u: Ui) => render(u).boxes[1].text
+const right = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('btn')).map((b) => b.text)
+
+test('bot screen: numbered items on the left, needs-answer first, the bot buttons on the right', () => {
+  const u = orchScreens['lv1-bot']
+  const items = workItems(u)
+  assert.deepEqual(items.map((s) => s.state), ['answer', 'working', 'done', 'done', 'done'])
+  const left = box(u, 'left').split('\n')
+  assert.match(left.find((l) => l.includes('#1'))!, /^● #1 결제 모듈 — /)
+  assert.match(left.find((l) => l.includes('#2'))!, /^○ #2 입력 검증/)
+  assert.deepEqual(right(u), ['▶ 직접 말하기', '작업 현황', '전체 보기', '봇 끄기'])
+  // ▼ past the buttons lands on #1 (▶ on the left), the right column keeps its window.
+  const i = buttons(u).findIndex((b) => b.action === 'item:w1')
+  const on = { ...u, focus: i }
+  assert.match(box(on, 'left'), /▶ ● #1 결제 모듈/)
+  assert.ok(right(on).every((t) => !t.startsWith('▶')))
+  assert.match(foot(on), /#1\/5 .*● 열기/)
+  // Scrolls: the last item is shown when focused.
+  const last = { ...u, focus: buttons(u).findIndex((b) => b.action === `item:${items.at(-1)!.id}`) }
+  assert.match(box(last, 'left'), /▶ ■ #5 /)
+})
+
+test('확인 필요 (n): only the items waiting on the owner, same numbers; hidden at 0', () => {
+  const u = orchScreens['lv1-bot']
+  assert.equal(buttons(u).filter((b) => b.action === 'asks')[0].label, '확인 필요 (1)')
+  const none: Ui = { ...u, sessions: u.sessions.map((s) => ({ ...s, state: s.state === 'answer' ? 'working' : s.state })) }
+  assert.ok(!buttons(none).some((b) => b.action === 'asks'), 'hidden when nothing waits')
+  const a = itemScreens['items-2-asks']
+  assert.equal(askItems(a).length, 2)
+  assert.match(render(a).boxes[0].text, /^● Glass  확인 필요 2/)
+  assert.deepEqual(buttons(a).map((b) => b.label), ['#1 Glass', '#2 결제 모듈', '돌아가기'])
+  assert.match(box(a, 'left'), /^● #1 Glass\n어느 브랜치에 머지할까요/)
+})
+
+test('a worker question with numbered options gets numbered choice buttons (risky ones need a second tap)', () => {
+  const s = itemScreens['items-3-session-options'].session!
+  assert.deepEqual(sessionOptions(s), ['3번', '5번', '없음'])
+  const b = buttons(itemScreens['items-3-session-options'])
+  assert.deepEqual(b.slice(0, 4).map((x) => [x.n, x.label]), [[1, '3번'], [2, '5번'], [3, '없음'], [undefined, '직접 지시']])
+  assert.match(box(itemScreens['items-3-session-options'], 'btn0'), /^▶ 1 3번 \(추천\)/)
+  const plain: Session = { ...s, text: '그냥 질문이에요?' }
+  assert.deepEqual(sessionOptions(plain), [])
+  assert.deepEqual(sessionOptions({ ...s, state: 'working' }), [])
+  const risky: Session = { ...s, summary: 'main 에 머지할까요?', text: 'main 에 머지할까요?\n1. 머지\n2. 보류' }
+  const u = { ...itemScreens['items-3-session-options'], session: risky, sessions: [risky] }
+  assert.deepEqual(buttons(u).slice(0, 2).map((x) => !!x.arm), [true, false])
+})

@@ -279,3 +279,19 @@ export const v074Screens: Record<string, Ui> = {
   'v4-6-group-sessions': { ...mac, listFocus: 0, version: '0.7.4' },
 }
 Object.assign(extraScreens, v074Screens)
+
+// 0.8.2: the bot screen's numbered work items, "확인 필요 (n)", a worker question with numbered options.
+const itemAsk = { id: 'q9', summary: '어느 브랜치에 머지할까요?', choices: ['once', 'deny'] as Array<'once' | 'deny'>, options: ['main', 'develop', '보류'], recommended: 2 }
+const itemSessions = sortSessions([
+  ...orchSessions.map((x) => (x.main ? { ...x, state: 'answer' as const, summary: itemAsk.summary } : x)),
+])
+const w1 = orchSessions.find((x) => x.id === 'w1')!
+export const itemScreens: Record<string, Ui> = {
+  'items-1-bot': { ...orch, settings, version: '0.8.2', focus: 0 },
+  'items-1b-focus': { ...orch, settings, version: '0.8.2', focus: 6 },
+  'items-2-asks': { ...orch, settings, version: '0.8.2', screen: 'asks', focus: 0, sessions: itemSessions },
+  'items-2b-asks-2': { ...orch, settings, version: '0.8.2', screen: 'asks', focus: 1, sessions: itemSessions },
+  'items-3-session-options': { ...orch, settings, version: '0.8.2', screen: 'session', session: w1, focus: 0 },
+  'items-4-group': { ...v074Screens['v4-2-group-blocked'], version: '0.8.2' },
+}
+Object.assign(extraScreens, itemScreens)

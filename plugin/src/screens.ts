@@ -38,7 +38,7 @@ export interface Session {
   kind?: 'new' | 'closeall'
 }
 
-export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history'
+export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -268,6 +268,8 @@ export interface Button {
   arm?: boolean
   /** Shorter label for the narrow right column. */
   short?: string
+  /** 0.8.2: a work item ("#1 …") drawn in the left list of the bot screen, not in the right column. */
+  left?: boolean
 }
 
 // Geometry.
@@ -443,6 +445,70 @@ export const BOT_BUTTONS: readonly Button[] = [
   { label: tr('봇 끄기'), action: 'offask' },
 ]
 
+// ── Work items (0.8.2): the bot's sessions as a numbered list "#1 …", like the status summary ──
+
+/**
+ * The bot's work items, numbered #1..n in this order: needs the owner (the bot's own question
+ * first), then working, then done; newest first inside each. The bot's own row only while it asks.
+ */
+export function workItems(ui: Ui): Session[] {
+  return sortSessions(ui.sessions.filter((s) => !s.kind && !s.test && (!s.main || s.state === 'answer')))
+}
+
+/** The items that need the owner (questions, approvals): #1..n, the same numbers as on the bot screen. */
+export function askItems(ui: Ui): Session[] {
+  return workItems(ui).filter((s) => s.state === 'answer')
+}
+
+/** "● #1 리서치 — 어느 쪽으로 할까요?": one line of the numbered list (icon, number, name, summary). */
+export function itemText(ui: Ui, s: Session, i: number): string {
+  const name = clean(s.main ? botName(ui) : s.name).replace(/\s+/g, ' ').trim()
+  const sum = clean(s.summary || '').replace(/\s+/g, ' ').trim()
+  return `${ICON[s.state]} #${i + 1} ${name}${sum ? ` — ${sum}` : ''}`
+}
+
+/** "확인 필요 (2)": only when something waits on the owner (hidden at 0). */
+function asksButton(ui: Ui): Button[] {
+  const n = askItems(ui).length
+  return n ? [{ label: tr('확인 필요 ({0})', n), action: 'asks' }] : []
+}
+
+/** The numbered items as focusable rows of the bot screen's left list. */
+function itemButtons(ui: Ui): Button[] {
+  return workItems(ui).map((s, i) => ({ label: itemText(ui, s, i), action: `item:${s.id}`, left: true }))
+}
+
+/**
+ * Numbered options at the end of a worker's question ("1. 진행" / "2) 보류"): the "확인 필요"
+ * choice buttons of a session that waits on the owner (sent to it as a direct instruction).
+ */
+export function sessionOptions(s?: Session): string[] {
+  return sessionChoices(s).options
+}
+
+/** The options and the recommended one ("(추천)") of a worker's question; bullets only right under a "?" line. */
+export function sessionChoices(s?: Session): { options: string[]; recommended?: number } {
+  const none = { options: [] }
+  if (!s || s.state !== 'answer' || !s.dispatchId) return none
+  const lines = (s.text || s.summary || '').split('\n').map((l) => l.trim())
+  while (lines.length && !lines.at(-1)) lines.pop()
+  const out: string[] = []
+  let bullets = false
+  let i = lines.length - 1
+  for (; i >= 0; i--) {
+    const m = /^(?:[-*]\s*)?\(?(\d{1,2})[.)]\s+(.+)$/.exec(lines[i])
+    const d = m ? null : /^[-*•]\s+(.+)$/.exec(lines[i])
+    if (!m && !d) break
+    if (d) bullets = true
+    out.unshift((m ? m[2] : d![1]).replace(/[*`]/g, '').trim())
+    if (m && Number(m[1]) === 1) { i--; break }
+  }
+  if (bullets && !/[?？]\s*$/.test(lines[i] ?? '')) return none
+  if (out.length < 2 || out.length > 6) return none
+  const rec = out.findIndex((o) => /\((추천|recommended)\)/i.test(o))
+  return { options: out.map((o) => o.replace(/\s*\((추천|recommended)\)\s*/i, ' ').trim()), ...(rec >= 0 ? { recommended: rec } : {}) }
+}
+
 /** "Opus 5.5 · v0.7.4": the bot screen header's right side (model when known, always the version). */
 export function headRight(ui: Ui): string {
   return [ui.settings && !isGroup(ui) ? modelText(ui.settings) : '', ui.version ? `v${ui.version}` : ''].filter(Boolean).join(' · ')
@@ -569,6 +635,7 @@ export function buttons(ui: Ui): Button[] {
       // 0.7.3: the bot screen while the bot works: the four bot buttons, then stop and the rest.
       return [
         ...BOT_BUTTONS,
+        ...asksButton(ui),
         ...(ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
         ...readMore(ui),
         ...related(ui),
@@ -576,17 +643,26 @@ export function buttons(ui: Ui): Button[] {
     }
     case 'result':
       // 0.7.4: a group (a bot elsewhere, e.g. on the Mac) gets the same four buttons; nothing else.
-      if (isGroup(ui)) return [...BOT_BUTTONS]
+      // 0.8.2: then "확인 필요 (n)" and the numbered work items (the left list, ▼ past the buttons).
+      if (isGroup(ui)) return [...BOT_BUTTONS, ...asksButton(ui), ...itemButtons(ui)]
       // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
-      // first), in this order; then the rest further down the column.
+      // first), in this order; 0.8.2: "확인 필요 (n)", the work items; then the rest further down.
       return [
         ...BOT_BUTTONS,
+        ...asksButton(ui),
+        ...itemButtons(ui),
         ...readMore(ui),
         ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
         ...related(ui),
         SETTINGS_BTN,
         // 0.7.1: delete for good (a warning screen first); never Glass.
         ...(ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
+      ]
+    case 'asks':
+      // 0.8.2 "확인 필요": only the items waiting on the owner, numbered as on the bot screen.
+      return [
+        ...askItems(ui).map((s, i) => ({ label: `#${i + 1} ${clean(s.main ? botName(ui) : s.name)}`, action: `item:${s.id}` })),
+        { label: tr('돌아가기'), action: 'back' },
       ]
     case 'status':
       return [
@@ -615,7 +691,11 @@ export function buttons(ui: Ui): Button[] {
     case 'session': {
       const s = ui.session
       const live = s && s.state !== 'done'
+      // 0.8.2: a worker's question with numbered options gets the numbered choice buttons first.
+      const c = sessionChoices(s)
+      const a = s ? { summary: s.summary, options: c.options } as Approval : undefined
       return [
+        ...c.options.map((o, i) => ({ label: o, action: `sopt:${i}`, n: i + 1, rec: i === c.recommended, arm: riskyOption(a!, o) })),
         ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
         // A group has no bot to ask.
         ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
@@ -925,10 +1005,15 @@ export function render(ui: Ui): Page {
   const label = (b: Button, focused: boolean) =>
     focused && ui.armed && b.n ? tr('{0} 한 번 더 누름', b.n) : choiceText(b)
   const addButtons = () => {
-    const list = buttons(ui)
-    const top = ui.focus < MAX_BUTTONS ? 0 : ui.focus - (MAX_BUTTONS - 1)
+    // Work items (0.8.2) are drawn on the left; the right column keeps the window of the last
+    // button above the focused item.
+    const all = buttons(ui)
+    const list = all.filter((b) => !b.left)
+    const at = all[ui.focus]
+    const rf = at && !at.left ? list.indexOf(at) : all.slice(0, ui.focus).filter((b) => !b.left).length - 1
+    const top = Math.max(0, rf < MAX_BUTTONS ? 0 : rf - (MAX_BUTTONS - 1))
     list.slice(top, top + MAX_BUTTONS).forEach((b, i) => {
-      const focused = top + i === ui.focus
+      const focused = !!at && !at.left && top + i === rf
       add({
         id: 10 + i, name: `btn${i}`, x: BTN.x, y: BTN.y + i * (BTN.h + BTN.gap), w: BTN.w, h: BTN.h,
         text: fit((focused ? '▶ ' : '') + clean(b.short ?? label(b, focused)), BTN_TEXT_W), color: focused ? BRIGHT : DIM, border: true,
@@ -977,6 +1062,21 @@ export function render(ui: Ui): Page {
   const addLeft = (lines: string[], y: number, color = BRIGHT) => {
     const max = Math.floor((258 - y) / 27)
     add({ id: 4, name: 'left', x: LEFT_X, y, w: LEFT_W, h: 258 - y, text: lines.slice(0, max).join('\n'), color })
+  }
+  /** 0.8.2: the numbered work items under `top` lines, scrolled so the focused one shows (▶). */
+  const addItems = (top: string[], y = 38): boolean => {
+    const all = buttons(ui)
+    const items = all.map((b, i) => ({ b, i })).filter((x) => x.b.left)
+    if (!items.length) return false
+    const room = Math.floor((258 - y) / 27) - top.length
+    const k = items.findIndex((x) => x.i === ui.focus)
+    const first = k < 0 ? 0 : Math.max(0, Math.min(k - room + 1, items.length - room))
+    const shown = items.slice(first, first + room).map((x) => fit((x.i === ui.focus ? '▶ ' : '') + x.b.label, LEFT_TEXT_W))
+    if (first + room < items.length && k < first + room - 1) shown[shown.length - 1] = fit(tr('  ▼ {0}개 더', items.length - first - room + 1), LEFT_TEXT_W)
+    addLeft([...top, ...shown], y)
+    addButtons()
+    hint = k >= 0 ? tr('#{0}/{1}  ▲▼ 이동  ● 열기  ●● 봇 목록', k + 1, items.length) : tr('▲▼ 이동 (▼ 끝: #목록)  ● 선택  ●● 봇 목록')
+    return true
   }
 
   switch (ui.screen) {
@@ -1067,7 +1167,8 @@ export function render(ui: Ui): Page {
       addLeft([...body, ...(meta.length ? ['', ...meta] : [])], 38)
       addButtons()
       const word = s.state === 'done' ? tr('세션 닫기') : tr('세션 끄기')
-      hint = ui.armed ? tr('● 한 번 더: {0}   다른 동작: 취소', word) : tr('▲▼ 이동  ● 선택  ●● 세션 목록  길게: 직접 지시')
+      const opt = buttons(ui)[ui.focus]?.n
+      hint = ui.armed ? (opt ? tr('● 한 번 더: {0}번 보내기   다른 동작: 취소', opt) : tr('● 한 번 더: {0}   다른 동작: 취소', word)) : tr('▲▼ 이동  ● 선택  ●● 세션 목록  길게: 직접 지시')
       break
     }
     case 'botdel': {
@@ -1251,6 +1352,7 @@ export function render(ui: Ui): Page {
         const asks = live.filter((x) => x.state === 'answer').length
         head = header(`${asks ? '●' : live.length ? '○' : '■'} ${bot}  ${asks ? tr('답변 필요') : live.length ? tr('작업 중') : tr('쉬는 중')}`, headRight(ui))
         const blocked = groupBlocked(ui)
+        if (addItems([fit(clean(card?.purpose || tr('다른 곳에서 띄운 세션')), LEFT_TEXT_W), ...wrap(blocked ? tr('말하기 불가: {0}', blocked) : tr('직접 말하면 그 봇에게 질문으로 가요'), LEFT_TEXT_W).slice(0, 2)])) break
         const reach = blocked ? wrap(tr('말하기 불가: {0}', blocked), LEFT_TEXT_W).slice(0, 3) : wrap(tr('직접 말하면 그 봇에게 질문으로 가요'), LEFT_TEXT_W)
         const lines = [
           fit(clean(card?.purpose || tr('다른 곳에서 띄운 세션')), LEFT_TEXT_W),
@@ -1266,6 +1368,7 @@ export function render(ui: Ui): Page {
       }
       if (!ui.done) {
         head = header(tr('■ {0}  봇', name), headRight(ui))
+        if (addItems([])) break
         addLeft([...wrap(tr('{0} 에게 직접 말하세요. {1} 가 답하거나, 세션을 이어 맡기거나 새로 띄워요.', bot, bot), LEFT_TEXT_W), '', ...wrap(tr('세션은 "전체 보기", 요약은 "작업 현황 정리"'), LEFT_TEXT_W)], 38, DIM)
         addButtons()
         hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
@@ -1277,9 +1380,26 @@ export function render(ui: Ui): Page {
       head = header(`${st === 'failed' ? '●' : '■'} ${name}  ${DONE_TITLE[st]}`, headRight(ui))
       const bubble = addBubble(d.prompt)
       const y = bubble ? 82 : 38
+      // 0.8.2: with work items, the latest answer gets two lines ("대화 넘겨보기" pages it), the numbered list below.
+      if (workItems(ui).length && addItems(resultLines({ ...d, changedFiles: undefined, tests: undefined }, 2), y)) break
       addLeft(resultLines(d, Math.floor((258 - y) / 27)), y)
       hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
       addButtons()
+      break
+    }
+    case 'asks': {
+      // 0.8.2 "확인 필요": the items waiting on the owner, numbered as on the bot screen.
+      const list = askItems(ui)
+      const s = list[ui.focus]
+      head = header(tr('● {0}  확인 필요 {1}', bot, list.length), '')
+      addLeft(s ? [
+        fit(`● #${ui.focus + 1} ${clean(s.main ? bot : s.name)}`, LEFT_TEXT_W),
+        ...wrap(clean(s.summary || tr('답변 기다림')).replace(/\s+/g, ' '), LEFT_TEXT_W).slice(0, 4),
+        '',
+        ...wrap(s.main || sessionOptions(s).length ? tr('● 열면 질문과 번호 선택지가 나와요') : tr('● 열어서 직접 지시로 답해요'), LEFT_TEXT_W),
+      ] : [tr('확인할 것이 없어요')], 38, s ? BRIGHT : DIM)
+      addButtons()
+      hint = tr('▲▼ 이동  ● 열기  ●● 뒤로')
       break
     }
     case 'status': {

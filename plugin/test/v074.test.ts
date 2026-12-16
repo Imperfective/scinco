@@ -7,7 +7,8 @@ import { v074Screens as s } from '../src/fixtures.ts'
 
 const head = (u: Ui) => render(u).boxes[0].text
 const foot = (u: Ui) => render(u).boxes[1].text
-const labels = (u: Ui) => buttons(u).map((b) => b.label)
+// 0.8.2: the right column only (the numbered work items are drawn on the left).
+const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
 
 test('the version shows on the bot screen header (with the model)', () => {
@@ -19,11 +20,12 @@ test('the version shows on the bot screen header (with the model)', () => {
 test('group bot screen: four buttons, why it cannot be reached, its newest session; sessions one tap away', () => {
   const g = s['v4-2-group-blocked']
   assert.match(head(g), /^● Even2 \(Mac\)  답변 필요 +v0\.7\.4$/)
-  assert.deepEqual(labels(g), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기'])
+  assert.deepEqual(labels(g), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '확인 필요 (1)'])
   const left = box(g, 'left').replace(/\n/g, ' ')
-  assert.match(left, /세션 3 · 답변 필요 1 · 지난 2/)
-  assert.match(left, /말하기 불가: .*연결돼 있지 않아요 \(꺼졌거나 반납됨\)/)
-  assert.match(left, /› Glassbot brand kit/)
+  // 0.8.2: its sessions as the numbered list (needs-answer first) under the reach line.
+  assert.match(left, /말하기 불가: .*연결돼 있지 않아요/)
+  assert.match(left, /● #1 Glassbot brand kit/)
+  assert.match(box({ ...g, sessions: [] }, 'left').replace(/\n/g, ' '), /세션 0 · 지난 0/)
   assert.match(groupBlocked(g)!, /연결돼 있지 않아요/)
   assert.match(foot(g), /●● 봇 목록/)
   const ok = s['v4-3-group-reachable']
