@@ -1,0 +1,234 @@
+// Entry point. All configuration is env (the bridge is a standalone dev service, not hermes).
+//
+//   BRIDGE_TOKEN       required. Bearer token the plugin sends.
+//   BRIDGE_HOST/PORT   default 127.0.0.1:8787. Loopback only.
+//   BRIDGE_SOCKET      listen on this unix socket instead (mode 660), for a reverse proxy in a container
+//   BRIDGE_STATIC_DIR  serve the built plugin (plugin/dist) on non-API GETs, for sideloading
+//   BRIDGE_STT_PYTHON  python with faster-whisper for voice replies (BRIDGE_STT_MODEL, default small;
+//                      BRIDGE_STT_MODEL_DIR model cache). Unset = no voice.
+//   BRIDGE_DOWNLOAD_DIR  token-free one-off downloads at /dl/<path> (e.g. a packed .ehpk)
+//   BRIDGE_ADAPTER     fake | orca | hermes (default fake)
+//   BRIDGE_ALLOWLIST   comma list of command prefixes auto-approved; "none" to ask for everything
+//   BRIDGE_APPROVAL_TIMEOUT_S  deny unanswered approvals after N seconds (default 600, 0 = never)
+//   BRIDGE_WORKDIR     optional git dir; summary reads changed files + diff lines from it
+//   FAKE_STEP_MS       fake adapter pacing
+//   FAKE_WORKERS=0     fake adapter: no demo worker sessions (empty list)
+//   ORCA_TARGET        bot:<name> | session:<orca_session_id> | home:<dir>   ORCA_BIN (default orca)
+//   ORCA_SESSION_FILE  home: remembers its chat session here   ORCA_AGENT (default claude)
+//   ORCA_WATCH_S       poll the chat for messages outside turns (worker reports) every N s (0 = off)
+//   HERMES_URL         default http://127.0.0.1:8642   HERMES_API_KEY   HERMES_SESSION_ID
+//   BRIDGE_STATE_DIR   bots.json and the other bots' turns/sessions (default: next to BRIDGE_STATE_FILE,
+//                      else ~/.config/orca-glass)
+//   ORCA_BOTS_DIR      where "+ 새 봇" makes home folders (default: <Glass home>/../bots)
+//   GLASS_PURPOSE      the default bot's one-line purpose on the bot list
+//   BOT_NAME           the default bot's name (default Glass)   BOT_RULES_TEMPLATE  rules template file
+//                      for new bots ({{BOT_NAME}} ...; public edition) instead of copying Glass's CLAUDE.md
+//   BRIDGE_LANG        ko | en: what the bridge writes into bots' chats (default ko)
+//   OWNER_NAME         optional, the owner's name in new bots' rules (private edition)
+//   Public edition (BRIDGE_PUBLIC=1):
+//   BRIDGE_ADMIN_SOCKET  unix socket (0600) for the PC's own terminal (`orca-glass pair`); the only
+//                      place the master token works. The TCP port (what the tunnel reaches) is never local.
+//   TUNNEL_METRICS / TUNNEL_LOG  cloudflared metrics address / log (finds the quick-tunnel URL)
+//   BRIDGE_PUBLIC_URL  a fixed URL instead (own named tunnel, LAN)
+//   RELAY_URL          relay origin the plugin talks to (registered with this bridge's id + secret)
+//   BRIDGE_TRASH_DIR   where "봇 삭제" moves a bot's folder for 7 days (default ~/.local/share/orca-glass/trash)
+//   (devices.json in the state dir: paired devices, their tokens hashed)
+
+import { FakeAdapter } from './adapters/fake.ts'
+import { HermesAdapter } from './adapters/hermes.ts'
+import { OrcaAdapter, OrcaDirectory, cliRunner } from './adapters/orca.ts'
+import { BotRegistry, type BotBackend, type BotSpec } from './bots.ts'
+import { orcaBotBackend } from './orca-bots.ts'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { gitFacts } from './gitfacts.ts'
+import { parseAllowlist } from './policy.ts'
+import { chmodSync, existsSync, unlinkSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createBridgeServer } from './server.ts'
+import { Devices } from './devices.ts'
+import { purgeTrash } from './trash.ts'
+import { TurnManager } from './turns.ts'
+import type { Adapter } from './types.ts'
+import { VoiceManager, WhisperWorker } from './voice.ts'
+import { Tunnel } from './tunnel.ts'
+import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import type { AdminFlag } from './guard.ts'
+import { fileURLToPath } from 'node:url'
+
+const env = process.env
+
+function need(name: string): string {
+  const v = env[name]
+  if (!v) {
+    console.error(`${name} is required`)
+    process.exit(2)
+  }
+  return v
+}
+
+const token = need('BRIDGE_TOKEN')
+const kind = env.BRIDGE_ADAPTER ?? 'fake'
+if (!['fake', 'orca', 'hermes'].includes(kind)) {
+  console.error('BRIDGE_ADAPTER must be one of fake, orca, hermes')
+  process.exit(2)
+}
+const workdir = env.BRIDGE_WORKDIR
+// Glass keeps its files (turns.json, dismissed.json, glass-session); other bots get <name>-<id>.json.
+const stateDir = env.BRIDGE_STATE_DIR ?? (env.BRIDGE_STATE_FILE ? dirname(env.BRIDGE_STATE_FILE) : join(homedir(), '.config', 'orca-glass'))
+mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+const glassHome = /^home:(.+)$/.exec(env.ORCA_TARGET ?? '')?.[1]
+const run = cliRunner(env.ORCA_BIN ?? 'orca')
+// One Orca directory for every bot: agents / workers / Runs are read once, not once per bot.
+const directory = new OrcaDirectory(run)
+let registry: BotRegistry
+
+function adapterFor(bot: BotSpec): Adapter {
+  if (kind === 'fake') {
+    return new FakeAdapter({ stepMs: Number(env.FAKE_STEP_MS ?? 600), workers: !!bot.isDefault && env.FAKE_WORKERS !== '0', botName: bot.name })
+  }
+  if (kind === 'hermes') {
+    return new HermesAdapter({ baseUrl: env.HERMES_URL ?? 'http://127.0.0.1:8642', apiKey: need('HERMES_API_KEY'), sessionId: env.HERMES_SESSION_ID })
+  }
+  return new OrcaAdapter({
+    target: bot.isDefault ? need('ORCA_TARGET') : `home:${bot.home}`,
+    run,
+    directory,
+    sessionFile: bot.isDefault ? env.ORCA_SESSION_FILE : join(stateDir, `session-${bot.id}`),
+    agent: env.ORCA_AGENT,
+    watchMs: Number(env.ORCA_WATCH_S ?? 15) * 1000,
+    owner: { bot: bot.id, isDefault: !!bot.isDefault, known: () => registry.known() },
+  })
+}
+
+const publicEdition = env.BRIDGE_PUBLIC === '1'
+const template = env.BOT_RULES_TEMPLATE ? readFileSync(env.BOT_RULES_TEMPLATE, 'utf8') : undefined
+const backend: BotBackend = kind === 'orca'
+  ? orcaBotBackend({ botsDir: env.ORCA_BOTS_DIR ?? (glassHome ? join(dirname(glassHome), 'bots') : join(homedir(), 'orca-glass-bots')), glassHome, run, template })
+  : kind === 'fake'
+    ? { name: 'fake', prepare: async (b) => b, firstMessage: (b) => `새 봇 ${b.name} 시작: ${b.purpose}` }
+    : { name: kind }
+
+const trashDir = env.BRIDGE_TRASH_DIR ?? join(homedir(), '.local', 'share', 'orca-glass', 'trash')
+const purge = () => {
+  try {
+    const gone = purgeTrash(trashDir)
+    if (gone.length) console.log(`trash: removed ${gone.join(', ')} (older than 7 days)`)
+  } catch (err) {
+    console.warn(`trash purge failed: ${err}`)
+  }
+}
+purge()
+setInterval(purge, 6 * 3600_000).unref()
+
+registry = new BotRegistry({
+  backend,
+  defaultBot: { id: 'glass', name: env.BOT_NAME || 'Glass', purpose: env.BOT_PURPOSE ?? env.GLASS_PURPOSE ?? '기본 봇 · 코딩 요청과 워커 세션 관리', ...(glassHome ? { home: glassHome } : {}) },
+  file: join(stateDir, 'bots.json'),
+  trashDir,
+  stateFiles: (bot) => ['turns', 'dismissed'].map((k) => join(stateDir, `${k}-${bot.id}.json`)).concat(join(stateDir, `session-${bot.id}`)),
+  make: (bot) => new TurnManager({
+    adapter: adapterFor(bot),
+    botName: bot.name,
+    allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST),
+    approvalTimeoutMs: Number(env.BRIDGE_APPROVAL_TIMEOUT_S ?? 600) * 1000,
+    facts: workdir ? () => gitFacts(workdir) : undefined,
+    // Finished turns survive a restart (the bot's row would otherwise open empty: "아직 답이 없어요").
+    stateFile: bot.isDefault ? env.BRIDGE_STATE_FILE : join(stateDir, `turns-${bot.id}.json`),
+    dismissedFile: bot.isDefault ? undefined : join(stateDir, `dismissed-${bot.id}.json`),
+  }),
+})
+registry.startAll()
+// Speech-to-text for voice replies: a Python with faster-whisper (see stt/stt_worker.py).
+const stt = env.BRIDGE_STT_PYTHON
+  ? new WhisperWorker(env.BRIDGE_STT_PYTHON, fileURLToPath(new URL('../stt/stt_worker.py', import.meta.url)), {
+      STT_MODEL: env.BRIDGE_STT_MODEL ?? 'small',
+      ...(env.BRIDGE_STT_MODEL_DIR ? { STT_MODEL_DIR: env.BRIDGE_STT_MODEL_DIR } : {}),
+    })
+  : null
+stt?.warm()
+const voice = new VoiceManager(stt)
+// Paired devices (0.7.1): their own tokens, stored hashed. The master token keeps working
+// (public edition: only on the admin socket).
+const devices = new Devices({ master: token, file: join(stateDir, 'devices.json'), legacy: !publicEdition })
+
+/** A random value kept in the state dir (bridge id, relay secret). */
+function kept(name: string, make: () => string): string {
+  const f = join(stateDir, name)
+  if (existsSync(f)) {
+    const v = readFileSync(f, 'utf8').trim()
+    if (v) return v
+  }
+  const v = make()
+  writeFileSync(f, v + '\n', { mode: 0o600 })
+  return v
+}
+// The bridge id: 60 random bits as 12 base32 letters in three groups ("k7m2-q9xp-4tcz"). The phone
+// types it once (with the pairing code); it addresses this bridge at the relay and lets the plugin
+// check it reached the same bridge before it sends its token.
+const B32 = 'abcdefghjkmnpqrstuvwxyz23456789'
+const bridgeId = publicEdition
+  ? kept('bridge-id', () => Array.from(randomBytes(12), (b) => B32[b % B32.length]).join('').replace(/(.{4})(?=.)/g, '$1-'))
+  : undefined
+const relayKey = publicEdition && env.RELAY_URL ? kept('relay-key', () => randomBytes(24).toString('base64url')) : undefined
+let tunnel: Tunnel | undefined
+if (publicEdition) {
+  tunnel = new Tunnel({
+    metrics: env.TUNNEL_METRICS,
+    log: env.TUNNEL_LOG,
+    fixedUrl: env.BRIDGE_PUBLIC_URL || undefined,
+    stateFile: join(stateDir, 'tunnel.json'),
+    relay: env.RELAY_URL ? { base: env.RELAY_URL.replace(/\/+$/, ''), id: bridgeId!, secret: kept('relay-secret', () => randomBytes(32).toString('base64url')), key: relayKey! } : undefined,
+  })
+  tunnel.start()
+}
+const server = createBridgeServer({
+  registry, token, corsOrigin: env.BRIDGE_CORS_ORIGIN,
+  devices,
+  adminSocketOnly: publicEdition,
+  bridgeId,
+  relayKey,
+  staticDir: env.BRIDGE_STATIC_DIR ? resolve(env.BRIDGE_STATIC_DIR) : undefined,
+  downloadDir: env.BRIDGE_DOWNLOAD_DIR ? resolve(env.BRIDGE_DOWNLOAD_DIR) : undefined,
+  voice,
+})
+const socket = env.BRIDGE_SOCKET
+if (socket) {
+  if (existsSync(socket)) unlinkSync(socket) // stale socket from a previous run
+  server.listen(socket, () => {
+    chmodSync(socket, 0o660)
+    console.log(`g2 bridge (${kind}) on unix:${socket}`)
+  })
+} else {
+  const host = env.BRIDGE_HOST ?? '127.0.0.1'
+  const port = Number(env.BRIDGE_PORT ?? 8787)
+  server.listen(port, host, () => console.log(`g2 bridge (${kind}) on http://${host}:${port}`))
+}
+// Public edition: the PC user's own terminal (`orca-glass pair`, status) talks to this socket.
+const adminSocket = env.BRIDGE_ADMIN_SOCKET
+let admin: ReturnType<typeof createServer> | undefined
+if (adminSocket) {
+  if (existsSync(adminSocket)) unlinkSync(adminSocket)
+  admin = createServer((req, res) => {
+    ;(req as AdminFlag).orcaGlassAdmin = true
+    server.emit('request', req, res)
+  })
+  admin.listen(adminSocket, () => {
+    chmodSync(adminSocket, 0o600)
+    console.log(`admin socket unix:${adminSocket}`)
+  })
+}
+// Open SSE streams would hold server.close() forever; drop them and let the unix socket unlink.
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => {
+    devices.dispose()
+    tunnel?.stop()
+    admin?.close()
+    admin?.closeAllConnections()
+    server.close(() => process.exit(0))
+    server.closeAllConnections()
+  })
+}

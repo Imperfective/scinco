@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex" />
+<meta name="referrer" content="no-referrer" />
+<title>Orca Glass</title>
+<!--
+  0.7.1: this page is only a lock screen and a loader. Nothing of the chat (bots, sessions, any
+  data or controls) is in it: GET /chat/app hands the chat out only for a valid device token.
+  Without one, the only thing here is the 6-digit code from an already connected device.
+-->
+<style>
+  :root { color-scheme: dark; }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, sans-serif; background: #0d0f0d; color: #e8f0e8; display: flex; flex-direction: column; height: 100dvh; }
+  #root { display: contents; }
+  #lock { margin: auto; width: min(360px, 92vw); text-align: center; padding: 24px 0; }
+  #lock .icon { display: block; margin: 0 auto 10px; }
+  #lock h1 { font-size: 19px; margin: 0 0 6px; color: #e8f0e8; }
+  #lock p { color: #8a9; font-size: 14px; margin: 0 0 18px; }
+  #code { width: 100%; font: 600 28px/1.2 ui-monospace, monospace; letter-spacing: .35em; text-align: center; background: #171b17; color: inherit; border: 1px solid #334033; border-radius: 10px; padding: 12px 8px; }
+  #go { width: 100%; margin-top: 12px; font: inherit; padding: 12px 14px; border: 0; border-radius: 10px; background: #2f7d3f; color: #fff; }
+  #go:disabled { opacity: .45; }
+  #why { min-height: 1.4em; margin-top: 12px; font-size: 14px; color: #ff8a80; }
+  #lock small { display: block; color: #6c7a6c; font-size: 12px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div id="lock" hidden>
+  <svg class="icon" width="44" height="52" viewBox="0 0 44 52" aria-hidden="true"><path d="M11 22v-7a11 11 0 0 1 22 0v7" fill="none" stroke="#7fe07f" stroke-width="4"/><rect x="4" y="22" width="36" height="28" rx="5" fill="#7fe07f"/><circle cx="22" cy="34" r="4" fill="#0d0f0d"/><rect x="20" y="35" width="4" height="8" rx="2" fill="#0d0f0d"/></svg>
+  <h1>이 기기는 연결되지 않았어요</h1>
+  <p>이미 연결된 기기의 "새 기기 연결 코드"에서<br />6자리 코드를 받아 넣어 주세요.</p>
+  <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="000000" aria-label="6자리 코드" />
+  <button id="go">연결하기</button>
+  <div id="why"></div>
+  <small>코드는 5분 동안 한 번만 쓸 수 있어요. 여러 번 틀리면 잠시 잠겨요.</small>
+</div>
+<div id="root"></div>
+<script>
+// Wrapped: the chat's own script declares its own top-level names ($, token, …).
+;(() => {
+const KEY = 'glass_token'
+const $ = (id) => document.getElementById(id)
+// Before 0.7.1 a token could arrive as #token=…; it is never read from a URL any more.
+if (/(^|[#&])token=/.test(location.hash)) history.replaceState(null, '', location.pathname)
+
+function lock(why) {
+  $('root').replaceChildren()
+  $('lock').hidden = false
+  $('why').textContent = why || ''
+  $('code').focus()
+}
+
+/** Puts the chat into the page and runs its script (innerHTML alone does not run scripts). */
+function mount(html) {
+  $('lock').remove()
+  const root = $('root')
+  root.innerHTML = html
+  for (const old of root.querySelectorAll('script')) {
+    const s = document.createElement('script')
+    s.textContent = old.textContent
+    old.replaceWith(s)
+  }
+}
+
+async function boot() {
+  const token = localStorage.getItem(KEY)
+  if (!token) return lock()
+  let res
+  try {
+    res = await fetch('/chat/app', { headers: { authorization: 'Bearer ' + token, 'x-glass-client': 'chat' }, cache: 'no-store' })
+  } catch (e) {
+    return lock('서버에 닿지 않아요. 잠시 뒤 새로고침해 주세요.')
+  }
+  if (res.status === 401) { localStorage.removeItem(KEY); return lock('이 기기의 연결이 끊겼어요. 새 코드로 다시 연결해 주세요.') }
+  if (!res.ok) return lock(res.status === 429 ? '시도가 너무 많아요. 잠시 뒤에 다시 해 주세요.' : '연결 실패 (' + res.status + ')')
+  mount(await res.text())
+}
+
+$('go').onclick = async () => {
+  const code = $('code').value.replace(/\D/g, '')
+  if (code.length !== 6) return void ($('why').textContent = '6자리 숫자를 넣어 주세요')
+  $('go').disabled = true
+  $('why').textContent = ''
+  try {
+    const res = await fetch('/pair/claim', { method: 'POST', headers: { 'content-type': 'application/json', 'x-glass-client': 'chat' }, body: JSON.stringify({ code }) })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok || !json.token) throw new Error(json.error || ('HTTP ' + res.status))
+    localStorage.setItem(KEY, json.token)
+    $('code').value = ''
+    await boot()
+  } catch (e) {
+    $('why').textContent = e.message
+  } finally {
+    const go = $('go')
+    if (go) go.disabled = false
+  }
+}
+$('code').onkeydown = (e) => { if (e.key === 'Enter') $('go').click() }
+boot()
+})()
+</script>
+</body>
+</html>

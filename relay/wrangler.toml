@@ -1,0 +1,21 @@
+# Orca Glass relay (Cloudflare Worker). Deploy: ./deploy.sh  (needs `wrangler login` first)
+name = "orca-glass-relay"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+# No request logs, no traces: the relay must not keep what passes through it.
+[observability]
+enabled = false
+
+[[routes]]
+pattern = "relay.scinco.dev"
+custom_domain = true
+
+[[kv_namespaces]]
+binding = "BRIDGES"
+id = "REPLACE_WITH_KV_ID"
+
+[vars]
+# Access hook: empty = every bridge may use the relay (see worker.js).
+ACCESS_CHECK_URL = ""

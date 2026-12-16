@@ -1,0 +1,254 @@
+# Scinco
+
+**Your IDE. Beyond the screen.**
+
+[한국어](#한국어) · [English](#english)
+
+Scinco is a free, open-source remote interface for your AI coding agents, starting with **Even Realities G2**
+smart glasses: check what your agents are doing, approve, and give instructions without looking at a screen.
+Your bots run in **Orca** on your own PC with your own Claude account. The glasses app talks only to your PC.
+
+```
+[G2 glasses] ⇄ BLE ⇄ [Even app: Scinco] ⇄ HTTPS ⇄ (relay) ⇄ Cloudflare tunnel ⇄ [your PC: scinco bridge] ⇄ Orca ⇄ Claude
+```
+
+---
+
+## 한국어
+
+### 무엇인가요
+
+**Your IDE. Beyond the screen.** Scinco 는 AI 코딩 에이전트를 위한 무료·오픈 소스 원격 인터페이스입니다. Even Realities
+G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 하는지 보고, 승인하고, 지시합니다.
+
+- 안경에서 봇과 이야기합니다: 길게 눌러 말하기(또는 웨이크 워드 "헤이 신코"), 답은 안경 화면에.
+- 봇은 PC 의 Orca 에서 도는 Claude 채팅입니다. 봇마다 자기 폴더(규칙 `CLAUDE.md`, 기억 `NOTES.md`)가 있고,
+  긴 일은 워커 세션으로 맡깁니다. 안경에서 봇 → 세션 → 내용 세 단계로 보고, 직접 지시하고, 닫습니다.
+- 봇이 결정을 물으면 안경·폰에 번호 버튼이 뜹니다. 위험한 선택(push, 배포, 삭제 …)은 두 번 눌러야 합니다.
+- 모델·노력 바꾸기, 봇 만들기·끄기·삭제, 연결된 기기 관리.
+
+### 필요한 것
+
+- Even Realities G2 안경과 Even 앱 (iPhone 또는 Android)
+- PC: macOS 또는 Linux (Windows 는 아직 지원 안 함)
+- PC 에 [Orca](https://orca.so) 설치, 로그인, Orca 에 Claude Code 설치 후 **내 Claude 계정(구독)으로 로그인**.
+  봇은 내 Claude 사용량으로 돕니다.
+- Node.js 22.18 이상 (없으면 Orca 에 들어 있는 Node 를 씁니다), 음성 입력에는 python3 (venv)
+
+### 설치 (PC)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh
+```
+
+설치 프로그램이 하는 일 (sudo 없음):
+
+1. Orca 가 설치·실행·로그인되어 있는지, Claude 에이전트가 있는지 확인
+2. 앱을 `~/.local/share/scinco` 에, 명령 `scinco` 을 `~/.local/bin` 에
+3. cloudflared 를 받아 무료 Cloudflare 빠른 터널(계정 필요 없음)을 엽니다
+4. 음성 인식: faster-whisper 를 자기 venv 에 설치 (모델은 처음 쓸 때 받음). 끄려면 `| sh -s -- --no-voice`
+5. 기본 봇 "Scinco" 을 `~/Scinco/Scinco` 에 만들고 Orca 에 등록
+6. user 서비스로 등록 (Linux: systemd `--user`, macOS: launchd) — 재부팅 후에도 다시 뜹니다
+7. **PC 주소**와 **6자리 연결 코드**를 보여 줍니다 (휴대폰 브라우저 채팅용 QR 도)
+
+### 연결 (폰)
+
+1. Even 앱 > Even Hub 에서 **Scinco** 설치 후 열기
+2. 첫 화면 "PC에서 scinco 를 실행하고 6자리 코드를 입력하세요" 에 PC 에 나온 **PC 주소**와 **6자리 코드** 입력
+3. 끝. 코드는 5분 동안 한 번만 쓸 수 있습니다. 새 코드: PC 에서 `scinco pair`
+
+폰 브라우저에서도 같은 봇과 이야기할 수 있습니다: PC 에 나온 `…/chat` 주소(또는 QR)를 열고 같은 방식으로 코드를 넣으세요.
+
+### PC 주소가 바뀌면
+
+무료 빠른 터널은 cloudflared 가 다시 시작될 때(재부팅 등) 주소가 바뀝니다.
+
+- **릴레이 사용 (기본)**: PC 는 바뀐 터널 주소를 릴레이에 스스로 다시 등록합니다. 폰은 고정된 PC 주소
+  (`abcd-efgh-jkmn` 같은 브리지 id)로 릴레이를 거쳐 오므로 **아무것도 다시 할 필요가 없습니다**.
+- **릴레이 없이** (`scinco setup --no-relay`): PC 주소는 터널 이름(`단어-단어-단어-단어`)입니다. 바뀌면
+  `scinco url` 로 새 주소를 보고, 폰 설정 화면에 **주소만** 넣으면 됩니다 (코드 필요 없음, 같은 PC 인지 확인 후
+  다시 연결).
+- 자기 Cloudflare 이름 있는 터널이나 고정 주소가 있으면: `scinco setup --url=https://glass.my-domain.com`.
+  (Even 앱은 앱에 등록된 주소로만 접속할 수 있어서, 이 경우 그 주소를 허용한 앱 빌드가 필요합니다.)
+
+### 보안 모델
+
+- **토큰**: 폰마다 연결할 때 자기 토큰을 받습니다. PC 는 토큰의 SHA-256 만 저장합니다 (`~/.config/scinco/devices.json`, 600).
+- **연결 코드**는 PC 터미널(`scinco pair`) 이나 이미 연결된 기기에서만 만들 수 있습니다. 6자리, 5분, 한 번.
+  틀린 코드 5번이면 그 IP 는 15분 잠기고, 한 코드는 20번 틀리면 버려집니다. 틀린 토큰 10번(10분)도 15분 잠김.
+- **PC 의 마스터 토큰**은 PC 의 관리 소켓(`~/.config/scinco/admin.sock`, 600)에서만 통합니다. 터널로는 절대 안 통합니다.
+- **연결된 기기**: 폰·브라우저 설정 또는 `scinco devices` / `scinco revoke <id>` 로 보고 끊습니다. 끊은 기기는 즉시 잠깁니다.
+- **폰은 연결했던 PC 인지 확인합니다**: 토큰을 보내기 전에 브리지 id 를 확인하므로, 잘못된 주소로 토큰을 보내지 않습니다.
+- **데이터**: 대화·코드·음성은 내 PC 와 내 Claude 계정에만 갑니다. 분석·추적 없음.
+  - 릴레이를 쓰면 요청은 릴레이(Cloudflare Worker)를 지나갑니다. TLS 는 Cloudflare 에서 끝나므로 릴레이는 지나가는
+    요청(경로, 헤더의 기기 토큰, 본문)을 메모리에서 볼 수 있지만 **아무것도 기록·저장하지 않습니다** (로그·관측 꺼짐).
+    릴레이가 저장하는 것: 브리지 id, 지금 터널 주소, 등록 비밀의 해시, 릴레이 키, 마지막 등록 시각. 코드는 `relay/` 에 있고 직접 띄울 수도 있습니다.
+  - 릴레이 없이 쓰면 폰 ⇄ Cloudflare 터널 ⇄ 내 PC 뿐입니다 (Cloudflare 가 TLS 를 끝내는 것은 같음).
+- **웨이크 워드**(기본 꺼짐)는 폰 안에서만 처리합니다: 안경 마이크 소리를 내가 등록한 목소리(MFCC 특징만 저장, 소리는
+  저장 안 함)와 폰에서 비교하고, "헤이 신코" 을 들은 뒤에 한 말만 PC 로 갑니다. 앱이 열려 있을 때만 동작하고
+  백그라운드에서는 멈출 수 있으며, 마이크가 계속 켜져 있어 배터리를 더 씁니다.
+- 봇은 Orca 안에서 내 권한으로 돕니다. 봇 규칙(`CLAUDE.md`)은 push·배포·삭제 같은 일 전에 반드시 묻게 되어 있지만,
+  규칙은 규칙일 뿐입니다: 중요한 저장소는 Orca 의 권한 설정으로도 지키세요.
+
+### 명령
+
+| 명령 | |
+|---|---|
+| `scinco pair` | 새 6자리 코드 (+ PC 주소, 웹 채팅 QR) |
+| `scinco status` | 서비스, 터널 주소, 릴레이, 봇, 연결된 기기 수 |
+| `scinco url` | PC 주소와 URL |
+| `scinco devices` / `scinco revoke <id>` | 연결된 기기 / 끊기 |
+| `scinco logs` | 최근 로그 |
+| `scinco start` / `stop` / `restart` | 서비스 |
+| `scinco run` | 서비스 관리자 없이 앞에서 실행 (컨테이너 등) |
+| `scinco setup` | 다시 설정 (토큰·기기는 유지) |
+
+### 지우기
+
+```sh
+scinco uninstall          # 서비스, 앱, cloudflared, 음성 모델 삭제 (설정·기기 목록은 남김)
+scinco uninstall --purge  # 설정과 연결된 기기 목록까지
+```
+
+봇 폴더(`~/Scinco`)는 지우지 않습니다. Orca 에서 숨기거나 직접 지우세요. 폰에서는 Even 앱에서 Scinco 을 지우면 됩니다.
+
+### 문제 해결
+
+- **"Orca 런타임에 연결할 수 없어요"**: Orca 앱을 열어 두거나 `orca serve`. `orca status` 로 확인.
+- **폰이 "PC 에 연결할 수 없어요"**: `scinco status` 로 서비스·터널 확인, `scinco logs`. 터널 주소가 바뀌었으면 (릴레이 없이 쓸 때) `scinco url` 의 새 주소를 폰에 넣기.
+- **"이 주소는 연결했던 PC 가 아니에요"**: 다른 PC 의 주소입니다. 그 PC 에서 `scinco pair` 로 새 코드.
+- **재부팅 후 안 뜸 (Linux)**: `sudo loginctl enable-linger $USER` (로그인 없이 user 서비스 시작).
+- **음성이 안 됨**: `python3 -m venv` 가 되는지 (Debian/Ubuntu: `sudo apt install python3-venv`), 그다음 `scinco setup`.
+  첫 음성 인식은 모델(약 500MB)을 받느라 오래 걸립니다.
+- **봇이 답을 안 함**: Orca 앱에서 그 봇의 채팅을 열어 Claude 로그인·사용량을 확인.
+
+---
+
+## English
+
+### What it is
+
+- Talk to your bots from the glasses: hold to speak (or the wake word "Hey Scinco"), answers on the glasses display.
+- A bot is a Claude chat running in Orca on your PC, with its own folder (rules in `CLAUDE.md`, memory in
+  `NOTES.md`). Long work goes to worker sessions. On the glasses: bot → sessions → content; give direct
+  instructions, stop and close sessions.
+- When a bot needs a decision, numbered buttons appear on the glasses and phone. Risky choices (push, deploy,
+  delete …) need a second tap.
+- Change model and effort, make / turn off / delete bots, manage paired devices.
+
+### Requirements
+
+- Even Realities G2 glasses and the Even app (iPhone or Android)
+- A PC with macOS or Linux (Windows: not supported yet)
+- [Orca](https://orca.so) installed and signed in on that PC, with Claude Code installed in Orca and **signed in
+  with your own Claude account/subscription**. Your bots run on your Claude usage.
+- Node.js 22.18+ (Orca's bundled Node is used if you have none); python3 with venv for voice input
+
+### Install (PC)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh
+```
+
+What it does (no sudo):
+
+1. Checks that Orca is installed, running and signed in, and has the Claude agent
+2. Installs the app in `~/.local/share/scinco` and the `scinco` command in `~/.local/bin`
+3. Downloads cloudflared and opens a free Cloudflare quick tunnel (no account needed)
+4. Speech-to-text: faster-whisper in its own venv (the model downloads on first use). Skip with `| sh -s -- --no-voice`
+5. Makes the default bot "Scinco" in `~/Scinco/Scinco` and registers it in Orca
+6. Installs user services (Linux: systemd `--user`, macOS: launchd), so it comes back after a reboot
+7. Prints the **PC address** and a **6-digit pairing code** (and a QR for the phone browser chat)
+
+### Pairing (phone)
+
+1. Install **Scinco** from Even Hub in the Even app and open it
+2. On "Run scinco on your PC and enter the 6-digit code", enter the **PC address** and the **code** your PC shows
+3. Done. A code works once, for 5 minutes. A new one: `scinco pair` on the PC
+
+You can also chat with the same bots from a phone browser: open the `…/chat` URL (or QR) your PC prints and pair the same way.
+
+### When the PC address changes
+
+A free quick tunnel gets a new URL whenever cloudflared restarts (reboot, crash).
+
+- **With the relay (default)**: your PC re-registers its new tunnel URL with the relay by itself. The phone
+  always uses the same PC address (a bridge id such as `abcd-efgh-jkmn`) through the relay, so **nothing to redo**.
+- **Without the relay** (`scinco setup --no-relay`): the PC address is the tunnel name (`word-word-word-word`).
+  When it changes, `scinco url` shows the new one; enter **just the address** on the phone (no code; the app
+  checks it is the same PC before it reconnects).
+- Your own Cloudflare named tunnel or fixed URL: `scinco setup --url=https://glass.my-domain.com`. (The Even
+  app only reaches addresses its build allows, so this needs a build that allows that address.)
+
+### Security model
+
+- **Tokens**: every phone gets its own token when it pairs. The PC stores only their SHA-256 (`~/.config/scinco/devices.json`, 600).
+- **Pairing codes** can only be made on the PC terminal (`scinco pair`) or by an already paired device. 6 digits,
+  5 minutes, single use. 5 wrong codes lock that IP out for 15 minutes; a code is burned after 20 wrong guesses.
+  10 wrong tokens in 10 minutes also lock the IP out for 15 minutes.
+- **The PC's master token** only works on the PC's admin socket (`~/.config/scinco/admin.sock`, 600), never through the tunnel.
+- **Paired devices**: see and disconnect them in the phone/browser settings or with `scinco devices` /
+  `scinco revoke <id>`. A disconnected device is locked out at once.
+- **The phone checks it reached the same PC**: before it sends its token it checks the bridge id, so a wrong
+  address never receives your token.
+- **Data**: conversations, code and voice go only to your PC and your Claude account. No analytics, no tracking.
+  - With the relay, requests pass through the relay (a Cloudflare Worker). TLS ends at Cloudflare, so the relay
+    has each request (path, headers including the device token, body) in memory while it passes, but **logs and
+    stores none of it** (logs and observability off). It stores: bridge id, current tunnel URL, a hash of the
+    registration secret, the relay key, last registration time. The code is in `relay/`; you can run your own.
+  - Without the relay: phone ⇄ Cloudflare tunnel ⇄ your PC (Cloudflare ends TLS there too).
+- **Wake word** (off by default) runs on the phone only: the glasses microphone is compared on the phone with your
+  recorded voice (only MFCC features are stored, no audio), and only what you say after "Hey Scinco" goes to
+  your PC. It works only while the app is open, may stop in the background, and keeps the microphone on (more battery).
+- Bots act with your permissions inside Orca. Their rules (`CLAUDE.md`) make them ask before push, deploy, delete
+  and similar, but rules are rules: protect important repositories with Orca's own permission settings too.
+
+### Commands
+
+| Command | |
+|---|---|
+| `scinco pair` | new 6-digit code (+ PC address, web chat QR) |
+| `scinco status` | services, tunnel URL, relay, bots, paired devices |
+| `scinco url` | PC address and URLs |
+| `scinco devices` / `scinco revoke <id>` | paired devices / disconnect one |
+| `scinco logs` | recent logs |
+| `scinco start` / `stop` / `restart` | services |
+| `scinco run` | run in the foreground without a service manager (containers) |
+| `scinco setup` | set up again (token and devices are kept) |
+
+### Uninstall
+
+```sh
+scinco uninstall          # services, app, cloudflared, voice model (settings and devices are kept)
+scinco uninstall --purge  # settings and paired devices too
+```
+
+Bot folders (`~/Scinco`) are kept: hide them in Orca or delete them yourself. On the phone, remove Scinco in the Even app.
+
+### Troubleshooting
+
+- **"Cannot reach the Orca runtime"**: keep the Orca app open or run `orca serve`; check with `orca status`.
+- **Phone: "Cannot reach your PC"**: `scinco status` (services, tunnel), `scinco logs`. Without the relay, if the tunnel URL changed, enter the new `scinco url` address on the phone.
+- **"This address is not the PC you paired with"**: that is another PC's address. Run `scinco pair` on your PC for a new code.
+- **Not starting after a reboot (Linux)**: `sudo loginctl enable-linger $USER`.
+- **No voice**: check `python3 -m venv` works (Debian/Ubuntu: `sudo apt install python3-venv`), then `scinco setup`. The first recognition downloads the model (about 500 MB).
+- **A bot does not answer**: open its chat in the Orca app and check your Claude sign-in and usage.
+
+### Free and open source
+
+Scinco is free. Pairing, bots, sessions, approvals, voice and notifications are all in this repository and run on
+your own PC. Feedback and contributions: [issues](../../issues), [CONTRIBUTING.md](CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md).
+
+### Repository
+
+- `bridge/` — the PC bridge (Node 22, TypeScript, no runtime dependencies), `bridge/stt/` speech-to-text worker
+- `plugin/` — the glasses app (Even Hub SDK); `scripts/pack.sh` builds the `.ehpk`
+- `relay/` — the relay (Cloudflare Worker): `relay/deploy.sh`
+- `cli/scinco.mjs`, `install.sh` — setup and the `scinco` command; `templates/` — the bots' rules
+
+Tests: `cd bridge && npm i && npm test`, `cd plugin && npm i && npm test`, `node relay/test.mjs`.
+
+## License
+
+MIT

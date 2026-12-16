@@ -1,0 +1,1003 @@
+// The owner's glasses UI (design mockups, 0.4.0; numbered choice buttons 0.4.1; three levels 0.6.0;
+// several bots 0.7.0):
+//   Bots (root, 0.7.0) = the bot list ('bots': bot cards, "+ 새 봇"); the app opens in the last bot
+//   Level 1 = one bot's conversation ('convo' / 'result'), with "세션 N" and "모델·노력"
+//   Level 2 = the sessions Glass started ('list': "+ 새 세션", live, past, "지난 세션 모두 닫기")
+//   Level 3 = one session's content ('session': 직접 지시 / Glass에게 묻기 / 세션 끄기·닫기)
+// plus a paged full view, the model picker ('model') and the voice screens. Pure: UI state in, a
+// page of positioned text containers out. glasses.ts diffs pages and pushes them.
+//
+// Layout (576x288): header y 0-28, footer (gesture hint) y 261-288. Conversation: left column
+// x 8-368, my last message as a bordered bubble (x 68-368, y 38-75), the agent's text below; right
+// column x 384-572, up to 4 bordered buttons 50 px high from y 38. Focused button: "▶ " and the
+// brightest text. Every string is wrapped or cut to its container's inner width (view.ts).
+
+import { BODY_LINES, META, clean, fit, px, replyLines, window, wrap, type Approval } from './view.ts'
+import { EDITION, t as tr } from './i18n.ts'
+
+export type SessionState = 'answer' | 'working' | 'done'
+
+export interface Session {
+  id: string
+  name: string
+  state: SessionState
+  summary: string
+  text?: string
+  main?: boolean
+  /** The button test card (bridge /test-question): opens like Glass, straight to the buttons. */
+  test?: boolean
+  updatedAt?: number
+  /** A worker Glass started (orchestration Dispatch). */
+  dispatchId?: string
+  /** Can be stopped/closed from here (bridge POST /sessions/stop). */
+  canStop?: boolean
+  /** Finished hours ago (bridge flag; 0.6.0 lists every finished session as past). */
+  old?: boolean
+  /** Session-list rows that are not sessions: "+ 새 세션", "지난 세션 모두 닫기". */
+  kind?: 'new' | 'closeall'
+}
+
+export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices'
+
+/** One paired device (bridge GET /devices, 0.7.1). */
+export interface DeviceInfo {
+  id: string
+  name: string
+  ua: string
+  client: string
+  first: number
+  last: number
+  legacy: boolean
+  self: boolean
+}
+
+/** One card of the bot list (bridge GET /bots). */
+export interface BotCard {
+  id: string
+  name: string
+  purpose: string
+  default?: boolean
+  /** answer: it or one of its sessions waits for the owner; working: it or a session works. */
+  state: 'answer' | 'working' | 'idle'
+  /** Live sessions it started. */
+  live: number
+  asks?: number
+  /** Its latest reply, one line. */
+  last: string
+  updatedAt?: number
+  notice?: { turnId: string; at: number }
+  /** Bot-list rows that are not bots: "+ 새 봇", "연결된 기기". */
+  kind?: 'new' | 'devices'
+}
+
+/**
+ * What the voice screens are for: a message to Glass, a new worker session, a question to Glass
+ * about one session ("Glass에게 묻기"), or an instruction straight to that session ("직접 지시").
+ */
+export type Intent = 'glass' | 'new' | 'tell' | 'direct' | 'botname' | 'botpurpose'
+
+/** Model / effort of the Glass conversation (bridge GET /agent-settings). */
+export interface AgentSettings {
+  model: string | null
+  effort: string | null
+  models: Array<{ id: string; label: string }>
+  efforts: string[]
+  /** The current model with its version ("Opus 5.5"; bridge 0.7.0). */
+  modelLabel?: string | null
+}
+
+/** Connection screens (shown while not connected): no token yet, first try, lost and retrying, gave up. */
+export type Link = 'pair' | 'connecting' | 'retry' | 'offline'
+
+export interface Done {
+  prompt?: string
+  text: string
+  status?: 'completed' | 'failed' | 'cancelled'
+  changedFiles?: string[]
+  tests?: { passed: number; failed: number } | null
+}
+
+export interface Ui {
+  screen: ScreenId
+  connected: boolean
+  /** 0.7.0: the bots on the list, the one open now, and the cursor on the bot list. */
+  bots: BotCard[]
+  bot: { id: string; name: string; default?: boolean }
+  botFocus: number
+  /** "+ 새 봇" in progress: the spoken name, then the purpose. */
+  newBot?: { name?: string; purpose?: string }
+  /** The bridge can make bots (orca / fake backends). */
+  canCreate?: boolean
+  sessions: Session[]
+  listFocus: number
+  /** The opened session (header name, full-view text for read-only sessions). */
+  session?: Session
+  /** Focused button on button screens. */
+  focus: number
+  /** Full-view page (0-based). */
+  page: number
+  /** Second confirm: the dangerous button was tapped once. */
+  armed: boolean
+  // The Glass conversation (main session).
+  prompt?: string
+  /** Streaming reply with META-prefixed tool lines. */
+  reply: string
+  active: boolean
+  lastTool?: string
+  approval?: Approval
+  /** Last finished answer of the main session. */
+  done?: Done
+  /** Connection screen while `connected` is false (default 'connecting'). */
+  link?: Link
+  /** Bridge host shown on the connection screens. */
+  host?: string
+  /** Reconnect attempt (1-based) and seconds until the next one. */
+  attempt?: number
+  retryIn?: number
+  /**
+   * Something needs the owner elsewhere: a bordered banner replaces the footer for a few seconds.
+   * `bot` = it comes from that bot (another bot asks / sent a notice); else a session of this bot.
+   */
+  banner?: { id: string; name: string; bot?: string; botName: string; kind?: 'answer' | 'notice' }
+  /** The voice screens start a new request from the list instead of replying in a session. */
+  fresh?: boolean
+  /** Voice: new worker session / instruction about `session` (default: talk to Glass). */
+  intent?: Intent
+  /** "연결된 기기" (0.7.1): the paired devices (null while loading). */
+  devices?: DeviceInfo[] | null
+  /** Model picker (Level 1 "모델·노력"): what Glass runs on, and which list is open. */
+  settings?: AgentSettings
+  pick?: 'model' | 'effort'
+  // Voice.
+  levels: number[]
+  heard: string
+  voiceNote?: string
+  toast?: string
+  error?: string
+}
+
+export interface Box {
+  id: number
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+  text: string
+  /** Text brightness 0-4. */
+  color: number
+  border?: boolean
+  capture?: boolean
+}
+
+export interface Button {
+  label: string
+  action: string
+  /** Option number on choice buttons ("1", "2", …). */
+  n?: number
+  /** The agent's recommended option. */
+  rec?: boolean
+  /** Runs only on a second tap (dangerous). */
+  arm?: boolean
+  /** Shorter label for the narrow right column. */
+  short?: string
+}
+
+// Geometry.
+const W = 576
+const HEADER = { x: 8, y: 0, w: 560, h: 28 }
+const FOOTER = { x: 8, y: 261, w: 560, h: 27 }
+const LEFT_X = 8
+const LEFT_W = 360
+export const LEFT_TEXT_W = LEFT_W - 8
+/** Shown when a voice clip held no usable speech (silence, noise, Whisper's made-up lines). */
+export const NOT_HEARD = tr('못 알아들었어요, 다시 말해 주세요')
+const BUBBLE = { x: 68, y: 38, w: 300, h: 37 }
+const BUBBLE_TEXT_W = BUBBLE.w - 2 * (1 + 4) - 6
+const BTN = { x: 384, y: 38, w: 188, h: 50, gap: 6 }
+const BTN_TEXT_W = BTN.w - 2 * (1 + 10) - 6
+export const MAX_BUTTONS = 4
+const CARD = { x: 4, y: 34, w: W - 8, h: 70, gap: 6 }
+const CARD_TEXT_W = CARD.w - 2 * (1 + 7) - 6
+export const CARDS = 3
+// Bot cards (0.7.0): three lines (name + state, purpose, last words), two per screen.
+const BOT_CARD_H = 3 * 27 + 2 * (1 + 7)
+const BOT_CARD_TEXT_W = CARD_TEXT_W
+export const BOT_CARDS = 2
+const FULL = { x: 8, y: 34, w: 560, h: 224 }
+const BOX = { x: 8, y: 104, w: LEFT_W, h: 150 }
+const BOX_TEXT_W = BOX.w - 2 * (1 + 6) - 6
+const BOX_LINES = 5
+const BANNER = { x: 4, y: 258, w: W - 8, h: 30 }
+// Full-width choice list (option labels too long for the right column): question on top, then
+// one bordered row per option (1-2 lines), paged when they do not all fit.
+const Q = { x: 8, y: 32, w: 560 }
+const OPT = { x: 8, w: 560, gap: 3, bottom: 256 }
+const OPT_PAD = 3
+const OPT_TEXT_W = OPT.w - 2 * (1 + OPT_PAD) - 6
+const optH = (lines: number) => lines * 27 + 2 * (1 + OPT_PAD)
+
+/** Border/padding of bordered boxes, by container role (glasses.ts). */
+export const PADDING: Record<string, number> = { bubble: 4, btn: 10, card: 7, bot: 7, box: 6, banner: 0, opt: OPT_PAD }
+
+const BRIGHT = 4
+const DIM = 2
+
+const ICON: Record<SessionState, string> = { answer: '●', working: '○', done: '■' }
+const STATE_LABEL: Record<SessionState, string> = { answer: tr('답변 필요'), working: tr('작업 중'), done: tr('완료') }
+
+/** Questions that ask to run something hard to undo get the "approve" screen and a second tap. */
+const DANGER = /push|배포|deploy|merge|머지|삭제|지우|delete|remove|\brm\b|reset|force|drop|publish|release|릴리스|운영|prod/i
+
+export function isDangerous(a: Approval): boolean {
+  return !a.options || DANGER.test(`${a.summary} ${a.command ?? ''}`)
+}
+
+/** Options that decline or put off ("취소/보류", "나중에", "아니요") never need a second tap. */
+const SAFE_OPTION = /취소|보류|나중|아니|안\s?함|안 ?해|하지\s?않|그만|멈추|중단|건너|그대로|유지|대기|기다|no\b|cancel|skip|later|hold/i
+
+/** A dangerous question's non-declining option runs only on a second tap. */
+export function riskyOption(a: Approval, option: string): boolean {
+  return !!a.options && DANGER.test(`${a.summary} ${a.command ?? ''}`) && !SAFE_OPTION.test(option)
+}
+
+/** "1 진행 (추천)": the text of a choice button. */
+export function choiceText(b: Button): string {
+  return b.n ? `${b.n} ${b.label}${b.rec ? tr(' (추천)') : ''}` : b.label
+}
+
+/** 'column': every option fits one right-column button; 'list': full-width rows (long labels). */
+export function askLayout(ui: Ui): 'column' | 'list' {
+  const list = buttons(ui)
+  return list.every((b) => !b.n || px('▶ ' + clean(choiceText(b))) <= BTN_TEXT_W) ? 'column' : 'list'
+}
+
+/** "push 하기" from the question or command; the first option otherwise. */
+export function actionLabel(a: Approval): string {
+  const m = /(push|merge|deploy|reset|publish|release|배포|머지|삭제|릴리스)/i.exec(`${a.command ?? ''} ${a.summary}`)
+  if (m) return tr('{0} 하기', m[1].toLowerCase())
+  return a.options?.[0] ?? tr('실행하기')
+}
+
+export type ConvoKind = 'ask' | 'approve' | 'work'
+
+export function convoKind(ui: Ui): ConvoKind {
+  // A question with options always shows them as numbered buttons (dangerous ones need a second
+  // tap); only a backend permission prompt without options gets the approve screen.
+  if (ui.approval) return ui.approval.options?.length ? 'ask' : 'approve'
+  return 'work'
+}
+
+/** The reply has text before the question (worth a "전체 보기" button). */
+function hasPreface(ui: Ui): boolean {
+  return ui.reply.split('\n').some((l) => l.trim() && !l.startsWith(META))
+}
+
+/** Buttons of the connection screens. */
+function linkButtons(link: Link): Button[] {
+  switch (link) {
+    case 'pair': return [{ label: tr('다시 확인'), action: 'retry' }]
+    case 'retry': return [{ label: tr('지금 다시 시도'), action: 'retry' }]
+    case 'offline': return [{ label: tr('다시 시도'), action: 'retry' }, { label: tr('연결 코드 다시 넣기'), action: 'repair' }]
+    default: return []
+  }
+}
+
+/** Live (needs-answer or working) sessions Glass started. */
+export function liveSessions(ui: Ui): Session[] {
+  return ui.sessions.filter((s) => !s.main && !s.test && s.state !== 'done')
+}
+
+/** Finished sessions ("지난 세션"), newest first. */
+export function pastSessions(ui: Ui): Session[] {
+  return ui.sessions.filter((s) => !s.main && !s.test && s.state === 'done').sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+}
+
+/** "세션 2 ●": live sessions, ● when one needs an answer, ○ when they only work. */
+export function sessionsLabel(ui: Ui): string {
+  const live = liveSessions(ui)
+  const mark = live.some((s) => s.state === 'answer') ? ' ●' : live.length ? ' ○' : ''
+  return tr('세션 {0}{1}', live.length, mark)
+}
+
+/**
+ * The session Glass's latest words are about (a worker it started or one that finished): its
+ * dispatch id, or failing that its name, appears in the reply. The newest such session wins.
+ */
+export function relatedSession(ui: Ui): Session | undefined {
+  const text = ui.active || ui.approval ? `${ui.reply}\n${ui.approval?.summary ?? ''}` : (ui.done?.text ?? '')
+  if (!text.trim()) return undefined
+  const others = ui.sessions.filter((s) => !s.main && !s.test).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+  return others.find((s) => s.dispatchId && text.includes(s.dispatchId))
+    ?? others.find((s) => s.name.trim().length >= 2 && text.includes(s.name.trim()))
+}
+
+/** Level 1 buttons that are always there: the sessions, the session Glass just talked about. */
+function botNav(ui: Ui): Button[] {
+  const rel = relatedSession(ui)
+  return [
+    { label: sessionsLabel(ui), action: 'sessions' },
+    ...(rel ? [{ label: tr('세션 보기'), action: 'related' }] : []),
+  ]
+}
+
+const SETTINGS_BTN: Button = { label: tr('모델·노력'), action: 'settings' }
+
+/** The open bot's name ("Glass" until the bot list says otherwise). */
+export function botName(ui: Pick<Ui, 'bot'>): string {
+  return ui.bot?.name || 'Glass'
+}
+
+/** "Opus 5.5": the current model with its version (bridge label, else from the model list). */
+export function modelText(st?: AgentSettings): string {
+  if (!st) return '…'
+  return st.modelLabel ?? st.models.find((x) => x.id === st.model)?.label ?? st.model ?? tr('기본')
+}
+
+/** "Opus 5.5 · high" for the model screen header and the phone. */
+export function settingsText(st?: AgentSettings): string {
+  if (!st) return '…'
+  const m = modelText(st)
+  return st.effort ? `${m} · ${st.effort}` : m
+}
+
+const BOT_ICON: Record<BotCard['state'], string> = { answer: '●', working: '●', idle: '○' }
+const BOT_STATE: Record<BotCard['state'], string> = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') }
+
+/** Bot list rows: the bots (Glass first, then in the order they were made), then "+ 새 봇". */
+export function botItems(ui: Ui): BotCard[] {
+  return [
+    ...ui.bots,
+    ...(ui.canCreate === false ? [] : [{ id: '+newbot', kind: 'new' as const, name: tr('새 봇'), purpose: '', state: 'idle' as const, live: 0, last: tr('이름과 할 일을 말하면 봇을 만들어요') }]),
+    { id: '+devices', kind: 'devices' as const, name: tr('연결된 기기'), purpose: '', state: 'idle' as const, live: 0, last: tr('이 Orca 에 연결된 폰·브라우저, 연결 끊기') },
+  ]
+}
+
+/** "MM/DD HH:MM" (device list). */
+export function shortTime(t: number): string {
+  const d = new Date(t)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** The "봇 삭제" warning (glasses, phone page and /chat say the same). */
+export function deleteWarning(name: string): string {
+  return tr('봇 삭제: {0}. 대화, 규칙, 메모 폴더가 모두 지워지고 되돌릴 수 없어요.', name)
+}
+
+export function buttons(ui: Ui): Button[] {
+  if (!ui.connected) return linkButtons(ui.link ?? 'connecting')
+  switch (ui.screen) {
+    case 'convo': {
+      const kind = convoKind(ui)
+      if (kind === 'ask') {
+        const a = ui.approval!
+        const opts = a.options ?? []
+        return [
+          ...opts.map((o, i) => ({ label: o, action: `opt:${i}`, n: i + 1, rec: i === a.recommended, arm: riskyOption(a, o) })),
+          { label: tr('기타 · 말로 답하기'), action: 'speak', short: tr('기타 · 말로') },
+          ...(hasPreface(ui) ? [{ label: tr('전체 보기'), action: 'full' }] : []),
+          ...botNav(ui),
+        ]
+      }
+      if (kind === 'approve') {
+        return [
+          { label: tr('나중에'), action: 'later' },
+          { label: ui.armed ? tr('한 번 더 누름') : actionLabel(ui.approval!), action: 'do', arm: true },
+          { label: tr('말로 답하기'), action: 'speak' },
+        ]
+      }
+      return [
+        { label: tr('말하기'), action: 'speak' },
+        ...botNav(ui),
+        ...(ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
+        { label: tr('전체 보기'), action: 'full' },
+      ]
+    }
+    case 'result':
+      return [
+        ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
+        { label: tr('말하기'), action: 'speak' },
+        ...botNav(ui),
+        ...(ui.done?.text ? [{ label: tr('전체 보기'), action: 'full' }] : []),
+        SETTINGS_BTN,
+        // 0.7.0: a bot made with "+ 새 봇" can be turned off (second tap); Glass cannot.
+        ...(ui.bot && !ui.bot.default && ui.bots.length > 1 ? [{ label: ui.armed ? tr('한 번 더 누름') : tr('봇 끄기'), action: 'botoff', arm: true }] : []),
+        // 0.7.1: delete for good (a warning screen first); never Glass.
+        ...(ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
+      ]
+    case 'botdel':
+      // 취소 is first (focused); 삭제 runs only on a second tap.
+      return [
+        { label: tr('취소'), action: 'delcancel' },
+        { label: ui.armed ? tr('한 번 더 누르면 삭제') : tr('삭제'), short: ui.armed ? tr('한 번 더: 삭제') : tr('삭제'), action: 'botdelete', arm: true },
+      ]
+    case 'devices':
+      if (!ui.devices) return [{ label: tr('닫기'), action: 'devclose' }]
+      return [
+        ...ui.devices.map((d, i) => ({ label: ui.armed && i === ui.focus ? tr('한 번 더: 연결 끊기') : `${d.name}${d.self ? tr(' (이 기기)') : ''}`, action: `devoff:${d.id}`, arm: true })),
+        { label: tr('닫기'), action: 'devclose' },
+      ]
+    case 'session': {
+      const s = ui.session
+      const live = s && s.state !== 'done'
+      return [
+        ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
+        { label: tr('{0}에게 묻기', botName(ui)), action: 'tell' },
+        ...(s && (!live || s.canStop) ? [{ label: ui.armed ? tr('한 번 더 누름') : live ? tr('세션 끄기') : tr('세션 닫기'), action: 'kill', arm: true }] : []),
+        { label: tr('전체 보기'), action: 'full' },
+      ]
+    }
+    case 'model': {
+      const st = ui.settings
+      if (!st) return [{ label: tr('닫기'), action: 'back' }]
+      if (ui.pick === 'effort') {
+        return [
+          ...st.efforts.map((e) => ({ label: e === st.effort ? tr('{0} (지금)', e) : e, action: `effort:${e}`, ...(e === st.effort ? { short: `${e} ◀` } : {}) })),
+          { label: tr('모델 고르기'), action: 'pick:model' },
+        ]
+      }
+      return [
+        // The current one: "(지금)"; on the narrow glasses button "◀" (as on the bot list).
+        ...st.models.map((m) => {
+          const name = m.id === st.model && st.modelLabel ? st.modelLabel : m.label
+          return m.id === st.model ? { label: tr('{0} (지금)', name), short: `${name} ◀`, action: `model:${m.id}` } : { label: name, action: `model:${m.id}` }
+        }),
+        ...(st.efforts.length ? [{ label: tr('노력 {0}', st.effort ?? '').trim(), action: 'pick:effort' }] : []),
+      ]
+    }
+    case 'stop':
+      return [
+        { label: tr('계속하기'), action: 'resume' },
+        { label: ui.armed ? tr('한 번 더 누름') : tr('작업 멈추기'), action: 'halt', arm: true },
+      ]
+    case 'speak':
+      return [
+        { label: tr('다 말했어요'), action: 'stop' },
+        { label: tr('취소'), action: 'cancel' },
+      ]
+    case 'heard':
+      return [
+        {
+          label: ui.intent === 'new' ? tr('새 세션 시작') : ui.intent === 'tell' ? tr('{0}에게 묻기', botName(ui)) : ui.intent === 'direct' ? tr('세션에 보내기')
+            : ui.intent === 'botname' ? tr('다음: 할 일 말하기') : ui.intent === 'botpurpose' ? tr('봇 만들기') : ui.fresh ? tr('새 요청 보내기') : tr('보내기'),
+          action: 'send',
+        },
+        { label: tr('다시 말하기'), action: 'again' },
+        { label: tr('취소'), action: 'cancel' },
+      ]
+    default:
+      return []
+  }
+}
+
+/** Buttons that need a second tap (dangerous). Any other gesture cancels the armed state. */
+export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botoff', 'botdelete'])
+
+const newRow = (ui: Ui): Session => ({ id: '+new', kind: 'new', name: tr('새 세션'), state: 'done', summary: tr('할 일을 말하면 {0} 가 워커를 시작해요', botName(ui)) })
+
+/**
+ * Level 2 rows (the sessions of the bot): "+ 새 세션", the live sessions (needs-answer, working;
+ * newest first), the finished ones (newest first), then "지난 세션 모두 닫기" when there are any.
+ */
+export function homeItems(ui: Ui): Session[] {
+  const past = pastSessions(ui)
+  const close: Session[] = past.length
+    ? [{ id: '+closeall', kind: 'closeall', name: tr('지난 세션 모두 닫기'), state: 'done', summary: past.map((s) => s.name).join(', ') }]
+    : []
+  return [newRow(ui), ...sortSessions(liveSessions(ui)), ...past, ...close]
+}
+
+/** Worker sessions on the list (not Glass, not the extra rows). */
+export function workerCount(ui: Ui): number {
+  return ui.sessions.filter((s) => !s.main && !s.test).length
+}
+
+/** Glass has said nothing yet and no session exists. */
+export function isEmptyList(ui: Ui): boolean {
+  return !ui.done?.text && ui.sessions.every((s) => s.main && s.state === 'done' && !s.text)
+}
+
+const DONE_TITLE: Record<NonNullable<Done['status']>, string> = { completed: tr('완료'), failed: tr('실패'), cancelled: tr('중단됨') }
+
+/** Result screen body: the reply's first lines, then what changed (files, tests). */
+export function resultLines(d: Done, room: number): string[] {
+  const facts: string[] = []
+  const files = d.changedFiles ?? []
+  if (files.length) facts.push(fit(tr('· 파일 {0}개: {1}', files.length, files.map((f) => f.split('/').pop()).join(', ')), LEFT_TEXT_W))
+  if (d.tests) facts.push(fit(tr('· 테스트 {0} 통과{1}', d.tests.passed, d.tests.failed ? tr(' · {0} 실패', d.tests.failed) : ''), LEFT_TEXT_W))
+  const lead = d.status === 'failed' ? tr('실패했어요. ') : d.status === 'cancelled' ? tr('작업을 멈췄어요. ') : ''
+  // The fake/real backends often start a stopped reply with "중단됨:"; the lead already says it.
+  const said = d.status === 'cancelled' ? d.text.replace(/^\s*중단됨\s*:?\s*/, '') : d.text
+  const body = saidLines(lead + (said || (d.status ? '' : tr('(응답 없음)'))), LEFT_TEXT_W)
+  const keep = Math.max(1, room - (facts.length ? facts.length + 1 : 0))
+  const head = body.length > keep ? [...body.slice(0, keep - 1), fit(body[keep - 1] + ' …', LEFT_TEXT_W)] : body
+  while (head.length && head.at(-1) === '') head.pop()
+  return [...head, ...(facts.length ? ['', ...facts] : [])].slice(0, room)
+}
+
+/** Sessions sorted for the list: needs-answer, working, done; newest first inside each. */
+export function sortSessions(list: Session[]): Session[] {
+  const rank: Record<SessionState, number> = { answer: 0, working: 1, done: 2 }
+  return [...list].sort((a, b) => Number(!!b.test) - Number(!!a.test) || rank[a.state] - rank[b.state] || Number(!!b.main) - Number(!!a.main) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+}
+
+/** `[3/5] 테스트 작성 중` style progress, from the newest reply line that has one. */
+export function progressOf(reply: string): { done: number; total: number; step: string } | null {
+  const lines = reply.split('\n').reverse()
+  for (const raw of lines) {
+    const l = raw.replace(META, '').trim()
+    const m = /(?:^|[\s[(])(\d{1,2})\s*\/\s*(\d{1,2})[\])]?\s*(?:단계)?\s*[:·\-–]?\s*(.*)$/.exec(l)
+    if (m && Number(m[2]) > 1 && Number(m[2]) <= 20 && Number(m[1]) <= Number(m[2])) {
+      return { done: Number(m[1]), total: Number(m[2]), step: m[3].trim() }
+    }
+  }
+  return null
+}
+
+function bar(done: number, total: number, cells = 12): string {
+  const n = Math.round((done / total) * cells)
+  return '━'.repeat(n) + '─'.repeat(cells - n)
+}
+
+const LEVELS = '▁▂▃▄▅▆▇█'
+export function levelBar(levels: number[], cells = 16): string {
+  const tail = levels.slice(-cells)
+  const pad = Array(Math.max(0, cells - tail.length)).fill(0)
+  return [...pad, ...tail].map((v) => LEVELS[Math.max(0, Math.min(7, Math.round(v * 7)))]).join('')
+}
+
+const PROGRESS_LINE = /^\s*\[?\d{1,2}\s*\/\s*\d{1,2}\]/
+
+/** Reply lines without tool or progress lines, for the short "what it said" part of a conversation screen. */
+function saidLines(reply: string, width: number): string[] {
+  const prose = reply.split('\n').filter((l) => !l.startsWith(META) && !PROGRESS_LINE.test(l)).join('\n')
+  return replyLines(prose, '', width).filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''))
+}
+
+function tail(lines: string[], n: number): string[] {
+  if (n <= 0) return []
+  const t = lines.slice(-n)
+  while (t.length && t[0] === '') t.shift()
+  return t
+}
+
+/** Everything the full view pages through. */
+export function fullLines(ui: Ui): string[] {
+  const s = ui.session
+  if (s && !s.main) return replyLines(s.text || s.summary || tr('(내용 없음)'), '', W - 20)
+  const prompt = ui.active || ui.approval ? ui.prompt : (ui.done?.prompt ?? ui.prompt)
+  const text = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? ui.reply)
+  const me = prompt ? wrap(tr('나 › ') + clean(prompt).replace(/\s+/g, ' ').trim(), W - 20) : []
+  const q = ui.approval ? ['', ...wrap('▶ ' + clean(ui.approval.summary), W - 20, '   ')] : []
+  return [...me, ...(me.length ? [''] : []), ...replyLines(text || tr('(아직 답이 없어요)'), `${botName(ui)} › `, W - 20), ...q]
+}
+
+export function fullPages(ui: Ui): number {
+  return Math.max(1, Math.ceil(fullLines(ui).length / BODY_LINES))
+}
+
+function header(left: string, right = ''): string {
+  if (!right) return fit(left, HEADER.w - 4)
+  const r = fit(right, 260)
+  let l = fit(left, HEADER.w - 4 - px(r) - 16)
+  // Measure the joined line: widths of the parts do not always add up to the whole.
+  while (px(l + ' ' + r) <= HEADER.w - 4) l += ' '
+  return l + r
+}
+
+/** `left` and `right` on one line of `width` px (left is cut when both do not fit). */
+function spreadIn(left: string, right: string, width: number): string {
+  const l = fit(left, width - px(right) - 16)
+  let out = l
+  while (px(out + ' ') + px(right) <= width) out += ' '
+  return out + right
+}
+
+/** The connection screens: pair (no token), connecting, retry (lost, trying again), offline. */
+function linkScreen(ui: Ui, add: (b: Box) => void, addButtons: () => void): { head: string; hint: string } {
+  const link = ui.link ?? 'connecting'
+  const host = ui.host ? fit(clean(ui.host.replace(/^https?:\/\//, '')), LEFT_TEXT_W) : ''
+  const name = ui.session?.name ?? botName(ui)
+  const title = (text: string) => add({ id: 4, name: 'left', x: LEFT_X, y: 38, w: LEFT_W, h: 60, text: wrap(text, LEFT_TEXT_W).slice(0, 2).join('\n'), color: BRIGHT })
+  const note = (lines: string[]) => add({ id: 7, name: 'note', x: LEFT_X, y: 104, w: LEFT_W, h: 150, text: lines.slice(0, 5).join('\n'), color: DIM })
+  let head: string
+  let hint = tr('▲▼ 이동  ● 선택  ●● 나가기')
+  switch (link) {
+    case 'pair':
+      if (EDITION === 'public') {
+        head = tr('○ Scinco  연결 필요')
+        title(tr('PC에서 scinco 실행'))
+        note([
+          fit(tr('1  PC 터미널: scinco pair'), LEFT_TEXT_W),
+          fit(tr('2  폰: 주소와 6자리 코드 입력'), LEFT_TEXT_W),
+          fit(tr('3  처음이면 폰 화면의 설치 안내'), LEFT_TEXT_W),
+          '',
+          fit(tr('연결되면 이 화면이 바뀌어요'), LEFT_TEXT_W),
+        ])
+        hint = tr('● 다시 확인  ●● 나가기')
+        break
+      }
+      head = tr('○ Orca Glass  연결 필요')
+      title(tr('폰에서 연결 코드를 넣어 주세요'))
+      note([
+        fit(tr('1  웹 채팅 > 안경 앱 연결 코드'), LEFT_TEXT_W),
+        fit(tr('2  폰 Orca Glass > 설정 열기'), LEFT_TEXT_W),
+        fit(tr('3  6자리 넣고 연결하기'), LEFT_TEXT_W),
+        '',
+        fit(tr('연결되면 이 화면이 바뀌어요'), LEFT_TEXT_W),
+      ])
+      hint = tr('● 다시 확인  ●● 나가기')
+      break
+    case 'connecting':
+      head = tr('○ Orca Glass  연결 중')
+      title(tr('Orca 에 연결하고 있어요…'))
+      note([...(host ? [host] : []), '', fit(tr('잠시만 기다려 주세요'), LEFT_TEXT_W)])
+      hint = tr('잠시만요  ●● 나가기')
+      break
+    case 'retry': {
+      head = tr('○ {0}  다시 연결 중', name)
+      title(tr('연결이 끊겼어요'))
+      const when = ui.retryIn ? tr('{0}초 뒤', ui.retryIn) : tr('지금')
+      note([
+        fit(tr('{0}번째 다시 연결 · {1}', ui.attempt ?? 1, when), LEFT_TEXT_W),
+        ...(host ? [host] : []),
+        '',
+        ...wrap(tr('작업은 Orca 에서 계속 돌아가요'), LEFT_TEXT_W),
+      ])
+      break
+    }
+    case 'offline':
+      head = tr('○ Orca Glass  오프라인')
+      title(tr('Orca 에 연결할 수 없어요'))
+      note([
+        ...(ui.error ? [fit(clean(ui.error), LEFT_TEXT_W)] : []),
+        ...(host ? [host] : []),
+        '',
+        ...wrap(tr('네트워크나 브리지를 확인한 뒤 다시 시도하세요'), LEFT_TEXT_W),
+      ])
+      break
+  }
+  addButtons()
+  return { head, hint }
+}
+
+/** "● Research  답변 필요 ... ●● 가기" / "● Glass › 입력 검증  답변 필요 ... ●● 세션 목록에서". */
+export function bannerText(b: NonNullable<Ui['banner']>): string {
+  const what = b.kind === 'notice' ? tr('새 알림') : tr('답변 필요')
+  const icon = b.kind === 'notice' ? '■' : '●'
+  const who = b.bot ? clean(b.botName) : `${clean(b.botName)} › ${clean(b.name)}`
+  return spreadIn(`${icon} ${who}  ${what}`, b.bot ? tr('●● 가기') : tr('●● 세션 목록에서'), BANNER.w - 2 - 8)
+}
+
+export interface Page {
+  boxes: Box[]
+  /** Plain-text mirror for the phone page. */
+  mirror: string
+}
+
+export function render(ui: Ui): Page {
+  const boxes: Box[] = []
+  const add = (b: Box) => boxes.push(b)
+  const bot = botName(ui)
+  const name = ui.session?.name ?? bot
+  let head = ''
+  let hint = tr('▲▼ 이동  ● 선택  ●● 뒤로')
+
+  const label = (b: Button, focused: boolean) =>
+    focused && ui.armed && b.n ? tr('{0} 한 번 더 누름', b.n) : choiceText(b)
+  const addButtons = () => {
+    const list = buttons(ui)
+    const top = ui.focus < MAX_BUTTONS ? 0 : ui.focus - (MAX_BUTTONS - 1)
+    list.slice(top, top + MAX_BUTTONS).forEach((b, i) => {
+      const focused = top + i === ui.focus
+      add({
+        id: 10 + i, name: `btn${i}`, x: BTN.x, y: BTN.y + i * (BTN.h + BTN.gap), w: BTN.w, h: BTN.h,
+        text: fit((focused ? '▶ ' : '') + clean(b.short ?? label(b, focused)), BTN_TEXT_W), color: focused ? BRIGHT : DIM, border: true,
+      })
+    })
+    if (ui.armed) hint = tr('● 한 번 더: 실행   다른 동작: 취소')
+  }
+  /** Full-width choice rows: up to 2 lines each, paged so the focused row is visible. */
+  const addChoiceList = (q: string[]): string => {
+    const list = buttons(ui)
+    const qBox = { id: 4, name: 'left', x: Q.x, y: Q.y, w: Q.w, h: q.length * 27 + 4, text: q.join('\n'), color: BRIGHT }
+    add(qBox)
+    const top = qBox.y + qBox.h + 3
+    const rows = list.map((b, i) => {
+      const focused = i === ui.focus
+      const lines = wrap((focused ? '▶ ' : '   ') + clean(label(b, focused)), OPT_TEXT_W, '      ')
+      const shown = lines.length > 2 ? [lines[0], fit(lines.slice(1).join(' ').replace(/\s+/g, ' '), OPT_TEXT_W)] : lines
+      return { text: shown.join('\n'), h: optH(shown.length), focused }
+    })
+    // Greedy pages from the first row; show the page holding the focus.
+    const pages: number[][] = [[]]
+    let y = top
+    rows.forEach((r, i) => {
+      if (y + r.h > OPT.bottom && pages.at(-1)!.length) {
+        pages.push([])
+        y = top
+      }
+      pages.at(-1)!.push(i)
+      y += r.h + OPT.gap
+    })
+    const at = Math.max(0, pages.findIndex((p) => p.includes(ui.focus)))
+    y = top
+    pages[at].forEach((i, k) => {
+      const r = rows[i]
+      add({ id: 10 + k, name: `opt${k}`, x: OPT.x, y, w: OPT.w, h: r.h, text: r.text, color: r.focused ? BRIGHT : DIM, border: true })
+      y += r.h + OPT.gap
+    })
+    if (ui.armed) hint = tr('● 한 번 더: 실행   다른 동작: 취소')
+    return pages.length > 1 ? `${at + 1}/${pages.length}` : ''
+  }
+  const addBubble = (text?: string) => {
+    if (!text || /^\(.*\)$/.test(text.trim())) return false // "(Glass 알림)": no message of mine
+    add({ id: 3, name: 'bubble', ...BUBBLE, text: fit(clean(text).replace(/\s+/g, ' ').trim(), BUBBLE_TEXT_W), color: DIM, border: true })
+    return true
+  }
+  const addLeft = (lines: string[], y: number, color = BRIGHT) => {
+    const max = Math.floor((258 - y) / 27)
+    add({ id: 4, name: 'left', x: LEFT_X, y, w: LEFT_W, h: 258 - y, text: lines.slice(0, max).join('\n'), color })
+  }
+
+  switch (ui.screen) {
+    case 'bots': {
+      // The root (0.7.0): every bot, what it is for, whether it works, its live sessions, its last words.
+      const list = botItems(ui)
+      const working = ui.bots.filter((b) => b.state !== 'idle').length
+      const asks = ui.bots.filter((b) => b.state === 'answer').length
+      head = header(tr('Orca Glass  봇 {0}', ui.bots.length), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : ''].filter(Boolean).join('  '))
+      const at = list[ui.botFocus]
+      const pos = list.length > BOT_CARDS ? ` ${ui.botFocus + 1}/${list.length}` : ''
+      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
+      // Keep the card above the cursor in view when there is one (like the session list).
+      const top = Math.max(0, Math.min(ui.botFocus - 1, list.length - BOT_CARDS))
+      list.slice(top, top + BOT_CARDS).forEach((b, i) => {
+        const focused = top + i === ui.botFocus
+        const mark = focused ? '▶ ' : ''
+        let lines: string[]
+        if (b.kind === 'new') lines = [fit(tr('{0}+ 새 봇', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
+        else if (b.kind === 'devices') lines = [fit(tr('{0}⚿ 연결된 기기', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
+        else {
+          const right = `${BOT_STATE[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`
+          const here = b.id === ui.bot?.id ? ' ◀' : ''
+          lines = [
+            fit(`${mark}${BOT_ICON[b.state]} ${clean(b.name)}${here}`, BOT_CARD_TEXT_W - px(right) - 14) + '  ' + right,
+            fit(clean(b.purpose || ' ').replace(/\s+/g, ' '), BOT_CARD_TEXT_W),
+            fit(`› ${clean(b.last || tr('아직 말이 없어요')).replace(/\s+/g, ' ')}`, BOT_CARD_TEXT_W),
+          ]
+        }
+        add({
+          id: 20 + i, name: `bot${i}`, x: CARD.x, y: CARD.y + i * (BOT_CARD_H + CARD.gap), w: CARD.w, h: BOT_CARD_H,
+          text: lines.join('\n'), color: focused ? BRIGHT : DIM, border: true,
+        })
+      })
+      break
+    }
+    case 'list': {
+      // Level 2: the sessions Glass started.
+      const list = homeItems(ui)
+      const live = liveSessions(ui)
+      const asks = live.filter((x) => x.state === 'answer').length
+      const works = live.length - asks
+      const past = pastSessions(ui).length
+      head = header(tr('◁ {0}  세션 {1}', bot, live.length), [asks ? `● ${asks}` : '', works ? `○ ${works}` : '', past ? `■ ${past}` : ''].filter(Boolean).join('  '))
+      const at = list[ui.listFocus]
+      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 세션 말하기  ●● {0}', bot)
+        : at?.kind === 'closeall' ? (ui.armed ? tr('● 한 번 더: {0}개 닫기   다른 동작: 취소', past) : tr('● 지난 세션 모두 닫기  ●● {0}', bot))
+        : tr('▲▼ 이동  ● 열기  ●● {0}  길게: 직접 지시', bot)
+      const top = Math.max(0, Math.min(ui.listFocus - 1, list.length - CARDS))
+      list.slice(top, top + CARDS).forEach((s, i) => {
+        const focused = top + i === ui.listFocus
+        const mark = focused ? '▶ ' : ''
+        let first: string
+        if (s.kind === 'new') first = fit(tr('{0}+ 새 세션', mark), CARD_TEXT_W)
+        else if (s.kind === 'closeall') first = fit(`${mark}${focused && ui.armed ? tr('한 번 더 누름 · {0}개 닫기', past) : tr('지난 세션 모두 닫기 ({0})', past)}`, CARD_TEXT_W)
+        else {
+          const label = s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state]
+          first = fit(`${mark}${ICON[s.state]} ${clean(s.name)}`, CARD_TEXT_W - px(label) - 14) + '  ' + label
+        }
+        add({
+          id: 20 + i, name: `card${i}`, x: CARD.x, y: CARD.y + i * (CARD.h + CARD.gap), w: CARD.w, h: CARD.h,
+          text: `${first}\n${fit(clean(s.summary || ' ').replace(/\s+/g, ' '), CARD_TEXT_W)}`,
+          color: focused ? BRIGHT : DIM, border: true,
+        })
+      })
+      break
+    }
+    case 'session': {
+      // Level 3: one worker Glass started. What it said last on the left, its actions on the right.
+      const s = ui.session!
+      head = header(`◁ ${ICON[s.state]} ${name}`, s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state])
+      const room = Math.floor((258 - 38) / 27)
+      const said = saidLines(s.text || s.summary || tr('(아직 내용이 없어요)'), LEFT_TEXT_W)
+      const prog = s.state === 'done' ? null : progressOf(s.text ?? '')
+      const meta = [
+        ...(prog ? [fit(`${bar(prog.done, prog.total)}  ${prog.done}/${prog.total}`, LEFT_TEXT_W)] : []),
+        ...(s.dispatchId ? [fit(`· ${s.dispatchId}`, LEFT_TEXT_W)] : []),
+      ]
+      const keep = room - (meta.length ? meta.length + 1 : 0)
+      const body = said.length > keep ? [...said.slice(0, keep - 1), fit(said[keep - 1] + ' …', LEFT_TEXT_W)] : said
+      addLeft([...body, ...(meta.length ? ['', ...meta] : [])], 38)
+      addButtons()
+      const word = s.state === 'done' ? tr('세션 닫기') : tr('세션 끄기')
+      hint = ui.armed ? tr('● 한 번 더: {0}   다른 동작: 취소', word) : tr('▲▼ 이동  ● 선택  ●● 세션 목록  길게: 직접 지시')
+      break
+    }
+    case 'botdel': {
+      // "봇 삭제" warning: what goes, that it cannot be undone; 취소 focused, 삭제 needs a second tap.
+      head = tr('● 봇 삭제: {0}', clean(bot))
+      addLeft(wrap(deleteWarning(bot), LEFT_TEXT_W).slice(0, 4), 38)
+      boxes.at(-1)!.h = 112
+      add({
+        id: 7, name: 'note', x: LEFT_X, y: 158, w: LEFT_W, h: 96, color: DIM,
+        text: (ui.armed ? [tr('한 번 더 누르면 삭제해요.'), tr('다른 동작은 모두 취소예요.')] : [tr('세션은 꺼지고 채팅은 닫혀요.'), tr('Glass 와 다른 봇은 그대로예요.')]).map((l) => fit(l, LEFT_TEXT_W)).join('\n'),
+      })
+      addButtons()
+      hint = ui.armed ? tr('● 한 번 더: 삭제   다른 동작: 취소') : tr('▲▼ 이동  ● 선택  ●● 취소')
+      break
+    }
+    case 'devices': {
+      // "연결된 기기" (simple): the focused device's details on the left, one button per device.
+      const list = ui.devices
+      head = header(tr('◁ 연결된 기기{0}', list ? ` ${list.length}` : ''), '')
+      const d = list?.[ui.focus]
+      const lines = !list ? [tr('불러오는 중…')]
+        : d ? [
+            fit(`${d.name}${d.self ? tr(' (이 기기)') : ''}`, LEFT_TEXT_W),
+            fit(tr('처음 {0}', shortTime(d.first)), LEFT_TEXT_W),
+            fit(tr('마지막 {0}', shortTime(d.last)), LEFT_TEXT_W),
+            ...(d.legacy ? wrap(tr('0.7.1 이전 기기들이 함께 쓰는 토큰'), LEFT_TEXT_W) : []),
+            '',
+            ...wrap(ui.armed ? tr('한 번 더 누르면 이 기기는 바로 잠겨요') : tr('두 번 누르면 연결을 끊어요'), LEFT_TEXT_W),
+          ]
+        : [...wrap(tr('끊으면 그 기기는 바로 잠기고, 새 코드로만 다시 연결돼요.'), LEFT_TEXT_W)]
+      addLeft(lines, 38, d ? BRIGHT : DIM)
+      addButtons()
+      hint = ui.armed ? tr('● 한 번 더: 연결 끊기   다른 동작: 취소') : tr('▲▼ 이동  ● 연결 끊기  ●● 봇 목록')
+      break
+    }
+    case 'model': {
+      // Model / effort of the Glass conversation (Level 1 "모델·노력").
+      const st = ui.settings
+      head = header(tr('◁ {0}  모델·노력', name), settingsText(st))
+      const note = !st ? [tr('불러오는 중…')]
+        : ui.pick === 'effort' ? [...wrap(tr('노력(effort)을 고르세요. 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', fit(tr('지금: {0}', st.effort ?? tr('없음')), LEFT_TEXT_W)]
+        : [...wrap(tr('모델을 고르세요. 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', fit(tr('지금: {0}', settingsText(st)), LEFT_TEXT_W),
+           ...(st.efforts.length ? [] : ['', ...wrap(tr('이 모델은 노력 단계가 없어요'), LEFT_TEXT_W)])]
+      addLeft(note, 38)
+      addButtons()
+      hint = tr('▲▼ 이동  ● 고르기  ●● 뒤로')
+      break
+    }
+    case 'convo': {
+      const kind = convoKind(ui)
+      const bubble = addBubble(ui.prompt)
+      const y = bubble ? 82 : 38
+      const room = Math.floor((258 - y) / 27)
+      if (kind === 'work') {
+        head = header(tr('○ {0}  작업 중', name), ui.settings ? modelText(ui.settings) : '')
+        const said = saidLines(ui.reply, LEFT_TEXT_W)
+        const prog = progressOf(ui.reply)
+        const tool = ui.lastTool ? [fit('· ' + clean(ui.lastTool), LEFT_TEXT_W)] : []
+        const doing = said.length ? said : [tr('생각하고 있어요…')]
+        const lines = prog
+          ? [...tail(doing, room - 3), '', fit(`${bar(prog.done, prog.total)}  ${prog.done}/${prog.total}`, LEFT_TEXT_W), ...(prog.step ? [fit(clean(prog.step), LEFT_TEXT_W)] : tool)]
+          : [...tail(doing, room - tool.length - (tool.length ? 1 : 0)), ...(tool.length ? ['', ...tool] : [])]
+        addLeft(lines, y)
+        hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
+      } else if (kind === 'ask' && askLayout(ui) === 'list') {
+        // Long option labels: drop the bubble and the reply, the question and the rows fill the screen.
+        boxes.length = 0
+        const a = ui.approval!
+        const q = wrap(clean(a.summary).trim(), Q.w - 6)
+        const shown = q.length > 2 ? [q[0], fit(q.slice(1).join(' '), Q.w - 6)] : q
+        const page = addChoiceList(shown)
+        head = header(tr('● {0}  답변 필요', name), page ? tr('선택지 {0}', page) : '')
+        break
+      } else {
+        const a = ui.approval!
+        head = `● ${name}  ${kind === 'ask' ? tr('답변 필요') : tr('승인 필요')}`
+        const q = wrap(clean(a.summary).trim(), LEFT_TEXT_W)
+        const cmd = a.command && !a.summary.includes(a.command) ? [fit('$ ' + clean(a.command), LEFT_TEXT_W)] : []
+        const ask = [...q, ...cmd].slice(0, room)
+        const said = tail(saidLines(ui.reply, LEFT_TEXT_W), room - ask.length - 1)
+        addLeft([...said, ...(said.length ? [''] : []), ...ask], y)
+      }
+      addButtons()
+      break
+    }
+    case 'result': {
+      // Level 1 while Glass is idle: its latest answer (or how to start), paged by 전체 보기.
+      if (!ui.done) {
+        head = header(tr('■ {0}  봇', name), ui.settings ? modelText(ui.settings) : '')
+        addLeft([...wrap(tr('{0} 와 이야기하는 곳이에요. 길게 눌러 말하면 {1} 가 답하고, 필요하면 세션을 띄워요.', bot, bot), LEFT_TEXT_W), '', fit(tr('세션은 오른쪽 "세션" 에서 봐요'), LEFT_TEXT_W)], 38, DIM)
+        addButtons()
+        hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
+        break
+      }
+      const d = ui.done
+      const st = d.status ?? 'completed'
+      // A failure needs the owner (●); a finished or stopped task is done (■).
+      head = header(`${st === 'failed' ? '●' : '■'} ${name}  ${DONE_TITLE[st]}`, ui.settings ? modelText(ui.settings) : '')
+      const bubble = addBubble(d.prompt)
+      const y = bubble ? 82 : 38
+      addLeft(resultLines(d, Math.floor((258 - y) / 27)), y)
+      hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
+      addButtons()
+      if (ui.armed) hint = tr('● 한 번 더: 봇 끄기   다른 동작: 취소')
+      break
+    }
+    case 'stop': {
+      head = tr('● {0}  멈출까요?', name)
+      const prog = progressOf(ui.reply)
+      const now = prog
+        ? [fit(`${bar(prog.done, prog.total)}  ${prog.done}/${prog.total}`, LEFT_TEXT_W), ...(prog.step ? [fit(clean(prog.step), LEFT_TEXT_W)] : [])]
+        : ui.lastTool ? [fit('· ' + clean(ui.lastTool), LEFT_TEXT_W)] : []
+      addLeft(wrap(tr('하던 작업을 지금 멈출까요?'), LEFT_TEXT_W), 38)
+      boxes.at(-1)!.h = 60
+      add({
+        id: 7, name: 'note', x: LEFT_X, y: 104, w: LEFT_W, h: 150, color: DIM,
+        text: [...now, ...(now.length ? [''] : []), ...wrap(tr('바꾼 파일은 그대로 남고, 다시 지시하면 이어서 해요.'), LEFT_TEXT_W)].slice(0, 5).join('\n'),
+      })
+      addButtons()
+      if (ui.armed) hint = tr('● 한 번 더: 멈추기   다른 동작: 취소')
+      break
+    }
+    case 'full': {
+      const lines = fullLines(ui)
+      const win = window(lines, ui.page, false, BODY_LINES)
+      head = tr('◁ {0}  전체 보기 {1}/{2}', name, win.page, win.pages)
+      hint = ui.session && !ui.session.main ? tr('▲▼ 페이지  ● 직접 지시  ●● 뒤로') : ui.approval ? tr('▲▼ 페이지  ● 답하러 가기  ●● 뒤로') : tr('▲▼ 페이지  ● 말하기  ●● 뒤로')
+      add({ id: 6, name: 'full', ...FULL, text: win.shown.join('\n'), color: BRIGHT })
+      break
+    }
+    case 'speak': {
+      head = ui.intent === 'new' ? tr('● 새 세션  듣는 중') : ui.intent === 'tell' ? tr('● {0}  {1}에게 묻기', name, bot) : ui.intent === 'direct' ? tr('● {0}  직접 지시 듣는 중', name)
+        : ui.intent === 'botname' ? tr('● 새 봇  이름 듣는 중') : ui.intent === 'botpurpose' ? tr('● 새 봇 {0}  할 일 듣는 중', clean(ui.newBot?.name ?? '')) : ui.fresh ? tr('● 새 요청  듣는 중') : tr('● {0}  듣는 중', name)
+      const say = ui.intent === 'new' ? tr('새 세션에서 할 일을 말하세요') : ui.intent === 'tell' ? tr('이 세션에 대해 {0} 에게 물어보세요', bot) : ui.intent === 'direct' ? tr('세션에 바로 보낼 지시를 말하세요')
+        : ui.intent === 'botname' ? tr('새 봇의 이름을 말하세요 (예: 리서치)') : ui.intent === 'botpurpose' ? tr('이 봇이 할 일을 한 문장으로 말하세요') : ui.fresh ? tr('할 일을 말하세요') : tr('편하게 말하세요')
+      addLeft([levelBar(ui.levels), fit(ui.voiceNote ?? say, LEFT_TEXT_W)], 38)
+      boxes.at(-1)!.h = 60
+      const t = ui.heard ? tail(wrap(clean(ui.heard), BOX_TEXT_W), BOX_LINES) : ['…']
+      add({ id: 5, name: 'box', ...BOX, text: t.join('\n'), color: BRIGHT, border: true })
+      addButtons()
+      break
+    }
+    case 'heard': {
+      head = ui.intent === 'new' ? tr('● 새 세션  시작 전 확인') : ui.intent === 'botname' ? tr('● 새 봇  이름 확인') : ui.intent === 'botpurpose' ? tr('● 새 봇  만들기 전 확인')
+        : ui.fresh ? tr('● 새 요청  보내기 전 확인') : tr('● {0}  보내기 전 확인', name)
+      const note = ui.intent === 'new' ? tr('이 일로 새 세션을 시작할까요? {0} 가 워커를 띄워요.', bot)
+        : ui.intent === 'tell' ? tr('{0} 에게 {1} 에 대해 물을까요?', bot, name)
+        : ui.intent === 'direct' ? tr('{0} 에 바로 보낼까요? {1} 를 거치지 않아요.', name, bot)
+        : ui.intent === 'botname' ? tr('이 이름으로 할까요? 다음에 할 일을 말해요.')
+        : ui.intent === 'botpurpose' ? tr('이 봇을 만들까요? 자기 폴더와 규칙으로 따로 돌아요.')
+        : ui.fresh ? tr('이 일로 새 요청을 보낼까요?') : tr('이렇게 들었어요. 맞으면 보내기를 누르세요.')
+      addLeft(wrap(note, LEFT_TEXT_W).slice(0, 2), 38, DIM)
+      boxes.at(-1)!.h = 60
+      const heard = ui.heard.trim() || NOT_HEARD
+      const said = ui.intent === 'botpurpose' ? tr('이름: {0}\n할 일: {1}', ui.newBot?.name ?? '', heard) : heard
+      const t = said.split('\n').flatMap((l) => wrap(clean(l), BOX_TEXT_W))
+      add({ id: 5, name: 'box', ...BOX, text: t.slice(0, BOX_LINES).join('\n'), color: BRIGHT, border: true })
+      addButtons()
+      break
+    }
+  }
+  if (!ui.connected) {
+    boxes.length = 0
+    ;({ head, hint } = linkScreen(ui, add, addButtons))
+  }
+  const footer = ui.toast ? fit(clean(ui.toast), FOOTER.w - 4) : fit(hint, FOOTER.w - 4)
+  // Another session needs the owner: a bright bordered banner over the footer (not on the list,
+  // which already sorts that session to the top, and not while speaking).
+  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model'].includes(ui.screen) ? ui.banner : undefined
+  boxes.unshift(
+    { id: 1, name: 'header', ...HEADER, text: header(head), color: BRIGHT, capture: true },
+    banner
+      ? { id: 2, name: 'banner', ...BANNER, color: BRIGHT, border: true, text: bannerText(banner) }
+      : { id: 2, name: 'footer', ...FOOTER, text: footer, color: DIM },
+  )
+  const mirror = boxes.map((b) => (b.border ? `[${b.text.replace(/\n/g, ' / ')}]` : b.text)).join('\n')
+  return { boxes, mirror }
+}

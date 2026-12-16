@@ -1,0 +1,23 @@
+{
+  "name": "scinco-plugin",
+  "version": "1.0.0",
+  "description": "Even G2 plugin: drive a coding agent through the glasses bridge",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test test/*.test.ts",
+    "pack": "../scripts/pack.sh"
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "@evenrealities/pretext": "^0.1.4"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.3.1",
+    "@evenrealities/evenhub-simulator": "^0.9.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  },
+  "private": true,
+  "type": "module"
+}

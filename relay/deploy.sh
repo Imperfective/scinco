@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# One-command deploy of the relay (Cloudflare Worker on a custom domain).
+#   relay/deploy.sh                 # RELAY_HOST defaults to the relay origin in edition.json
+# Credentials: CLOUDFLARE_API_TOKEN (Workers edit on the account, zone of the relay's domain) from
+# $CLOUDFLARE_ENV (default ~/.config/scinco/cloudflare.env, mode 600), or `npx wrangler login`.
+# The token is only passed to wrangler through the environment; it is never printed or written.
+set -euo pipefail
+cd "$(dirname "$0")"
+edition="$( [ -f ../edition.json ] && echo ../edition.json || echo ../public/edition.json )"
+origin=$(node -p 'require(require("path").resolve(process.argv[1])).relayOrigin' "$edition")
+host="${RELAY_HOST:-${origin#https://}}"
+envf="${CLOUDFLARE_ENV:-$HOME/.config/scinco/cloudflare.env}"
+if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] && [ -f "$envf" ]; then
+  [ "$(stat -c %a "$envf" 2>/dev/null || stat -f %Lp "$envf")" = "600" ] || { echo "$envf must be mode 600" >&2; exit 1; }
+  set -a; . "$envf"; set +a
+fi
+if [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+  # The account the token belongs to (the token is sent only to api.cloudflare.com, never echoed).
+  CLOUDFLARE_ACCOUNT_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/accounts \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(!j.success||!j.result.length)process.exit(1);process.stdout.write(j.result[0].id)})') \
+    || { echo "could not read the Cloudflare account with that token" >&2; exit 1; }
+  export CLOUDFLARE_ACCOUNT_ID
+fi
+w="npx --yes wrangler@4"
+$w whoami >/dev/null 2>&1 || { echo "no Cloudflare credentials: put CLOUDFLARE_API_TOKEN in $envf (600) or run npx wrangler login" >&2; exit 1; }
+sed -i.bak "s/^pattern = .*/pattern = \"$host\"/" wrangler.toml && rm -f wrangler.toml.bak
+if grep -q REPLACE_WITH_KV_ID wrangler.toml; then
+  id=$($w kv namespace create BRIDGES 2>&1 | grep -oE '[0-9a-f]{32}' | head -1)
+  [ -n "$id" ] || { echo "could not create the KV namespace" >&2; exit 1; }
+  sed -i.bak "s/REPLACE_WITH_KV_ID/$id/" wrangler.toml && rm -f wrangler.toml.bak
+fi
+node test.mjs
+$w deploy
+for i in $(seq 1 30); do curl -fsS "https://$host/healthz" >/dev/null 2>&1 && break; sleep 2; done
+curl -fsS "https://$host/healthz" && echo " relay up at https://$host"

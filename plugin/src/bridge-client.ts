@@ -1,0 +1,200 @@
+// Browser client for the glasses bridge. SSE is read over fetch so the bearer token rides in a
+// header (EventSource cannot set headers); the stream resumes from the last seq on reconnect.
+
+import type { SummaryView } from './view'
+import type { AgentSettings, BotCard, DeviceInfo, Session } from './screens'
+
+export interface BridgeEvent {
+  type: 'delta' | 'tool' | 'approval_request' | 'approval_resolved' | 'error' | 'done'
+  seq: number
+  turnId: string
+  [k: string]: any
+}
+
+/** Who this device is, and the device paired last (GET /bots, 0.7.1). */
+export interface DeviceState {
+  self: string
+  legacy: boolean
+  newest?: { id: string; name: string; first: number }
+}
+
+export interface Settings {
+  url: string
+  token: string
+}
+
+declare const __APP_VERSION__: string
+/** Lets the bridge log which build is talking to it (GET /clients). */
+export const CLIENT_HEADER = { 'x-glass-client': `plugin/${typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'}` }
+
+export class BridgeClient {
+  settings: Settings
+  /** The bot every bot-scoped call is about (0.7.0, `?bot=`); empty = the bridge's default (Glass). */
+  bot = ''
+  /** 0.7.1: the bridge refused this device's token (cut off in "연결된 기기", or wrong). */
+  onUnauthorized?: () => void
+
+  constructor(settings: Settings) {
+    this.settings = settings
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    // The version also rides in the query: a WebView that drops custom headers still reports it.
+    const bot = this.bot && !path.startsWith('/bots') && !path.startsWith('/healthz') ? `&bot=${encodeURIComponent(this.bot)}` : ''
+    const q = `${path.includes('?') ? '&' : '?'}glass_client=${encodeURIComponent(CLIENT_HEADER['x-glass-client'])}${bot}`
+    const res = await fetch(this.settings.url.replace(/\/+$/, '') + path + q, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.settings.token}`,
+        ...CLIENT_HEADER,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (res.status === 401 && this.settings.token) this.onUnauthorized?.()
+    if (!res.ok) throw new Error(json.error ?? `${method} ${path} -> ${res.status}`)
+    return json as T
+  }
+
+  health = () => this.call<{ ok: boolean; adapter: string }>('GET', '/healthz')
+  /** 0.7.0: the bot list, the bot the owner used last, whether "+ 새 봇" works on this backend. */
+  bots = () => this.call<{ bots: BotCard[]; last: string; canCreate: boolean; device?: DeviceState }>('GET', '/bots')
+  /** "봇 삭제" (0.7.1): stops its sessions, closes its chat, its folder goes to the trash (7 days). */
+  deleteBot = (id: string) => this.call<{ ok: boolean; id: string; stopped: number; trash?: string; warnings: string[] }>('POST', '/bots/delete', { id })
+  /** "연결된 기기" (0.7.1). */
+  devices = () => this.call<{ devices: DeviceInfo[]; self: string }>('GET', '/devices')
+  revokeDevice = (id: string) => this.call<{ ok: boolean; id: string }>('POST', '/devices/revoke', { id })
+  /** A device still on the shared (pre-0.7.1) token gets its own. */
+  upgrade = (name?: string) => this.call<{ token: string; id: string; name: string }>('POST', '/devices/upgrade', name ? { name } : {})
+  /** A 6-digit code for a new device (only a connected device can make one). */
+  pairCode = () => this.call<{ code: string; expiresIn: number }>('POST', '/pair', {})
+  /** "+ 새 봇": the bridge makes its home folder and rules and starts its chat (first message = turnId). */
+  createBot = (name: string, purpose: string) => this.call<{ ok: boolean; bot: { id: string; name: string; purpose: string }; turnId: string | null }>('POST', '/bots', { name, purpose })
+  /** "봇 끄기": ends its chat; its folder stays. */
+  botOff = (id: string) => this.call<{ ok: boolean; id: string; warning?: string }>('POST', '/bots/off', { id })
+  /** The owner opened this bot: the app opens there next time. */
+  openBot = (id: string) => this.call<{ ok: boolean; last: string }>('POST', '/bots/open', { id })
+  turn = (text: string) => this.call<{ turnId: string }>('POST', '/turn', { text })
+  approve = (id: string, choice: string, option?: string) =>
+    this.call<{ ok: boolean; turnId?: string }>('POST', '/approve', option === undefined ? { id, choice } : { id, option })
+  /** The owner's own (spoken) words as the answer to a confirm question. */
+  answerText = (id: string, text: string) => this.call<{ ok: boolean; turnId?: string }>('POST', '/approve', { id, text })
+  /** Instruction during a running turn (or a new turn when none runs). */
+  steer = (text: string) => this.call<{ turnId: string; steered: boolean }>('POST', '/steer', { text })
+  sessions = () => this.call<{ sessions: Session[]; voice: boolean }>('GET', '/sessions')
+  /** Orchestration: Glass starts a worker ("새 세션으로 시작: <text>"). */
+  newSession = (text: string) => this.call<{ turnId: string; steered: boolean }>('POST', '/sessions/new', { text })
+  /** Orchestration, through Glass: `ask` = "Glass에게 묻기" about one session, else an instruction for Glass to carry. */
+  tell = (id: string, text: string, ask = false) => this.call<{ turnId: string; steered: boolean }>('POST', '/sessions/tell', { id, text, ...(ask ? { ask } : {}) })
+  /** "직접 지시": straight to that worker, not through Glass (`via: glass` when it had no live input). */
+  direct = (id: string, text: string) => this.call<{ ok: boolean; id: string; via: 'chat' | 'terminal' | 'glass'; turnId?: string; steered?: boolean }>('POST', '/sessions/direct', { id, text })
+  /** Live: stops that one worker. Finished: releases it in Orca if held, and drops it from the list. */
+  closeSession = (id: string) => this.call<{ ok: boolean; id: string; action: 'stopped' | 'released' | 'dismissed'; warning?: string }>('POST', '/sessions/close', { id })
+  /** "지난 세션 모두 닫기". */
+  closePast = () => this.call<{ ok: boolean; closed: number; released: number; warnings: string[] }>('POST', '/sessions/close-past', {})
+  agentSettings = () => this.call<AgentSettings>('GET', '/agent-settings')
+  setAgentSettings = (change: { model?: string; effort?: string }) => this.call<AgentSettings>('POST', '/agent-settings', change)
+  voiceOpen = () => this.call<{ id: string }>('POST', '/voice', {})
+  voiceEnd = (id: string) => this.call<{ text: string; seconds: number }>('POST', `/voice/${id}/end`, {})
+  voiceCancel = (id: string) => this.call<{ ok: boolean }>('POST', `/voice/${id}/cancel`, {}).catch(() => null)
+  /** Sends raw PCM (16 kHz s16le mono); returns the live transcript so far. */
+  async voiceAppend(id: string, pcm: Uint8Array): Promise<{ text: string; seconds: number }> {
+    const res = await fetch(`${this.settings.url.replace(/\/+$/, '')}/voice/${id}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${this.settings.token}`, ...CLIENT_HEADER, 'content-type': 'application/octet-stream' },
+      body: pcm as BodyInit,
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(json.error ?? `voice -> ${res.status}`)
+    return json
+  }
+  /** A fake question for the button test (answered in the bridge, never sent to Glass). */
+  clientLog = (entries: unknown[]) => this.call<{ ok: boolean }>('POST', '/client-log', { entries })
+  testQuestion = () => this.call<{ turnId: string }>('POST', '/test-question', {})
+  stop = () => this.call<{ turnId: string | null }>('POST', '/stop', {})
+  summary = (turnId?: string) =>
+    this.call<SummaryView>('GET', `/summary${turnId ? `?turn=${turnId}` : ''}`)
+  turns = () => this.call<{ turns: Array<{ turnId: string; prompt: string; status: string }> }>('GET', '/turns')
+  state = () => this.call<{ adapter: string; activeTurn: string | null; pendingApprovals: BridgeEvent[] }>('GET', '/state')
+
+  /**
+   * Long poll instead of SSE (public edition: the bridge is behind Cloudflare, whose edge holds back
+   * streamed bodies on quick tunnels). Same events, same order; each request returns at once when
+   * there are new ones.
+   */
+  poll = false
+
+  /** A turn's events until `done` by long polling (see `poll`). */
+  private async pollFollow(turnId: string, onEvent: (ev: BridgeEvent) => void, signal?: AbortSignal, onStatus?: (what: string, detail?: string) => void): Promise<void> {
+    let since = 0
+    let fails = 0
+    while (!signal?.aborted) {
+      try {
+        const res = await fetch(`${this.settings.url.replace(/\/+$/, '')}/events?turn=${turnId}&since=${since}&wait=20&glass_client=${encodeURIComponent(CLIENT_HEADER['x-glass-client'])}`, {
+          headers: { authorization: `Bearer ${this.settings.token}`, ...CLIENT_HEADER },
+          signal,
+        })
+        if (res.status === 401) return void this.onUnauthorized?.()
+        if (!res.ok) throw new Error(`events -> ${res.status}`)
+        const { events, closed } = (await res.json()) as { events: BridgeEvent[]; closed: boolean }
+        fails = 0
+        for (const ev of events) {
+          since = ev.seq
+          onEvent(ev)
+          onStatus?.('poll-event', `${ev.type} #${ev.seq}`)
+          if (ev.type === 'done') return
+        }
+        if (closed && !events.length) return
+      } catch (err) {
+        if (signal?.aborted) return
+        if (++fails > 20) return
+        onStatus?.('poll-error', String(err instanceof Error ? err.message : err).slice(0, 120))
+        await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** fails)))
+      }
+    }
+  }
+
+  /** Streams a turn's events until `done`, reconnecting from the last seq if the stream drops. */
+  async follow(turnId: string, onEvent: (ev: BridgeEvent) => void, signal?: AbortSignal, onStatus?: (what: string, detail?: string) => void): Promise<void> {
+    if (this.poll) return this.pollFollow(turnId, onEvent, signal, onStatus)
+    let since = 0
+    for (let attempt = 0; attempt < 20 && !signal?.aborted; attempt++) {
+      try {
+        const res = await fetch(`${this.settings.url.replace(/\/+$/, '')}/events?turn=${turnId}&since=${since}&glass_client=${encodeURIComponent(CLIENT_HEADER['x-glass-client'])}`, {
+          headers: { authorization: `Bearer ${this.settings.token}`, ...CLIENT_HEADER, accept: 'text/event-stream' },
+          signal,
+        })
+        if (res.status === 401) return void this.onUnauthorized?.()
+        if (!res.ok || !res.body) throw new Error(`events -> ${res.status}${res.body ? '' : ' (no body)'}`)
+        onStatus?.('sse-open', `attempt ${attempt} since ${since}`)
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buf = ''
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buf += decoder.decode(value, { stream: true })
+          let cut: number
+          while ((cut = buf.indexOf('\n\n')) >= 0) {
+            const block = buf.slice(0, cut)
+            buf = buf.slice(cut + 2)
+            const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n')
+            if (!data) continue
+            const ev = JSON.parse(data) as BridgeEvent
+            since = ev.seq
+            onEvent(ev)
+            onStatus?.('sse-event', `${ev.type} #${ev.seq}`)
+            if (ev.type === 'done') return
+          }
+        }
+        onStatus?.('sse-end', `since ${since}`)
+      } catch (err) {
+        if (signal?.aborted) return
+        console.warn('[g2] event stream dropped, retrying', err)
+        onStatus?.('sse-error', String(err instanceof Error ? err.message : err).slice(0, 120))
+      }
+      await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** attempt)))
+    }
+  }
+}

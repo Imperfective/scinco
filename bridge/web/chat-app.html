@@ -1,0 +1,698 @@
+<!-- Orca Glass web chat (0.7.1): served by GET /chat/app with a valid token only; /chat mounts it. -->
+<style>
+  :root { color-scheme: dark; }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, sans-serif; background: #0d0f0d; color: #e8f0e8; display: flex; flex-direction: column; height: 100dvh; }
+  header { padding: 10px 14px; border-bottom: 1px solid #243024; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  header b { flex: 1; color: #7fe07f; }
+  header small { color: #8a9; }
+  
+  .msg { margin: 0 0 12px; white-space: pre-wrap; word-break: break-word; }
+  .me { color: #9fd0ff; }
+  .me::before { content: '나 › '; color: #567; }
+  .tool { color: #6c7a6c; font-size: 13px; margin: 2px 0; }
+  .done { color: #7fe07f; font-size: 13px; }
+  .err { color: #ff8a80; }
+  .ask { border: 1px solid #3a5a3a; border-radius: 10px; padding: 10px; margin: 8px 0 12px; background: #132013; }
+  .ask .q { font-weight: 600; margin-bottom: 6px; }
+  .ask code { display: block; color: #ffd27f; font-size: 13px; margin-bottom: 8px; }
+  .ask button { margin: 4px 6px 0 0; }
+  .ask button.opt { display: block; width: 100%; text-align: left; margin: 6px 0 0; }
+  .ask button.rec { background: #3a9a4f; }
+  button { font: inherit; padding: 9px 14px; border: 0; border-radius: 8px; background: #2f7d3f; color: #fff; }
+  button.alt { background: #3a3f3a; }
+  button:disabled { opacity: .45; }
+  form { display: flex; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid #243024; }
+  textarea, input { flex: 1; font: inherit; background: #171b17; color: inherit; border: 1px solid #334033; border-radius: 8px; padding: 9px; }
+  textarea { resize: none; height: 44px; }
+  #login { padding: 24px 14px; }
+  #nav { padding: 6px 14px; border-bottom: 1px solid #243024; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  #nav button { padding: 5px 10px; font-size: 13px; }
+  #nav .here { background: #3a3f3a; }
+  #nav .sep { color: #567; }
+  .view { flex: 1; overflow-y: auto; padding: 12px 14px; }
+  .card { display: block; width: 100%; text-align: left; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; background: #121612; color: inherit; }
+  .card .t { display: flex; gap: 6px; align-items: baseline; }
+  .card .t b { flex: 1; font-weight: 600; }
+  .card .t small { color: #8a9; }
+  .card .s { color: #b8c4b8; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button.kill { background: #7a3030; }
+  #stext { white-space: pre-wrap; word-break: break-word; border: 1px solid #243024; border-radius: 10px; padding: 10px; background: #0b0e0b; font-size: 15px; }
+  #stitle { font-weight: 600; margin-bottom: 8px; }
+  #sacts button { margin: 10px 6px 0 0; }
+  #settings { padding: 8px 14px; border-bottom: 1px solid #243024; font-size: 14px; }
+  #settings .pick button { margin: 4px 4px 0 0; padding: 5px 10px; font-size: 13px; }
+  #settings .pick button.on { background: #3a9a4f; }
+  #settings .pick span { color: #8a9; margin-right: 6px; }
+  #msg { padding: 2px 14px; color: #8f8; font-size: 13px; min-height: 0; }
+  #login input { width: 100%; margin: 8px 0; }
+  .card.here { border-color: #3a9a4f; }
+  .card .p { color: #9ab; font-size: 13px; }
+  .botrow { display: flex; gap: 6px; align-items: stretch; margin: 0 0 8px; }
+  .botrow .card { margin: 0; flex: 1; min-width: 0; }
+  .botrow > button.kill { flex: none; white-space: nowrap; }
+  .botrow .kill { font-size: 13px; padding: 6px 10px; }
+  #newbot { border: 1px solid #243024; border-radius: 10px; padding: 10px; margin-top: 12px; }
+  #newbot input, #newbot textarea { width: 100%; margin: 4px 0; height: auto; }
+  .banner { border: 1px solid #3a9a4f; border-radius: 10px; padding: 6px 10px; margin: 4px 14px; display: flex; gap: 8px; align-items: center; background: #132013; font-size: 14px; }
+  .banner span { flex: 1; }
+  .banner button { padding: 4px 10px; font-size: 13px; }
+  #devices, #botdel { padding: 8px 14px; border-bottom: 1px solid #243024; font-size: 14px; }
+  #devices .dhead { color: #8a9; margin-bottom: 6px; }
+  .dev { display: flex; gap: 8px; align-items: center; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin: 0 0 6px; background: #121612; }
+  .dev.self { border-color: #3a9a4f; }
+  .dev .dt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .dev small { color: #8a9; font-size: 12px; }
+  .dev small.ua { color: #6c7a6c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dev .kill { font-size: 13px; padding: 6px 10px; }
+  .warn { border: 2px solid #c05050; border-radius: 12px; padding: 12px; background: #1c1010; }
+  .warn b { color: #ff9a90; display: block; margin-bottom: 6px; }
+  .warn p { margin: 0 0 10px; }
+  .warn small { color: #b88; display: block; margin-top: 8px; }
+  .wacts { display: flex; gap: 8px; }
+  .wacts button { flex: 1; }
+  .wacts button:focus { outline: 3px solid #7fe07f; outline-offset: 2px; }
+</style>
+<header><b id="botname">Glass</b><small id="status">…</small><button class="alt" id="setbtn" hidden>모델·노력</button><button class="alt" id="pair" hidden>새 기기 연결 코드</button><button class="alt" id="devbtn" hidden>연결된 기기</button><button class="alt" id="stop" hidden>중단</button></header>
+<div id="devices" hidden></div>
+<div id="botdel" hidden></div>
+<div id="nav" hidden></div>
+<div id="settings" hidden></div>
+<div id="log" class="view"></div>
+<div id="sessions" class="view" hidden></div>
+<div id="bots" class="view" hidden><div id="blist"></div>
+  <div id="newbot"><b>+ 새 봇</b> <small>자기 폴더·규칙으로 따로 도는 채팅. Glass 의 규칙을 복사해 이름과 할 일을 넣어요.</small>
+    <input id="nbname" maxlength="24" placeholder="이름 (예: 리서치)" />
+    <textarea id="nbpurpose" rows="2" placeholder="할 일 (예: 논문을 찾아 3줄로 요약)"></textarea>
+    <button id="nbmake">+ 새 봇 만들기</button>
+  </div>
+</div>
+<div id="banners"></div>
+<div id="session" class="view" hidden><div id="stitle"></div><div id="stext"></div></div>
+<div id="msg"></div>
+<form id="f" hidden><textarea id="text" placeholder="Glass 에게 요청…"></textarea><button id="send">보내기</button><button type="button" class="alt" id="newsess" hidden title="이 일로 Glass 가 새 워커 세션을 시작합니다">새 세션</button><button type="button" id="direct" hidden>직접 지시</button><button type="button" class="alt" id="askglass" hidden>Glass에게 묻기</button></form>
+<script>
+// Same API as the glasses plugin (see bridge/src/server.ts). The token stays in localStorage.
+// 0.7.1: this part is served only with a valid token (GET /chat/app); /chat itself is a lock screen.
+const $ = (id) => document.getElementById(id)
+const log = $('log')
+// Several bots (0.7.0): every bot-scoped call names the open bot (?bot=); the bridge remembers the last one.
+let bot = ''
+let botLabel = 'Glass'
+let bots = []
+let botsSeen = null
+let gen = 0
+let ready = false
+// Deep links: #bot=<id> opens that bot, #view=bots the bot list. (Tokens never travel in URLs.)
+const hashParams = new URLSearchParams(location.hash.slice(1))
+const wantBot = hashParams.get('bot')
+const wantView = hashParams.get('view')
+// #view=devices opens "연결된 기기"; #delete=<bot> opens that bot's delete warning (still two taps).
+const wantDelete = hashParams.get('delete')
+if (wantBot || wantView || wantDelete) history.replaceState(null, '', location.pathname)
+let token = localStorage.getItem('glass_token') || ''
+let current = null
+/** The open question (typed text answers it) and the turn to follow after the current one ends. */
+let pendingAsk = null
+let nextTurn = null
+const DANGER = /push|배포|deploy|merge|머지|삭제|지우|delete|remove|\brm\b|reset|force|drop|publish|release|릴리스|운영|prod/i
+const SAFE = /취소|보류|나중|아니|안\s?함|안 ?해|하지\s?않|그만|멈추|중단|건너|그대로|유지|대기|기다|no\b|cancel|skip|later|hold/i
+
+function add(cls, text) {
+  const el = document.createElement('div')
+  el.className = 'msg ' + cls
+  el.textContent = text
+  log.appendChild(el)
+  log.scrollTop = log.scrollHeight
+  return el
+}
+
+function scoped(path) {
+  if (!bot || path.startsWith('/bots') || path.startsWith('/pair')) return path
+  return path + (path.includes('?') ? '&' : '?') + 'bot=' + encodeURIComponent(bot)
+}
+async function api(method, path, body) {
+  const res = await fetch(scoped(path), {
+    method,
+    headers: { authorization: 'Bearer ' + token, 'x-glass-client': 'chat', ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const json = await res.json().catch(() => ({}))
+  if (res.status === 401) { showLogin(); throw new Error('401') }
+  if (!res.ok) throw new Error(json.error || res.status)
+  return json
+}
+
+// The token was cut off ("연결 끊기") or is wrong: forget it and go back to the lock screen.
+function showLogin() {
+  ready = false
+  localStorage.removeItem('glass_token')
+  location.replace('/chat')
+}
+
+function ask(ev) {
+  const box = document.createElement('div')
+  box.className = 'ask'
+  const q = document.createElement('div'); q.className = 'q'; q.textContent = ev.summary; box.appendChild(q)
+  if (ev.command) { const c = document.createElement('code'); c.textContent = '$ ' + ev.command; box.appendChild(c) }
+  const danger = DANGER.test(ev.summary + ' ' + (ev.command || ''))
+  // Numbered options (recommended marked), then 기타: type the answer in the box below.
+  const opts = ev.options ? ev.options.map((o, i) => ({
+      label: (i + 1) + '  ' + o + (i === ev.recommended ? '  (추천)' : ''), body: { id: ev.id, option: o },
+      cls: 'opt' + (i === ev.recommended ? ' rec' : ''), arm: danger && !SAFE.test(o) }))
+    : ev.choices.map((c) => ({ label: { once: '한 번 허용', session: '세션 동안 허용', always: '항상 허용', deny: '거부' }[c] || c, body: { id: ev.id, choice: c }, cls: '' }))
+  const done = () => { pendingAsk = null; $('text').placeholder = botLabel + ' 에게 요청…' }
+  if (ev.options) pendingAsk = { id: ev.id, box, done }
+  opts.forEach((o, i) => {
+    const b = document.createElement('button')
+    b.textContent = o.label
+    b.className = o.cls + (!ev.options && i === opts.length - 1 && opts.length > 1 ? ' alt' : '')
+    b.onclick = async () => {
+      // Dangerous question: the non-declining options need a second tap.
+      if (o.arm && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = o.label + '  · 한 번 더 눌러 확인'; return }
+      box.querySelectorAll('button').forEach((x) => (x.disabled = true))
+      try {
+        const r = await api('POST', '/approve', o.body)
+        b.textContent = '✓ ' + o.label
+        done()
+        if (r.turnId && r.turnId !== current) nextTurn = r.turnId
+      } catch (e) { add('err', '답 전송 실패: ' + e.message); box.querySelectorAll('button').forEach((x) => (x.disabled = false)) }
+    }
+    box.appendChild(b)
+  })
+  if (ev.options) {
+    const other = document.createElement('button')
+    other.className = 'opt alt'
+    other.textContent = '기타 · 직접 입력'
+    other.onclick = () => { $('text').placeholder = '답을 입력하고 보내기'; $('text').focus() }
+    box.appendChild(other)
+  }
+  log.appendChild(box)
+  log.scrollTop = log.scrollHeight
+}
+
+async function follow(turnId) {
+  current = turnId
+  const mine = gen
+  $('stop').hidden = false
+  let since = 0, out = null, finished = false
+  const handle = (ev) => {
+    since = ev.seq
+    if (ev.type === 'delta') { out = out || add('', ''); out.textContent += ev.text; log.scrollTop = log.scrollHeight }
+    else if (ev.type === 'tool') { add('tool', '› ' + ev.name + (ev.detail ? ' ' + ev.detail : '')); out = null }
+    else if (ev.type === 'approval_request') { ask(ev); out = null }
+    else if (ev.type === 'approval_resolved') { if (pendingAsk && pendingAsk.id === ev.id) { pendingAsk.box.querySelectorAll('button').forEach((x) => (x.disabled = true)); pendingAsk.done() } }
+    else if (ev.type === 'error') add('err', ev.message)
+    else if (ev.type === 'done') {
+      if (pendingAsk) { pendingAsk.box.querySelectorAll('button').forEach((x) => (x.disabled = true)); pendingAsk.done() }
+      if (ev.text && (!out || !out.textContent.trim())) add('', ev.text)
+      add('done', { completed: '완료', failed: '실패', cancelled: '중단됨' }[ev.status] || ev.status)
+      finished = true
+      setTimeout(render, 0)
+    }
+  }
+  // Behind Cloudflare (public edition) a stream arrives in bursts: long poll instead (same events).
+  if (window.GLASS_POLL) {
+    for (let fails = 0; !finished && mine === gen && fails < 30;) {
+      try {
+        const res = await fetch('/events?turn=' + turnId + '&since=' + since + '&wait=20', { headers: { authorization: 'Bearer ' + token } })
+        if (res.status === 401) return showLogin()
+        const r = await res.json()
+        if (mine !== gen) break
+        fails = 0
+        r.events.forEach(handle)
+        if (r.closed && !r.events.length) break
+      } catch (e) { fails++; await new Promise((r) => setTimeout(r, 1000 * Math.min(5, fails))) }
+    }
+  }
+  for (let attempt = 0; attempt < 30 && !finished && mine === gen && !window.GLASS_POLL; attempt++) {
+    try {
+      const res = await fetch('/events?turn=' + turnId + '&since=' + since, { headers: { authorization: 'Bearer ' + token } })
+      if (res.status === 401) return showLogin()
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = ''
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break
+        if (mine !== gen) { reader.cancel(); break }  // another bot was opened
+        buf += dec.decode(value, { stream: true })
+        let cut
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, cut); buf = buf.slice(cut + 2)
+          const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n')
+          if (!data) continue
+          handle(JSON.parse(data))
+        }
+      }
+    } catch (e) { await new Promise((r) => setTimeout(r, 1000 * Math.min(5, attempt + 1))) }
+  }
+  if (mine !== gen) return
+  current = null
+  $('stop').hidden = true
+  // A notice question's answer runs as a new turn.
+  if (nextTurn) { const t = nextTurn; nextTurn = null; follow(t) }
+}
+
+$('f').onsubmit = async (e) => {
+  e.preventDefault()
+  const text = $('text').value.trim()
+  if (!text) return
+  try {
+    if (pendingAsk) {
+      // Typed answer to the open question ("기타").
+      const r = await api('POST', '/approve', { id: pendingAsk.id, text })
+      add('me', text); $('text').value = ''
+      pendingAsk.box.querySelectorAll('button').forEach((x) => (x.disabled = true)); pendingAsk.done()
+      if (r.turnId && r.turnId !== current) { if (current) nextTurn = r.turnId; else follow(r.turnId) }
+      return
+    }
+    if (level === 'sessions') return newSession(text)
+    if (level === 'session') return sessionSend(text, 'direct')
+    const { turnId } = await api('POST', '/turn', { text })
+    add('me', text); $('text').value = ''
+    follow(turnId)
+  } catch (err) { if (err.message !== '401') add('err', String(err.message)) }
+}
+$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit() } }
+// A 6-digit one-time code for a new device (glasses app, another browser): it trades the code for
+// its own token. Only an already connected device (or the server terminal) can make one.
+$('pair').onclick = async () => {
+  try {
+    const { code, expiresIn } = await api('POST', '/pair', {})
+    add('', '새 기기 연결 코드: ' + code.slice(0, 3) + ' ' + code.slice(3) + '\n안경 앱 폰 화면 > 설정 > 연결 코드, 또는 다른 브라우저의 /chat 잠금 화면에 넣으세요. ' + Math.round(expiresIn / 60) + '분 동안 한 번만 쓸 수 있어요.')
+  } catch (e) { if (e.message !== '401') add('err', '코드 만들기 실패: ' + e.message) }
+}
+// ── 연결된 기기 (0.7.1): every paired device, first/last seen, 연결 끊기 (second tap) ──
+let devOpen = false
+let devArmed = null
+const when = (t) => { const d = new Date(t); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') }
+async function renderDevices() {
+  const box = $('devices'); box.hidden = !devOpen
+  if (!devOpen) return
+  let r
+  try { r = await api('GET', '/devices') } catch (e) { box.textContent = '기기 목록을 못 읽었어요: ' + e.message; return }
+  box.replaceChildren()
+  const h = document.createElement('div'); h.className = 'dhead'; h.textContent = '연결된 기기 ' + r.devices.length + ' · 끊으면 그 기기는 바로 잠겨요'
+  box.appendChild(h)
+  for (const d of r.devices) {
+    const row = document.createElement('div'); row.className = 'dev' + (d.self ? ' self' : '')
+    const t = document.createElement('div'); t.className = 'dt'
+    const n = document.createElement('b'); n.textContent = d.name + (d.self ? ' (이 기기)' : '')
+    const s = document.createElement('small'); s.textContent = '처음 ' + when(d.first) + ' · 마지막 ' + when(d.last) + (d.legacy ? ' · 0.7.1 이전에 연결된 기기들이 함께 쓰는 토큰' : '')
+    const u = document.createElement('small'); u.className = 'ua'; u.textContent = d.ua || ''
+    t.append(n, s, u)
+    const k = document.createElement('button'); k.className = 'kill'
+    k.textContent = devArmed === d.id ? '한 번 더 눌러 끊기' : '연결 끊기'
+    k.onclick = async (e) => {
+      e.stopPropagation()
+      if (devArmed !== d.id) { devArmed = d.id; return renderDevices() }
+      devArmed = null; k.disabled = true
+      try { await api('POST', '/devices/revoke', { id: d.id }); msg(d.name + ' 연결을 끊었어요') } catch (e) { if (e.message !== '401') msg('끊기 실패: ' + e.message) }
+      if (d.self) return showLogin()
+      renderDevices()
+    }
+    row.append(t, k); box.appendChild(row)
+  }
+}
+$('devbtn').onclick = () => { devOpen = !devOpen; devArmed = null; renderDevices() }
+/** A device on the shared (pre-0.7.1) token swaps it for its own, once; nothing to pair again. */
+async function upgradeToken(r) {
+  if (!r || !r.device || !r.device.legacy) return
+  try {
+    const u = await api('POST', '/devices/upgrade', {})
+    token = u.token; localStorage.setItem('glass_token', token)
+  } catch (e) {}
+}
+/** "새 기기가 연결됐어요": the newest paired device changed and it is not this one. */
+function deviceNotice(r) {
+  const n = r && r.device && r.device.newest
+  if (!n) return
+  const seen = localStorage.getItem('glass_seen_device')
+  localStorage.setItem('glass_seen_device', n.id)
+  if (seen && seen !== n.id && n.id !== r.device.self) {
+    const box = $('banners')
+    const el = document.createElement('div'); el.className = 'banner'
+    const t = document.createElement('span'); t.textContent = '새 기기가 연결됐어요: ' + n.name + ' (' + when(n.first) + ')'
+    const see = document.createElement('button'); see.textContent = '기기 보기'; see.onclick = () => { el.remove(); devOpen = true; renderDevices() }
+    const x = document.createElement('button'); x.className = 'alt'; x.textContent = '닫기'; x.onclick = () => el.remove()
+    el.append(t, see, x); box.appendChild(el)
+  }
+}
+// ── Three levels (0.6.0): Glass (the chat log) → its sessions → one session ──
+const ICON = { answer: '●', working: '○', done: '■' }
+const LABEL = { answer: '답변 필요', working: '작업 중', done: '지난 세션' }
+let level = 'bot'
+let openId = null
+let killArmed = null
+let closeAllArmed = false
+let lastSessions = []
+const workers = () => lastSessions.filter((s) => !s.main && !s.test)
+const live = () => workers().filter((s) => s.state !== 'done')
+const past = () => workers().filter((s) => s.state === 'done').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+function sessionsLabel() {
+  const l = live()
+  return '세션 ' + l.length + (l.some((s) => s.state === 'answer') ? ' ●' : l.length ? ' ○' : '')
+}
+/** The session Glass's newest message is about: its dispatch id, else its name, in the text. */
+function related() {
+  const msgs = [...log.querySelectorAll('.msg:not(.me):not(.tool):not(.done)')]
+  const text = msgs.length ? msgs[msgs.length - 1].textContent : ''
+  if (!text.trim()) return null
+  const ws = workers().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  return ws.find((s) => s.dispatchId && text.includes(s.dispatchId)) || ws.find((s) => s.name.trim().length >= 2 && text.includes(s.name.trim())) || null
+}
+function msg(t) { $('msg').textContent = t || '' }
+function go(lv, id) { level = lv; openId = id || null; killArmed = null; closeAllArmed = false; msg(''); render() }
+function render() {
+  if (!token || !ready) return
+  const s = openId ? lastSessions.find((x) => x.id === openId) : null
+  if (level === 'session' && !s) level = 'sessions'
+  $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
+  $('f').hidden = level === 'bots'
+  $('send').hidden = level !== 'bot'; $('newsess').hidden = level !== 'sessions'
+  $('direct').hidden = level !== 'session' || !(s && s.dispatchId); $('askglass').hidden = level !== 'session'
+  $('askglass').textContent = botLabel + '에게 묻기'; $('botname').textContent = level === 'bots' ? 'Orca Glass' : botLabel
+  $('text').placeholder = level === 'bot' ? (pendingAsk ? '답을 입력하고 보내기' : botLabel + ' 에게 요청…') : level === 'sessions' ? '새 세션에서 할 일…' : (s ? s.name + ' 에게…' : '')
+  // Breadcrumb: 봇 N › <bot> › 세션 N › name
+  const nav = $('nav'); nav.hidden = false; nav.replaceChildren()
+  const crumb = (label, lv, here) => {
+    const b = document.createElement('button'); b.textContent = label; b.className = here ? 'here' : 'alt'
+    b.onclick = () => (lv === 'bots' ? showBots() : go(lv, lv === 'session' ? openId : null)); nav.appendChild(b)
+  }
+  if (bots.length) crumb('봇 ' + bots.length, 'bots', level === 'bots')
+  if (level === 'bots') return renderBots()
+  crumb(botLabel, 'bot', level === 'bot')
+  crumb(sessionsLabel(), 'sessions', level === 'sessions')
+  if (level === 'session' && s) crumb(s.name, 'session', true)
+  const rel = level === 'bot' ? related() : null
+  if (rel) { const b = document.createElement('button'); b.textContent = '세션 보기 · ' + rel.name; b.onclick = () => go('session', rel.id); nav.appendChild(b) }
+  if (level === 'sessions') renderSessions()
+  if (level === 'session' && s) renderSession(s)
+}
+function renderSessions() {
+  const box = $('sessions'); box.replaceChildren()
+  const rank = { answer: 0, working: 1 }
+  for (const s of [...live().sort((a, b) => rank[a.state] - rank[b.state] || (b.updatedAt || 0) - (a.updatedAt || 0)), ...past()]) {
+    const c = document.createElement('button'); c.className = 'card'
+    const t = document.createElement('div'); t.className = 't'
+    const b = document.createElement('b'); b.textContent = ICON[s.state] + ' ' + s.name
+    const st = document.createElement('small'); st.textContent = LABEL[s.state]
+    t.append(b, st)
+    const sum = document.createElement('div'); sum.className = 's'; sum.textContent = s.summary || ' '
+    c.append(t, sum); c.onclick = () => go('session', s.id); box.appendChild(c)
+  }
+  const n = past().length
+  if (n) {
+    const k = document.createElement('button'); k.className = 'kill'; k.style.width = '100%'
+    k.textContent = closeAllArmed ? '한 번 더 눌러 ' + n + '개 닫기' : '지난 세션 모두 닫기 (' + n + ')'
+    k.onclick = async () => {
+      if (!closeAllArmed) { closeAllArmed = true; return render() }
+      closeAllArmed = false; k.disabled = true
+      try { const r = await api('POST', '/sessions/close-past', {}); msg('지난 세션 ' + r.closed + '개 닫았어요' + (r.warnings.length ? ' (경고: ' + r.warnings.join('; ') + ')' : '')) }
+      catch (e) { if (e.message !== '401') msg('닫기 실패: ' + e.message) }
+      loadSessions()
+    }
+    box.appendChild(k)
+  }
+  if (!box.childElementCount) { const e = document.createElement('p'); e.textContent = '아직 세션이 없어요. 아래에 할 일을 쓰고 "새 세션".'; box.appendChild(e) }
+}
+function renderSession(s) {
+  $('stitle').textContent = ICON[s.state] + ' ' + s.name + ' · ' + LABEL[s.state] + (s.dispatchId ? ' · ' + s.dispatchId : '')
+  $('stext').textContent = s.text || s.summary || '(아직 내용이 없어요)'
+  let acts = $('sacts')
+  if (!acts) { acts = document.createElement('div'); acts.id = 'sacts'; $('session').appendChild(acts) }
+  acts.replaceChildren()
+  const isLive = s.state !== 'done'
+  if (isLive && !s.canStop) return
+  const word = isLive ? '끄기' : '닫기'
+  const k = document.createElement('button'); k.className = 'kill'
+  k.textContent = killArmed === s.id ? '한 번 더 눌러 ' + word : '세션 ' + word
+  k.onclick = async () => {
+    // Closing is hard to undo: the second tap does it. Live: stop that worker; finished: off the list.
+    if (killArmed !== s.id) { killArmed = s.id; return render() }
+    killArmed = null; k.disabled = true
+    try {
+      const r = await api('POST', '/sessions/close', { id: s.id })
+      msg(s.name + ': ' + (r.action === 'stopped' ? '껐어요' : '닫았어요') + (r.warning ? ' (Orca 정리 실패: ' + r.warning + ')' : ''))
+      if (r.action !== 'stopped') level = 'sessions'
+    } catch (e) { if (e.message !== '401') msg('닫기 실패: ' + e.message) }
+    loadSessions()
+  }
+  acts.appendChild(k)
+}
+async function newSession(text) {
+  try {
+    const r = await api('POST', '/sessions/new', { text })
+    $('text').value = ''; go('bot'); add('me', '새 세션으로 시작: ' + text)
+    if (!r.steered && r.turnId !== current) { if (current) nextTurn = r.turnId; else follow(r.turnId) }
+    setTimeout(loadSessions, 1500)
+  } catch (e) { if (e.message !== '401') msg('새 세션 실패: ' + e.message) }
+}
+/** Level 3: "직접 지시" goes straight to the worker; "Glass에게 묻기" asks Glass about it. */
+async function sessionSend(text, how) {
+  const s = lastSessions.find((x) => x.id === openId)
+  if (!s || !text) return
+  try {
+    if (how === 'direct') {
+      const r = await api('POST', '/sessions/direct', { id: s.id, text })
+      $('text').value = ''
+      if (r.via === 'glass') {
+        go('bot'); add('me', '[' + s.name + '] ' + text); msg('세션이 닫혀 있어 Glass 를 거쳐 보냈어요')
+        if (r.turnId && !r.steered && r.turnId !== current) { if (current) nextTurn = r.turnId; else follow(r.turnId) }
+      } else { msg(s.name + ' 에 바로 보냈어요'); setTimeout(loadSessions, 1500) }
+      return
+    }
+    const r = await api('POST', '/sessions/tell', { id: s.id, text, ask: true })
+    $('text').value = ''; go('bot'); add('me', '[' + s.name + '] ' + text)
+    if (!r.steered && r.turnId !== current) { if (current) nextTurn = r.turnId; else follow(r.turnId) }
+  } catch (e) { if (e.message !== '401') msg('보내기 실패: ' + e.message) }
+}
+async function loadSessions() {
+  if (!token) return
+  const mine = gen
+  try { const r = (await api('GET', '/sessions')).sessions; if (mine === gen) { lastSessions = r; render() } } catch (e) {}
+}
+// ── Bots (0.7.0): the list, + 새 봇, 봇 끄기, switching, banners from the other bots ──
+const BI = { answer: '●', working: '●', idle: '○' }
+const BL = { answer: '답변 필요', working: '작업 중', idle: '쉬는 중' }
+let offArmed = null
+let makeArmed = false
+function showBots() { level = 'bots'; offArmed = null; makeArmed = false; msg(''); loadBots().then(render); render() }
+function renderBots() {
+  const box = $('blist'); box.replaceChildren()
+  for (const b of bots) {
+    const row = document.createElement('div'); row.className = 'botrow'
+    const c = document.createElement('button'); c.className = 'card' + (b.id === bot ? ' here' : '')
+    const t = document.createElement('div'); t.className = 't'
+    const n = document.createElement('b'); n.textContent = BI[b.state] + ' ' + b.name
+    const st = document.createElement('small'); st.textContent = BL[b.state] + (b.live ? ' · 세션 ' + b.live : '')
+    t.append(n, st)
+    const p = document.createElement('div'); p.className = 'p'; p.textContent = b.purpose || ' '
+    const l = document.createElement('div'); l.className = 's'; l.textContent = b.last ? '› ' + b.last : '아직 말이 없어요'
+    c.append(t, p, l); c.onclick = () => openBot(b.id)
+    row.appendChild(c)
+    if (!b.default) {
+      const k = document.createElement('button'); k.className = 'kill'
+      k.textContent = offArmed === b.id ? '한 번 더 눌러 끄기' : '봇 끄기'
+      k.onclick = async () => {
+        if (offArmed !== b.id) { offArmed = b.id; return render() }
+        offArmed = null; k.disabled = true
+        try { const r = await api('POST', '/bots/off', { id: b.id }); msg(b.name + ' 봇을 껐어요 (폴더는 남아요)' + (r.warning ? ' · 채팅 닫기 실패: ' + r.warning : '')); if (bot === b.id) setBot(bots.find((x) => x.default) || bots[0]) }
+        catch (e) { if (e.message !== '401') msg('봇 끄기 실패: ' + e.message) }
+        await loadBots(); render()
+      }
+      row.appendChild(k)
+      const del = document.createElement('button'); del.className = 'kill'; del.textContent = '봇 삭제'
+      del.onclick = (e) => { e.stopPropagation(); openBotDelete(b) }
+      row.appendChild(del)
+    }
+    box.appendChild(row)
+  }
+  $('newbot').hidden = !canCreate
+  $('nbmake').textContent = makeArmed ? '한 번 더 눌러 만들기' : '+ 새 봇 만들기'
+}
+// "봇 삭제" (0.7.1): a warning first (취소 focused), then 삭제, then one more tap. Anything else cancels.
+let delBot = null
+let delArmed = false
+function openBotDelete(b) { delBot = b; delArmed = false; renderBotDelete() }
+function closeBotDelete(note) { if (!delBot) return; delBot = null; delArmed = false; renderBotDelete(); if (note) msg(note) }
+function renderBotDelete() {
+  const box = $('botdel'); box.hidden = !delBot; box.replaceChildren()
+  if (!delBot) return
+  const b = delBot
+  const card = document.createElement('div'); card.className = 'warn'
+  const h = document.createElement('b'); h.textContent = '봇 삭제: ' + b.name
+  const p = document.createElement('p'); p.textContent = '봇 삭제: ' + b.name + '. 대화, 규칙, 메모 폴더가 모두 지워지고 되돌릴 수 없어요.'
+  const acts = document.createElement('div'); acts.className = 'wacts'
+  const no = document.createElement('button'); no.className = 'alt'; no.textContent = '취소'
+  no.onclick = (e) => { e.stopPropagation(); closeBotDelete('삭제를 취소했어요') }
+  const yes = document.createElement('button'); yes.className = 'kill'; yes.textContent = delArmed ? '한 번 더 누르면 삭제' : '삭제'
+  yes.onclick = async (e) => {
+    e.stopPropagation()
+    if (!delArmed) { delArmed = true; return renderBotDelete() }
+    yes.disabled = true; no.disabled = true; yes.textContent = '삭제하는 중…'
+    try {
+      const r = await api('POST', '/bots/delete', { id: b.id })
+      delBot = null; delArmed = false; renderBotDelete()
+      msg(b.name + ' 봇을 삭제했어요' + (r.stopped ? ' · 세션 ' + r.stopped + '개 끔' : '') + (r.warnings && r.warnings.length ? ' · 경고: ' + r.warnings.join('; ') : ''))
+      if (bot === b.id) setBot(bots.find((x) => x.default) || bots[0])
+    } catch (e) { delBot = null; delArmed = false; renderBotDelete(); if (e.message !== '401') msg('봇 삭제 실패: ' + e.message) }
+    await loadBots(); render()
+  }
+  acts.append(no, yes); card.append(h, p, acts); box.appendChild(card)
+  if (delArmed) { const n = document.createElement('small'); n.textContent = '다른 곳을 누르면 취소돼요'; card.appendChild(n) }
+  no.focus()
+}
+// Any other tap (outside the warning) cancels it.
+document.addEventListener('click', (e) => { if (delBot && !$('botdel').contains(e.target)) closeBotDelete('삭제를 취소했어요') }, true)
+document.addEventListener('keydown', (e) => { if (delBot && e.key === 'Escape') closeBotDelete('삭제를 취소했어요') })
+let canCreate = false
+async function loadBots() {
+  try {
+    const r = await api('GET', '/bots')
+    deviceNotice(r)
+    bots = r.bots; canCreate = r.canCreate
+    // Another bot starts asking or says something on its own: a banner that names it, with 가기.
+    const prev = botsSeen
+    botsSeen = new Map(bots.map((b) => [b.id, { state: b.state, notice: b.notice && b.notice.turnId }]))
+    if (prev) for (const b of bots) {
+      if (b.id === bot) continue
+      const was = prev.get(b.id)
+      if (b.state === 'answer' && (!was || was.state !== 'answer')) banner(b, '답변 필요')
+      else if (b.notice && was && b.notice.turnId !== was.notice) banner(b, '새 알림')
+    }
+    const me = bots.find((b) => b.id === bot)
+    if (me && me.name !== botLabel) { botLabel = me.name; render() }
+    if (level === 'bots') render()
+    return r
+  } catch (e) { return null }
+}
+function banner(b, what) {
+  const box = $('banners')
+  const el = document.createElement('div'); el.className = 'banner'
+  const t = document.createElement('span'); t.textContent = (what === '새 알림' ? '■ ' : '● ') + b.name + ' · ' + what
+  const go2 = document.createElement('button'); go2.textContent = '가기'; go2.onclick = () => { el.remove(); openBot(b.id) }
+  const x = document.createElement('button'); x.className = 'alt'; x.textContent = '닫기'; x.onclick = () => el.remove()
+  el.append(t, go2, x); box.appendChild(el)
+  setTimeout(() => el.remove(), 60000)
+}
+function setBot(b) {
+  gen++
+  bot = b.id; botLabel = b.name; localStorage.setItem('glass_bot', b.id)
+  current = null; pendingAsk = null; nextTurn = null; knownTurns = null; lastSessions = []
+  $('stop').hidden = true; log.replaceChildren(); settingsOpen = false; $('settings').hidden = true
+  for (const el of [...$('banners').children]) if (el.firstChild.textContent.includes(' ' + b.name + ' · ')) el.remove()
+}
+/** Opens a bot: its last answer (or the running turn), its sessions. */
+async function openBot(id, opts) {
+  const b = bots.find((x) => x.id === id) || { id, name: id }
+  if (b.id !== bot || (opts && opts.fresh)) setBot(b)
+  api('POST', '/bots/open', { id }).catch(() => {})
+  level = 'bot'; msg(''); render()
+  if (opts && opts.turnId) { add('me', opts.prompt || ''); return follow(opts.turnId), loadSessions() }
+  try {
+    const st = await api('GET', '/state')
+    if (st.activeTurn) { add('tool', '진행 중인 턴에 다시 붙습니다'); follow(st.activeTurn) }
+    else {
+      const sm = await api('GET', '/summary').catch(() => null)
+      if (sm && sm.turnId) { if (!/^\(.+\)$/.test(sm.prompt)) add('me', sm.prompt); add('', sm.text || sm.headline || '') }
+      else add('tool', botLabel + ' 에게 아직 아무 말도 안 했어요')
+    }
+  } catch (e) {}
+  loadSessions()
+}
+$('nbmake').onclick = async () => {
+  const name = $('nbname').value.trim(), purpose = $('nbpurpose').value.trim()
+  if (!name || !purpose) return msg('봇 이름과 할 일을 모두 쓰세요')
+  if (!makeArmed) { makeArmed = true; return render() }
+  makeArmed = false; $('nbmake').disabled = true; msg(name + ' 봇을 만드는 중…')
+  try {
+    const r = await api('POST', '/bots', { name, purpose })
+    $('nbname').value = ''; $('nbpurpose').value = ''
+    await loadBots()
+    msg(r.bot.name + ' 봇을 만들었어요')
+    await openBot(r.bot.id, { fresh: true, turnId: r.turnId, prompt: '새 봇: ' + r.bot.name + ' · ' + r.bot.purpose })
+  } catch (e) { if (e.message !== '401') msg('봇 만들기 실패: ' + e.message) }
+  $('nbmake').disabled = false
+}
+setInterval(loadBots, 10000)
+setInterval(loadSessions, 10000)
+$('newsess').onclick = () => { const t = $('text').value.trim(); if (!t) return $('text').focus(); newSession(t) }
+$('direct').onclick = () => { const t = $('text').value.trim(); if (!t) return $('text').focus(); sessionSend(t, 'direct') }
+$('askglass').onclick = () => { const t = $('text').value.trim(); if (!t) return $('text').focus(); sessionSend(t, 'ask') }
+// Model / effort of Glass (applied from its next reply).
+let settingsOpen = false
+async function renderSettings() {
+  const box = $('settings'); box.hidden = !settingsOpen; box.replaceChildren()
+  if (!settingsOpen) return
+  let st
+  try { st = await api('GET', '/agent-settings') } catch (e) { box.textContent = '모델 정보를 못 읽었어요: ' + e.message; return }
+  const row = (label, values, cur, key) => {
+    const w = document.createElement('div'); w.className = 'pick'
+    const l = document.createElement('span'); l.textContent = label; w.appendChild(l)
+    for (const v of values) {
+      const b = document.createElement('button'); b.textContent = v.label + (v.id === cur ? ' (지금)' : ''); b.className = v.id === cur ? 'on' : 'alt'
+      b.onclick = async () => {
+        msg('바꾸는 중…')
+        try { const r = await api('POST', '/agent-settings', { [key]: v.id }); msg('바꿨어요: ' + (r.modelLabel || r.model) + (r.effort ? ' · ' + r.effort : '') + ' (다음 답부터)') }
+        catch (e) { if (e.message !== '401') msg('바꾸기 실패: ' + e.message) }
+        renderSettings()
+      }
+      w.appendChild(b)
+    }
+    box.appendChild(w)
+  }
+  const now = document.createElement('div'); now.textContent = botLabel + ' 지금: ' + (st.modelLabel || st.model || '기본') + (st.effort ? ' · ' + st.effort : ''); box.appendChild(now)
+  row('모델', st.models, st.model, 'model')
+  if (st.efforts.length) row('노력', st.efforts.map((e) => ({ id: e, label: e })), st.effort, 'effort')
+  else { const n = document.createElement('div'); n.textContent = '이 모델은 노력 단계가 없어요'; box.appendChild(n) }
+}
+$('setbtn').onclick = () => { settingsOpen = !settingsOpen; renderSettings() }
+$('stop').onclick = () => api('POST', '/stop', {}).catch(() => {})
+
+// Glass also writes on its own (worker reports): the bridge keeps them as "(Glass 알림)" turns.
+let knownTurns = null
+async function pollNotices() {
+  if (!token || current || level === 'bots') return
+  try {
+    const { turns } = await api('GET', '/turns')
+    // Glass asked something on its own: follow the open notice to show its buttons.
+    const st = await api('GET', '/state')
+    if (st.activeTurn && !current) { knownTurns = new Set(turns.map((t) => t.turnId)); return follow(st.activeTurn) }
+    if (knownTurns) for (const t of turns) if (!knownTurns.has(t.turnId) && /^\(.+ 알림\)$/.test(t.prompt) && t.status !== 'running') {
+      const s = await api('GET', '/summary?turn=' + t.turnId)
+      const ev = await fetch('/events?turn=' + t.turnId + (window.GLASS_POLL ? '&wait=1' : ''), { headers: { authorization: 'Bearer ' + token } }).then((r) => (r.status === 401 ? (showLogin(), '') : r.text()))
+      const done = window.GLASS_POLL ? (JSON.parse(ev || '{"events":[]}').events || []).find((e) => e.type === 'done')
+        : ev.split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === 'done')
+      add('', '🔔 ' + ((done && done.text) || s.headline))
+    }
+    knownTurns = new Set(turns.map((t) => t.turnId))
+  } catch (e) {}
+}
+setInterval(pollNotices, 10000)
+
+async function start() {
+  if (!token) return showLogin()
+  try {
+    // A browser still on the shared (pre-0.7.1) token gets its own first.
+    await upgradeToken(await api('GET', '/bots').catch(() => null))
+    const st = await api('GET', '/state')
+    $('f').hidden = false; ready = true; $('pair').hidden = false; $('setbtn').hidden = false; $('devbtn').hidden = false
+    $('status').textContent = '연결됨 · ' + st.adapter
+    // Several bots: open the one used last on any device (else this browser's last, else Glass).
+    const r = await loadBots()
+    if (r && r.bots.length) {
+      const want = r.bots.find((b) => b.id === wantBot) || r.bots.find((b) => b.id === r.last) || r.bots.find((b) => b.id === localStorage.getItem('glass_bot')) || r.bots[0]
+      bot = ''
+      await openBot(want.id, { fresh: true })
+      if (wantView === 'bots' || wantDelete) showBots()
+      if (wantView === 'devices') { devOpen = true; renderDevices() }
+      const del = wantDelete && bots.find((b) => b.id === wantDelete && !b.default)
+      if (del) setTimeout(() => openBotDelete(del), 300)
+      return
+    }
+    loadSessions()
+    if (st.activeTurn && st.activeTurn !== current) { add('tool', '진행 중인 턴에 다시 붙습니다'); follow(st.activeTurn) }
+  } catch (e) { if (e.message !== '401') $('status').textContent = '연결 실패' }
+}
+start()
+</script>

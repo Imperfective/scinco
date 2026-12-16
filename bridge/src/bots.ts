@@ -1,0 +1,304 @@
+// Several bots (0.7.0). Each bot is its own long-lived agent conversation with its own turns,
+// sessions and model settings: one TurnManager + one adapter per bot. Glass is the default bot and
+// cannot be removed. The list (and the last bot the owner used) lives in bots.json.
+//
+// The backend decides what a bot is (BotBackend): on this server's Orca, a chat in the bot's own
+// home folder (like Glass in glass-home); in the fake backend, a scripted adapter. A later backend
+// (Orca on the owner's home PC) only has to implement the same interface.
+
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { moveToTrash } from './trash.ts'
+import type { TurnManager } from './turns.ts'
+import { HttpError, type SessionInfo } from './types.ts'
+
+export interface BotSpec {
+  id: string
+  name: string
+  /** One line: what the bot is for. */
+  purpose: string
+  /** The bot's home folder (Orca backend). */
+  home?: string
+  /** Glass: the bot old clients talk to, never removed. */
+  isDefault?: boolean
+  createdAt: number
+  /** Removed from the list ("봇 끄기"); its folder and turns are kept, it can be made again. */
+  off?: boolean
+}
+
+/** One card of the bot list (GET /bots). */
+export interface BotCard {
+  id: string
+  name: string
+  purpose: string
+  default: boolean
+  /** answer: the bot or one of its sessions waits for the owner; working: it or a session works. */
+  state: 'answer' | 'working' | 'idle'
+  /** Live sessions it started (needs-answer + working). */
+  live: number
+  asks: number
+  /** Its latest reply (or what it is doing), one line. */
+  last: string
+  updatedAt?: number
+  /** The newest message it sent on its own (for banners: "<bot> 새 알림"). */
+  notice?: { turnId: string; at: number }
+}
+
+/** What makes and drives bots on one backend. */
+export interface BotBackend {
+  readonly name: string
+  /** Prepares a new bot (its home folder, rules, ...). Absent: this backend cannot make bots. */
+  prepare?(bot: BotSpec): Promise<BotSpec>
+  /** The first message a new bot gets (it introduces itself; on Orca it also makes its Run). */
+  firstMessage?(bot: BotSpec): string
+  /** "봇 삭제": unregisters the bot in the backend (Orca: hides its folder). Files are not touched. */
+  forget?(bot: BotSpec): Promise<{ warning?: string }>
+}
+
+export interface RegistryOptions {
+  backend: BotBackend
+  /** Glass. */
+  defaultBot: Omit<BotSpec, 'createdAt' | 'isDefault'>
+  /** bots.json (optional: without it the list is in memory only). */
+  file?: string
+  /** Builds the conversation of one bot (its adapter, state files). */
+  make: (bot: BotSpec) => TurnManager
+  /** "봇 삭제" moves the bot's folder and these files to `<trashDir>/<id>-<time>/` (kept 7 days). */
+  trashDir?: string
+  stateFiles?: (bot: BotSpec) => string[]
+}
+
+const flat = (t: string) => t.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim()
+
+/** A folder-safe id from the name ("Research Bot" -> research-bot; Hangul only -> bot-<hex>). */
+export function botId(name: string, taken: ReadonlySet<string>): string {
+  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
+  let id = slug.length >= 2 ? slug : `bot-${Math.random().toString(16).slice(2, 6)}`
+  for (let n = 2; taken.has(id); n++) id = `${slug.length >= 2 ? slug : 'bot'}-${n}`
+  return id
+}
+
+export class BotRegistry {
+  private bots: BotSpec[] = []
+  /** Deleted bots' ids: never reused, and their old Runs stay theirs (not Glass's). */
+  private deleted: string[] = []
+  private managers = new Map<string, TurnManager>()
+  private opts: RegistryOptions
+  /** The bot the owner used last: clients open there. */
+  last: string
+
+  constructor(opts: RegistryOptions) {
+    this.opts = opts
+    const def: BotSpec = { ...opts.defaultBot, isDefault: true, createdAt: 0 }
+    let saved: { bots?: BotSpec[]; last?: string; deleted?: string[] } = {}
+    if (opts.file && existsSync(opts.file)) {
+      try {
+        saved = JSON.parse(readFileSync(opts.file, 'utf8'))
+      } catch (err) {
+        console.warn(`could not load ${opts.file}: ${err}`)
+      }
+    }
+    const others = (saved.bots ?? []).filter((b) => b && typeof b.id === 'string' && b.id !== def.id && !b.isDefault)
+    this.bots = [def, ...others]
+    this.deleted = (saved.deleted ?? []).filter((x) => typeof x === 'string')
+    this.last = saved.last && this.on(saved.last) ? saved.last : def.id
+  }
+
+  /** One bot over a given conversation (tests, and the server's single-manager form). */
+  static single(manager: TurnManager): BotRegistry {
+    const r = new BotRegistry({ backend: { name: manager.adapterName }, defaultBot: { id: 'glass', name: manager.bot, purpose: '' }, make: () => manager })
+    return r
+  }
+
+  get defaultId(): string {
+    return this.bots[0].id
+  }
+
+  get canCreate(): boolean {
+    return !!this.opts.backend.prepare
+  }
+
+  get adapterName(): string {
+    return this.manager().adapterName
+  }
+
+  /** Bots on the list, Glass first, then in the order they were made. */
+  list(): BotSpec[] {
+    return this.bots.filter((b) => !b.off)
+  }
+
+  /** Ids of every bot ever made (removed ones too): their Runs stay theirs. */
+  known(): ReadonlySet<string> {
+    return new Set([...this.bots.map((b) => b.id), ...this.deleted])
+  }
+
+  private on(id: string): BotSpec | undefined {
+    return this.bots.find((b) => b.id === id && !b.off)
+  }
+
+  spec(id?: string | null): BotSpec {
+    const b = this.on(id || this.defaultId)
+    if (!b) throw new HttpError(404, `no bot ${id}`)
+    return b
+  }
+
+  /** The conversation of one bot (default: Glass). Started on first use. */
+  manager(id?: string | null): TurnManager {
+    const bot = this.spec(id)
+    let m = this.managers.get(bot.id)
+    if (!m) {
+      m = this.opts.make(bot)
+      this.managers.set(bot.id, m)
+    }
+    return m
+  }
+
+  /** Starts every bot on the list (their watchers hear worker reports from the start). */
+  startAll(): void {
+    for (const b of this.list()) this.manager(b.id)
+  }
+
+  /** The bot that owns a turn (turn ids are unique across bots). */
+  forTurn(turnId: string | null | undefined): TurnManager | undefined {
+    if (!turnId) return undefined
+    for (const m of this.managers.values()) if (m.has(turnId)) return m
+    return undefined
+  }
+
+  private save(): void {
+    const file = this.opts.file
+    if (!file) return
+    try {
+      const bots = this.bots.filter((b) => !b.isDefault)
+      writeFileSync(file + '.tmp', JSON.stringify({ bots, last: this.last, ...(this.deleted.length ? { deleted: this.deleted } : {}) }, null, 1), { mode: 0o600 })
+      renameSync(file + '.tmp', file)
+    } catch (err) {
+      console.warn(`could not save ${file}: ${err}`)
+    }
+  }
+
+  /** The owner opened this bot (clients open there next time). */
+  open(id: string): BotSpec {
+    const bot = this.spec(id)
+    if (this.last !== bot.id) {
+      this.last = bot.id
+      this.save()
+    }
+    return bot
+  }
+
+  /** The bot list with each bot's state, live sessions and latest words. */
+  async cards(): Promise<BotCard[]> {
+    return Promise.all(this.list().map(async (bot) => {
+      const m = this.manager(bot.id)
+      const rows: SessionInfo[] = await m.sessions().catch(() => [m.mainSession()])
+      const main = rows.find((s) => s.main) ?? m.mainSession()
+      const workers = rows.filter((s) => !s.main && !s.test)
+      const live = workers.filter((s) => s.state !== 'done')
+      const asks = live.filter((s) => s.state === 'answer').length + (main.state === 'answer' || rows.some((s) => s.test) ? 1 : 0)
+      const state: BotCard['state'] = asks ? 'answer' : main.state === 'working' || live.length ? 'working' : 'idle'
+      const notice = m.lastNotice()
+      const updatedAt = Math.max(main.updatedAt ?? 0, ...workers.map((s) => s.updatedAt ?? 0)) || undefined
+      return {
+        id: bot.id, name: bot.name, purpose: bot.purpose, default: !!bot.isDefault, state, live: live.length, asks,
+        last: flat(main.summary ?? '').slice(0, 160), ...(updatedAt ? { updatedAt } : {}),
+        ...(notice ? { notice: { turnId: notice.turnId, at: notice.at } } : {}),
+      }
+    }))
+  }
+
+  /**
+   * "+ 새 봇": prepares the bot (Orca: its home folder with rules copied from Glass), starts its
+   * conversation and sends its first message. A removed bot of the same name comes back instead.
+   */
+  async create(name: string, purpose: string): Promise<{ bot: BotSpec; turnId: string | null; revived: boolean }> {
+    if (!this.opts.backend.prepare) throw new HttpError(501, `${this.opts.backend.name} 백엔드는 새 봇을 만들 수 없어요`)
+    name = flat(name).replace(/^["'“”‘’]+|["'“”‘’.]+$/g, '').slice(0, 24).trim()
+    purpose = flat(purpose).slice(0, 200)
+    if (!name) throw new HttpError(400, '봇 이름이 필요해요')
+    if (!purpose) throw new HttpError(400, '봇이 할 일이 필요해요')
+    const same = (b: BotSpec) => b.name.toLowerCase() === name.toLowerCase()
+    if (this.list().some(same)) throw new HttpError(409, `${name} 봇이 이미 있어요`)
+    const old = this.bots.find((b) => b.off && same(b))
+    const draft: BotSpec = old
+      ? { ...old, purpose, off: false }
+      : { id: botId(name, this.known()), name, purpose, createdAt: Date.now() }
+    let bot: BotSpec
+    try {
+      bot = await this.opts.backend.prepare(draft)
+    } catch (err) {
+      throw err instanceof HttpError ? err : new HttpError(502, `봇을 만들지 못했어요: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`)
+    }
+    if (old) Object.assign(old, bot, { off: false })
+    else this.bots.push(bot)
+    this.last = bot.id
+    this.save()
+    const m = this.manager(bot.id)
+    const first = this.opts.backend.firstMessage?.(bot)
+    const turnId = first ? m.startTurn(first) : null
+    return { bot, turnId, revived: !!old }
+  }
+
+  /** "봇 끄기": ends the bot's conversation and takes it off the list; its folder stays. */
+  async remove(id: string): Promise<{ id: string; warning?: string }> {
+    const bot = this.spec(id)
+    if (bot.isDefault) throw new HttpError(409, `${bot.name} 은(는) 기본 봇이라 끌 수 없어요`)
+    const m = this.managers.get(bot.id)
+    let warning: string | undefined
+    if (m) {
+      warning = (await m.closeBot().catch((err) => ({ warning: String(err?.message ?? err) }))).warning
+      this.managers.delete(bot.id)
+    }
+    bot.off = true
+    if (this.last === bot.id) this.last = this.defaultId
+    this.save()
+    return { id: bot.id, ...(warning ? { warning } : {}) }
+  }
+
+  /**
+   * "봇 삭제" (0.7.1): stops the bot's own running sessions (nothing of other bots), ends its chat,
+   * unregisters it in the backend, and moves its home folder and its state files (turns, session,
+   * dismissed) to the trash, where they stay 7 days. The bot leaves the list for good; its id is
+   * never given to a new bot. Glass cannot be deleted. Works for a bot that was turned off too.
+   */
+  async delete(id: string): Promise<{ id: string; name: string; stopped: number; trash?: string; warnings: string[] }> {
+    const bot = this.bots.find((b) => b.id === id)
+    if (!bot) throw new HttpError(404, `no bot ${id}`)
+    if (bot.isDefault) throw new HttpError(409, `${bot.name} 은(는) 기본 봇이라 삭제할 수 없어요`)
+    const warnings: string[] = []
+    const why = (err: unknown) => String(err instanceof Error ? err.message : err).slice(0, 200)
+    // An off bot has no conversation running: build one just to find and stop its sessions.
+    const m = this.managers.get(bot.id) ?? this.opts.make(bot)
+    let stopped = 0
+    const rows = await m.sessions().catch((err) => (warnings.push(`세션 목록: ${why(err)}`), []))
+    for (const s of rows) {
+      if (s.main || s.test || s.state === 'done' || !s.canStop) continue
+      try {
+        await m.closeSession(s.id)
+        stopped++
+      } catch (err) {
+        warnings.push(`${s.name}: ${why(err)}`)
+      }
+    }
+    const closed = await m.closeBot().catch((err) => ({ warning: why(err) }))
+    if (closed.warning) warnings.push(`채팅 닫기: ${closed.warning}`)
+    this.managers.delete(bot.id)
+    if (this.opts.backend.forget) {
+      const r = await this.opts.backend.forget(bot).catch((err) => ({ warning: why(err) }))
+      if (r.warning) warnings.push(`Orca 등록 해제: ${r.warning}`)
+    }
+    let trash: string | undefined
+    const files = [...(bot.home ? [bot.home] : []), ...(this.opts.stateFiles?.(bot) ?? [])]
+    if (this.opts.trashDir && files.some((f) => existsSync(f))) {
+      try {
+        trash = moveToTrash(this.opts.trashDir, bot.id, files, `봇 삭제: ${bot.name} (${bot.id}) · 할 일: ${bot.purpose}`)
+      } catch (err) {
+        warnings.push(`휴지통으로 옮기기: ${why(err)}`)
+      }
+    }
+    this.bots = this.bots.filter((b) => b !== bot)
+    if (!this.deleted.includes(bot.id)) this.deleted.push(bot.id)
+    if (this.last === bot.id) this.last = this.defaultId
+    this.save()
+    return { id: bot.id, name: bot.name, stopped, ...(trash ? { trash } : {}), warnings }
+  }
+}

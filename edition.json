@@ -1,0 +1,13 @@
+{
+  "appName": "Scinco",
+  "packageId": "dev.scinco.glasses",
+  "relayOrigin": "https://relay.scinco.dev",
+  "tunnelWhitelist": "https://*.trycloudflare.com",
+  "repo": "Imperfective/scinco",
+  "defaultBotName": "Scinco",
+  "cli": "scinco",
+  "wakePhrase": {
+    "ko": "헤이 신코",
+    "en": "Hey Scinco"
+  }
+}

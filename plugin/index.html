@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orca Glass</title>
+    <style>
+      body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 14px; background: #111; color: #eee; }
+      h1 { font-size: 17px; margin: 0 0 10px; }
+      label { display: block; margin: 10px 0 4px; color: #aaa; font-size: 13px; }
+      /* Inputs must stay selectable/pastable inside the iOS WebView. */
+      input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+      .row { display: flex; gap: 6px; align-items: center; }
+      .row input { flex: 1; }
+      .row button { margin-top: 0; white-space: nowrap; }
+      #pair-msg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
+      input, textarea { width: 100%; box-sizing: border-box; background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 8px; font: inherit; }
+      button { margin-top: 8px; padding: 9px 14px; border: 0; border-radius: 6px; background: #3a7; color: #fff; font: inherit; }
+      .mirror { margin-top: 14px; background: #000; color: #4f4; font: 13px/1.35 ui-monospace, monospace; padding: 8px; border-radius: 6px; white-space: pre-wrap; min-height: 140px; }
+      .mirror b { display: block; color: #8f8; border-bottom: 1px solid #2a2; margin-bottom: 4px; }
+      details { margin-top: 14px; }
+      #ask { margin: 12px 0; border: 1px solid #3a5a3a; border-radius: 10px; padding: 10px; background: #132013; }
+      #ask .q { font-weight: 600; margin-bottom: 6px; }
+      #ask code { display: block; color: #ffd27f; font-size: 13px; margin-bottom: 6px; }
+      #ask .opt { display: block; width: 100%; text-align: left; margin-top: 6px; background: #2b4a2b; }
+      #ask .opt.rec { background: #3a7; }
+      #ask .opt.other { background: #333; }
+      .card { display: block; width: 100%; text-align: left; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #151a15; color: #eee; }
+      .card .t { display: flex; gap: 6px; align-items: baseline; }
+      .card .t b { flex: 1; font-weight: 600; }
+      .card .t small { color: #8a9; }
+      .card .s { color: #bcc; font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #nav { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+      #nav .crumb { margin: 0; padding: 5px 10px; background: #2b4a2b; font-size: 13px; }
+      #nav .crumb.here { background: #333; opacity: 1; }
+      #nav .crumb + .crumb::before { content: '› '; color: #8a9; }
+      #botreply { background: #0b0f0b; border: 1px solid #243024; border-radius: 10px; padding: 10px; max-height: 45vh; overflow-y: auto; white-space: pre-wrap; }
+      #botreply .me { color: #9fd0ff; margin-bottom: 6px; }
+      #botreply .me::before { content: '나 › '; color: #567; }
+      .acts button { margin: 8px 6px 0 0; }
+      button.alt { background: #333; }
+      button.kill { background: #6a2b2b; }
+      button.wide { display: block; width: 100%; margin-top: 10px; }
+      #stext { background: #0b0f0b; border: 1px solid #243024; border-radius: 10px; padding: 10px; max-height: 45vh; overflow-y: auto; white-space: pre-wrap; font-size: 14px; }
+      #stitle { font-weight: 600; margin-bottom: 6px; }
+      #settingsbox { margin-top: 8px; border: 1px solid #243024; border-radius: 10px; padding: 8px; }
+      .pick span { color: #8a9; font-size: 13px; margin-right: 6px; }
+      .pick button { margin: 4px 4px 0 0; padding: 5px 10px; font-size: 13px; }
+      .pick button.on { background: #3a7; }
+      .empty { color: #8a9; font-size: 13px; margin-top: 8px; }
+      .card.here { border-color: #3a7; }
+      .card .p { color: #9ab; font-size: 13px; margin-top: 2px; }
+      button.small { padding: 4px 10px; font-size: 12px; margin: 4px 0 4px auto; display: block; }
+      #newbot { margin-top: 12px; border: 1px solid #243024; border-radius: 10px; padding: 8px 10px; }
+      #newbot input, #newbot textarea { margin-bottom: 6px; }
+      #botdel { margin: 10px 0; border: 2px solid #c05050; border-radius: 12px; padding: 12px; background: #1c1010; }
+      #botdel b { color: #ff9a90; display: block; margin-bottom: 6px; }
+      #botdel p { margin: 0 0 10px; }
+      #botdel small { color: #b88; display: block; margin-top: 8px; }
+      .wacts { display: flex; gap: 8px; }
+      .wacts button { flex: 1; margin-top: 0; }
+      .wacts button:focus { outline: 3px solid #7fe07f; outline-offset: 2px; }
+      .dev { display: flex; gap: 8px; align-items: center; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #151a15; }
+      .dev.self { border-color: #3a7; }
+      .dev .dt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .dev small { color: #8a9; font-size: 12px; }
+      .dev small.ua { color: #6c7a6c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dev button.small { margin: 0; }
+      #setup { border: 1px solid #3a7; border-radius: 12px; padding: 12px; margin-bottom: 12px; background: #101a12; }
+      #setup h2 { font-size: 16px; margin: 0 0 8px; }
+      #setup code { display: block; background: #000; color: #ffd27f; padding: 6px; border-radius: 6px; font-size: 12px; margin: 4px 0 8px; word-break: break-all; -webkit-user-select: text; user-select: text; }
+      #setup small { color: #8a9; display: block; }
+      #setup-msg, #wake-msg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
+      #wakebox small { color: #8a9; display: block; font-size: 12px; margin-top: 6px; }
+      #codemsg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
+    </style>
+  </head>
+  <body>
+    <h1>Orca Glass <small id="version" style="color:#8a9;font-weight:400"></small></h1>
+    <section id="setup" hidden>
+      <h2>PC에서 scinco 를 실행하고 6자리 코드를 입력하세요</h2>
+      <small>처음이면 PC 터미널에서 설치:</small>
+      <code id="setup-install"></code>
+      <small>이미 설치했으면 새 코드:</small>
+      <code>scinco pair</code>
+      <label for="setup-addr">PC 주소</label>
+      <input id="setup-addr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PC 주소 (예: abcd-efgh-jkmn)" />
+      <label for="setup-code">6자리</label>
+      <div class="row">
+        <input id="setup-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
+        <button id="setup-go">연결</button>
+      </div>
+      <div id="setup-msg"></div>
+    </section>
+    <div id="nav"></div>
+    <section id="lv-bots" hidden>
+      <div id="botdel" hidden></div>
+      <div id="blist"></div>
+      <div id="newbot">
+        <label for="botname">+ 새 봇 (자기 폴더와 규칙으로 따로 도는 채팅)</label>
+        <input id="botname" maxlength="24" placeholder="이름 (예: 리서치)" />
+        <textarea id="botpurpose" rows="2" placeholder="할 일 (예: 논문을 찾아 3줄로 요약)"></textarea>
+        <button id="botmake" style="background:#2b4a6a">+ 새 봇 만들기</button>
+      </div>
+    </section>
+    <section id="lv-bot" hidden>
+      <div id="botreply"></div>
+      <div id="ask" hidden></div>
+      <div class="acts" id="botacts"></div>
+      <div id="settingsbox" hidden></div>
+      <label for="prompt" id="promptlabel">Glass 에게 (안경은 길게 눌러 말하기)</label>
+      <textarea id="prompt" rows="3" placeholder="예: 로그인 버그 고쳐줘"></textarea>
+      <button id="send">보내기</button>
+    </section>
+    <section id="lv-sessions" hidden>
+      <label for="newtext" id="newlabel">새 세션 (Glass 가 워커를 시작)</label>
+      <textarea id="newtext" rows="2" placeholder="예: 결제 모듈에 환불 API 추가"></textarea>
+      <button id="newsess" style="background:#2b4a6a">+ 새 세션으로 시작</button>
+      <div id="slist"></div>
+    </section>
+    <section id="lv-session" hidden>
+      <div id="stitle"></div>
+      <div id="stext"></div>
+      <textarea id="sprompt" rows="2" placeholder="이 세션에 보낼 말"></textarea>
+      <div class="acts">
+        <button id="sdirect">직접 지시</button>
+        <button id="sask" class="alt">Glass에게 묻기</button>
+        <button id="skill" class="kill">세션 닫기</button>
+      </div>
+    </section>
+    <div id="homemsg" style="color:#8f8;font-size:13px;min-height:1em;margin-top:6px"></div>
+
+    <div class="mirror"><b id="mirror-status"></b><span id="mirror"></span></div>
+
+    <details id="settings">
+      <summary>설정</summary>
+      <label for="pair-code">연결 코드 (이미 연결된 기기 — 웹 채팅 /chat 의 "새 기기 연결 코드" — 에서 받은 6자리)</label>
+      <div class="row">
+        <input id="pair-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
+        <button id="pair-go">코드로 연결</button>
+      </div>
+      <div id="pair-msg"></div>
+      <label>연결된 기기</label>
+      <div id="devlist"></div>
+      <div class="row"><button id="devload" class="alt">기기 목록 보기</button><button id="newcode" class="alt">새 기기 연결 코드</button></div>
+      <div id="codemsg"></div>
+      <div id="wakebox" hidden>
+        <label><input type="checkbox" id="wake-on" style="width:auto" /> <span>웨이크 워드</span></label>
+        <div id="wake-desc"></div>
+        <div class="row"><button id="wake-rec" class="alt"></button><button id="wake-clear" class="alt">등록 지우기</button></div>
+        <div id="wake-msg"></div>
+        <small id="wake-note"></small>
+      </div>
+      <div id="advanced">
+      <label for="url">브리지 URL</label>
+      <input id="url" autocomplete="off" />
+      <label for="token">토큰 (Bearer)</label>
+      <div class="row">
+        <input id="token" type="password" autocomplete="off" />
+        <button id="paste">붙여넣기</button>
+      </div>
+      <button id="save">저장 후 연결</button>
+      </div>
+    </details>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,69 @@
+// 0.7.0: the bot list (root), "+ 새 봇" by voice (name, then purpose, then confirm), another bot's
+// Level 1 with its own name and model, "봇 끄기" on the second tap, banners that name the bot.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { bannerText, botItems, buttons, render, type Ui } from '../src/screens.ts'
+import { botScreens, orchScreens } from '../src/fixtures.ts'
+
+const s = botScreens
+const head = (u: Ui) => render(u).boxes[0].text
+const foot = (u: Ui) => render(u).boxes[1].text
+const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('bot')).map((b) => b.text)
+const labels = (u: Ui) => buttons(u).map((b) => b.label)
+const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+
+test('bot list: every bot with its state, live sessions, purpose and last words; + 새 봇 last', () => {
+  const u = s['bots-1-list']
+  assert.deepEqual(botItems(u).map((b) => b.name), ['Glass', 'Research', '서버 점검', '새 봇', '연결된 기기'])
+  assert.match(head(u), /^Orca Glass  봇 3 +● 1 답변 필요  ● 1 작업 중$/)
+  const [glass, research] = cards(u)
+  const g = glass.split('\n')
+  assert.match(g[0], /^▶ ● Glass ◀ +작업 중 · 세션 2$/, 'focused, open now (◀), working with two live sessions')
+  assert.match(g[1], /기본 봇/)
+  assert.match(g[2], /^› 결제 모듈 세션이/)
+  assert.match(research, /^● Research +답변 필요 · 세션 1\n논문·자료를 찾아 3줄로 요약\n› 찾은 논문 5편/)
+  assert.match(foot(u), /▲▼ 이동 1\/5  ● 열기  ●● 나가기/)
+  const third = cards(s['bots-3-new'])
+  assert.match(third.at(-1)!, /^▶ \+ 새 봇\n이름과 할 일을 말하면/)
+  assert.match(foot(s['bots-3-new']), /길게: 새 봇 말하기/)
+  assert.equal(cards(s['bots-2-list-research']).length, 2, 'two cards a screen')
+  assert.deepEqual(botItems({ ...u, canCreate: false }).map((b) => b.name), ['Glass', 'Research', '서버 점검', '연결된 기기'], 'no + 새 봇 when the backend cannot make bots')
+})
+
+test('+ 새 봇: name heard -> purpose -> confirm shows both -> 봇 만들기', () => {
+  assert.match(head(s['bots-4-name-heard']), /^● 새 봇  이름 확인/)
+  assert.deepEqual(labels(s['bots-4-name-heard']), ['다음: 할 일 말하기', '다시 말하기', '취소'])
+  assert.match(head(s['bots-5-purpose-speak']), /^● 새 봇 문서 정리  할 일 듣는 중/)
+  assert.match(box(s['bots-5-purpose-speak'], 'left'), /이 봇이 할 일을/)
+  const c = s['bots-6-confirm']
+  assert.match(head(c), /^● 새 봇  만들기 전 확인/)
+  assert.deepEqual(labels(c), ['봇 만들기', '다시 말하기', '취소'])
+  assert.match(box(c, 'box'), /^이름: 문서 정리\n할 일: README 와 docs/)
+})
+
+test('another bot\'s Level 1: its name, its model with the version, its sessions; 봇 끄기 needs a second tap', () => {
+  const r = s['bots-8-research']
+  assert.match(head(r), /^● Research  답변 필요/)
+  assert.deepEqual(labels(r).slice(0, 4), ['최신순', '인용 많은 순', '그만', '기타 · 말로 답하기'])
+  const list = s['bots-9-research-sessions']
+  assert.match(head(list), /^◁ Research  세션 1/)
+  assert.match(foot(list), /●● Research/)
+  const off = s['bots-11-botoff']
+  assert.match(head(off), /^■ Research  완료 +Sonnet 5\.5$/, 'the current model with its version in the header')
+  assert.deepEqual(labels(off), ['말하기', '세션 1 ○', '전체 보기', '모델·노력', '한 번 더 누름', '봇 삭제'])
+  assert.match(foot(off), /한 번 더/)
+  assert.ok(!labels({ ...off, armed: false, bot: { id: 'glass', name: 'Glass', default: true } }).includes('봇 끄기'), 'Glass cannot be turned off')
+  assert.ok(labels({ ...off, armed: false }).includes('봇 끄기'))
+  assert.match(head(s['bots-12-model']), /모델·노력 +Sonnet 5\.5 · high$/)
+  assert.deepEqual(labels(s['bots-12-model']).slice(0, 4), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5'])
+  assert.match(head(s['bots-7-made']), /^■ 문서 정리  완료 +Opus 5\.5$/)
+  assert.deepEqual(labels({ ...orchScreens['lv3-session'], bot: { id: 'research', name: 'Research' } }).slice(0, 2), ['직접 지시', 'Research에게 묻기'])
+})
+
+test('banners name the bot: another bot asks (●● 가기), a session of this bot asks (●● 세션 목록에서)', () => {
+  const b = s['bots-10-banner']
+  assert.match(box(b, 'banner'), /^● Research  답변 필요 +●● 가기$/)
+  assert.match(bannerText({ id: 'r', name: 'Research', bot: 'research', botName: 'Research', kind: 'notice' }), /^■ Research  새 알림 +●● 가기$/)
+  assert.match(bannerText({ id: 'w1', name: '결제 모듈', botName: 'Glass' }), /^● Glass › 결제 모듈  답변 필요 +●● 세션 목록에서$/)
+  assert.equal(render({ ...b, screen: 'bots' }).boxes.find((x) => x.name === 'banner'), undefined, 'not on the bot list itself')
+})

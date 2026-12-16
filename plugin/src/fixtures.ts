@@ -1,0 +1,171 @@
+// Fixture states for the extra screens (tests, and `?fixture=<name>` in the simulator for the
+// design mockups under design/extra/). Not used on the phone.
+import { sortSessions, type BotCard, type DeviceInfo, type Ui } from './screens.ts'
+
+const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
+const sessions = sortSessions([
+  { ...glass, state: 'working', summary: '빌드 중' },
+  { id: 'w1', name: '결제 모듈', state: 'answer', summary: '재시도는 몇 번으로 할까요?' },
+])
+const glassBot: BotCard = { id: 'glass', name: 'Glass', purpose: '기본 봇 · 코딩 요청과 워커 세션 관리', default: true, state: 'idle', live: 0, last: '' }
+const base: Ui = {
+  screen: 'list', connected: true, sessions, listFocus: 0, focus: 0, page: 0, armed: false, reply: '', active: false, levels: [], heard: '',
+  bots: [glassBot], bot: { id: 'glass', name: 'Glass', default: true }, botFocus: 0,
+}
+const main = sessions.find((s) => s.main)!
+const done = {
+  prompt: '결제 실패 처리 고쳐줘', status: 'completed' as const, changedFiles: ['src/payment.rs', 'tests/payment.rs'], tests: { passed: 12, failed: 0 },
+  text: '결제 실패 재시도를 넣었습니다 (재시도: 3번). 네트워크 오류만 재시도하고 카드 거절은 바로 실패로 처리합니다. 테스트 12개 통과. main 에 push 했습니다.',
+}
+const failed = { prompt: '빌드 실패 고쳐줘', status: 'failed' as const, changedFiles: ['package.json'], text: '의존성 설치에서 막혔어요. vite 8 과 플러그인 버전이 맞지 않아요 (ERESOLVE). package.json 은 고치기 전 상태 그대로예요.' }
+const host = 'https://bridge.example.com'
+
+export const extraScreens: Record<string, Ui> = {
+  'extra-1-pair': { ...base, connected: false, link: 'pair', host },
+  'extra-2-connecting': { ...base, connected: false, link: 'connecting', host },
+  'extra-3-retry': { ...base, connected: false, link: 'retry', host, attempt: 2, retryIn: 4, session: main },
+  'extra-4-offline': { ...base, connected: false, link: 'offline', host, error: 'Failed to fetch' },
+  'extra-5-empty': { ...base, screen: 'result', session: main, sessions: [glass] },
+  'extra-6-new-speak': { ...base, screen: 'speak', session: main, fresh: true, levels: [0.2, 0.8, 0.5, 1, 0.1, 0.6], heard: '로그인 페이지에 비밀번호 보기 버튼 추가해 줘' },
+  'extra-7-new-heard': { ...base, screen: 'heard', session: main, fresh: true, heard: '로그인 페이지에 비밀번호 보기 버튼 추가해 줘' },
+  'extra-8-result': { ...base, screen: 'result', session: main, done },
+  'extra-9-failed': { ...base, screen: 'result', session: main, done: failed },
+  'extra-10-stop': { ...base, screen: 'stop', session: main, active: true, reply: 'payment.rs를 고치고 있어요.\n[3/5] 테스트 작성 중\n' },
+  'extra-11-stop-confirm2': { ...base, screen: 'stop', session: main, active: true, reply: '[3/5] 테스트 작성 중\n', focus: 1, armed: true },
+  'extra-12-banner': { ...base, screen: 'convo', session: main, prompt: '3번', reply: 'payment.rs를 고치고 있어요.\n[3/5] 테스트 작성 중\n', active: true, banner: { id: 'w1', name: '결제 모듈', botName: 'Glass' } },
+}
+
+
+// Glass's questions as numbered buttons (0.4.1): short labels in the right column, long ones as a
+// full-width list, recommended first, "기타 · 말로 답하기" last, second tap on dangerous options.
+const ask = (summary: string, options: string[], extra: Record<string, unknown> = {}) =>
+  ({ id: 'q1', summary, choices: ['once', 'deny'], options, ...extra })
+const notice = '두 기능을 한 브랜치로 합쳤습니다(f00856e). plugin 58 통과 / 0 실패, bridge 23 통과 / 0 실패입니다.\n'
+const merge = ask('추천대로 main 반영과 배포 준비를 할까요?', ['진행', 'main 합치기만', '취소/보류'], { recommended: 0, command: 'git merge feature/paging-notices' })
+const convo = { ...base, screen: 'convo' as const, session: main, active: false }
+export const choiceScreens: Record<string, Ui> = {
+  'choice-1-short': { ...convo, prompt: '결제 실패 처리 고쳐줘', reply: '재시도 로직을 넣었습니다.\n', approval: ask('재시도는 몇 번으로 할까요?', ['3번', '5번', '없음'], { recommended: 0 }) },
+  'choice-2-list': { ...convo, prompt: '(Glass 알림)', reply: '작업이 끝나면 지금도 알림이 뜹니다.\n', approval: ask('어떤 알림을 만들까요?', ['안경 진동·배너 강화', '휴대폰 푸시 알림', '2분마다 진행 알림', '취소/보류'], { recommended: 0 }) },
+  'choice-3-move': { ...convo, prompt: '(Glass 알림)', reply: '작업이 끝나면 지금도 알림이 뜹니다.\n', focus: 2, approval: ask('어떤 알림을 만들까요?', ['안경 진동·배너 강화', '휴대폰 푸시 알림', '2분마다 진행 알림', '취소/보류'], { recommended: 0 }) },
+  'choice-4-merge': { ...convo, prompt: '(Glass 알림)', reply: notice, approval: merge },
+  'choice-5-confirm2': { ...convo, prompt: '(Glass 알림)', reply: notice, approval: merge, armed: true },
+  'choice-6-other': { ...convo, prompt: '(Glass 알림)', reply: notice, approval: merge, focus: 3 },
+  'choice-7-paged': {
+    ...convo, prompt: '빌드 실패 고쳐줘', reply: '원인은 vite 8 과 플러그인 버전 충돌입니다.\n', focus: 0,
+    approval: ask('어떻게 고칠까요?', ['플러그인을 vite 8 지원 버전으로 올리고 lockfile 도 새로 만든 뒤 테스트까지 다시 돌리기', 'vite 를 7 로 내려서 지금 플러그인 그대로 쓰기', '플러그인을 빼고 직접 설정으로 바꾸기', 'overrides 로 버전 충돌만 우선 막아 두기', '오늘은 그대로 두고 내일 다시 보기'], { recommended: 0, soft: true }),
+  },
+  'choice-8-yesno': { ...convo, prompt: 'NOTES 정리해줘', reply: 'NOTES.md 정리를 끝냈습니다. 커밋은 아직 안 했습니다.\n', approval: ask('바로 커밋할까요?', ['네', '아니요'], { soft: true }) },
+}
+choiceScreens['choice-9-page2'] = { ...choiceScreens['choice-7-paged'], focus: 4 }
+Object.assign(extraScreens, choiceScreens)
+
+// Three levels (0.6.0): Level 1 = Glass (the bot), Level 2 = its sessions, Level 3 = one session.
+const H = 3600_000
+const now = Date.now()
+const orchSessions = sortSessions([
+  { id: 'main', name: 'Glass', state: 'done', summary: '결제 모듈 세션이 질문을 남겼어요', main: true, updatedAt: now },
+  { id: 'w1', name: '결제 모듈', state: 'answer', summary: '재시도는 몇 번으로 할까요?', dispatchId: 'ctx_7f3a91c2d0e4', canStop: true, updatedAt: now - 60_000,
+    text: '결제 실패 재시도를 넣는 중입니다.\n\n확인 필요: 재시도는 몇 번으로 할까요?\n- 3번 (추천)\n- 5번\n- 없음' },
+  { id: 'w2', name: '입력 검증', state: 'working', summary: '[2/4] 경계값 테스트 작성 중', dispatchId: 'ctx_2b8e44f0a913', canStop: true, updatedAt: now - 120_000,
+    text: 'signup 폼의 입력 검증을 고치고 있어요. 이메일·전화번호 형식, 빈 값, 너무 긴 값을 막습니다.\n[2/4] 경계값 테스트 작성 중' },
+  { id: 'w3', name: 'README 정리', state: 'done', summary: 'README 3개 파일 수정', dispatchId: 'ctx_c41d07b9e2aa', canStop: true, updatedAt: now - 20 * 60_000,
+    text: 'README 3개 파일을 고쳤어요. 설치, 사용법, 문제 해결 절을 다시 썼습니다. 커밋 1개(a1b2c3d), 테스트는 그대로 통과합니다.' },
+  { id: 'w4', name: '로그 정리', state: 'done', summary: '오래된 로그 12개 지움', dispatchId: 'ctx_0a9b', old: true, updatedAt: now - 8 * H },
+  { id: 'w5', name: '의존성 점검', state: 'done', summary: '업데이트 3개 제안', dispatchId: 'ctx_0c1d', old: true, updatedAt: now - 26 * H },
+])
+const glassDone = {
+  prompt: '(Glass 알림)', status: 'completed' as const,
+  text: '결제 모듈 세션(ctx_7f3a91c2d0e4)이 재시도 횟수를 묻고 있어요. 입력 검증은 2/4 단계, README 정리는 끝났습니다.',
+}
+const orch: Ui = { ...base, screen: 'result', session: orchSessions.find((x) => x.main), sessions: orchSessions, done: glassDone }
+const w2 = orchSessions.find((x) => x.id === 'w2')!
+const w3 = orchSessions.find((x) => x.id === 'w3')!
+// 0.7.0: model names with their versions (bridge labels from the ids Orca resolves).
+const settings = {
+  model: 'opus', effort: 'medium', modelLabel: 'Opus 5.5',
+  models: [{ id: 'fable', label: 'Fable 5.2' }, { id: 'opus', label: 'Opus 5.5' }, { id: 'sonnet', label: 'Sonnet 5.5' }, { id: 'haiku', label: 'Haiku 5.5' }],
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+}
+const list: Ui = { ...orch, screen: 'list', session: undefined }
+export const orchScreens: Record<string, Ui> = {
+  'lv1-bot': orch,
+  'lv1-ask': {
+    ...orch, screen: 'convo', prompt: '(Glass 알림)', reply: '결제 모듈 세션이 묻고 있어요.\n',
+    approval: { id: 'q1', summary: '결제 모듈 재시도는 몇 번으로 할까요?', choices: ['once', 'deny'], options: ['3번', '5번', '없음'], recommended: 0 },
+  },
+  'lv1-working': { ...orch, screen: 'convo', prompt: '입력 검증 어디까지 했어?', reply: '입력 검증 세션을 읽고 있어요.\n', active: true, lastTool: 'orca orchestration worker-read' },
+  'lv1-empty': { ...base, screen: 'result', session: main, sessions: [{ ...glass }] },
+  'lv1-model': { ...orch, screen: 'model', settings, pick: 'model', focus: 1 },
+  'lv1-effort': { ...orch, screen: 'model', settings, pick: 'effort', focus: 1 },
+  'lv2-sessions': { ...list, listFocus: 1 },
+  'lv2-past': { ...list, listFocus: 4 },
+  'lv2-closeall': { ...list, listFocus: 6, armed: true },
+  'lv3-session': { ...orch, screen: 'session', session: w2 },
+  'lv3-stop-confirm2': { ...orch, screen: 'session', session: w2, focus: 2, armed: true },
+  'lv3-past': { ...orch, screen: 'session', session: w3 },
+  'lv3-direct-heard': { ...orch, screen: 'heard', session: w2, intent: 'direct', heard: '경계값 테스트는 빼고 먼저 PR 올려 줘' },
+  'lv3-ask-heard': { ...orch, screen: 'heard', session: w2, intent: 'tell', heard: '이거 언제쯤 끝나?' },
+  'lv2-new-speak': { ...list, screen: 'speak', session: orchSessions.find((x) => x.main), intent: 'new', levels: [0.2, 0.8, 0.5, 1, 0.1, 0.6], heard: '결제 모듈 환불 API 추가' },
+  'lv2-new-heard': { ...list, screen: 'heard', session: orchSessions.find((x) => x.main), intent: 'new', heard: '결제 모듈에 환불 API 추가하고 테스트까지 돌려 줘' },
+}
+Object.assign(extraScreens, orchScreens)
+
+// Several bots (0.7.0): the bot list (root), "+ 새 봇" by voice, another bot's Level 1, banners.
+const bots: BotCard[] = [
+  { ...glassBot, state: 'working', live: 2, last: '결제 모듈 세션이 재시도 횟수를 묻고 있어요', updatedAt: now },
+  { id: 'research', name: 'Research', purpose: '논문·자료를 찾아 3줄로 요약', state: 'answer', live: 1, asks: 1, last: '찾은 논문 5편 중 어느 것부터 요약할까요?', updatedAt: now - 60_000 },
+  { id: 'ops', name: '서버 점검', purpose: '매일 아침 서버·디스크·인증서 상태 확인', state: 'idle', live: 0, last: '디스크 71%, 인증서 43일 남음. 이상 없어요.', updatedAt: now - 3 * H },
+]
+const research = { id: 'research', name: 'Research' }
+const researchMain = { id: 'main', name: 'Research', state: 'answer' as const, summary: '어느 것부터 요약할까요?', main: true }
+const researchSessions = sortSessions([
+  researchMain,
+  { id: 'r1', name: '논문 검색', state: 'working' as const, summary: '[3/5] arXiv 검색 결과 정리 중', dispatchId: 'ctx_5d1e0a7c3b29', canStop: true, updatedAt: now - 30_000 },
+])
+const multi: Ui = { ...orch, bots, canCreate: true }
+const rs: Ui = {
+  ...multi, bot: research, sessions: researchSessions, session: researchMain, settings: { ...settings, model: 'sonnet', modelLabel: 'Sonnet 5.5', effort: 'high' },
+}
+export const botScreens: Record<string, Ui> = {
+  'bots-1-list': { ...multi, screen: 'bots', botFocus: 0, session: undefined },
+  'bots-2-list-research': { ...multi, screen: 'bots', botFocus: 1, session: undefined },
+  'bots-3-new': { ...multi, screen: 'bots', botFocus: 3, session: undefined },
+  'bots-4-name-heard': { ...multi, screen: 'heard', session: undefined, intent: 'botname', heard: '문서 정리', newBot: {} },
+  'bots-5-purpose-speak': { ...multi, screen: 'speak', session: undefined, intent: 'botpurpose', newBot: { name: '문서 정리' }, levels: [0.3, 0.7, 0.9, 0.4, 0.6, 0.2], heard: 'README 와 docs 폴더를 최신 코드에 맞게' },
+  'bots-6-confirm': { ...multi, screen: 'heard', session: undefined, intent: 'botpurpose', newBot: { name: '문서 정리' }, heard: 'README 와 docs 폴더를 최신 코드에 맞게 고치고 PR 올리기' },
+  'bots-7-made': {
+    ...multi, bots: [...bots, { id: 'docs', name: '문서 정리', purpose: 'README 와 docs 폴더를 최신 코드에 맞게 고치고 PR 올리기', state: 'idle', live: 0, last: '문서 정리 봇입니다. 준비됐어요.' }],
+    bot: { id: 'docs', name: '문서 정리' }, screen: 'result', sessions: [{ id: 'main', name: '문서 정리', state: 'done', summary: '', main: true }], session: { id: 'main', name: '문서 정리', state: 'done', summary: '', main: true },
+    done: { prompt: '새 봇: 문서 정리 · README 와 docs 폴더를 최신 코드에 맞게 고치고 PR 올리기', status: 'completed', text: '문서 정리 봇입니다. CLAUDE.md·NOTES.md 를 읽고 Run 을 만들었어요. README·docs 를 코드와 비교해 고치고 PR 까지 올릴 수 있어요. 무엇부터 볼까요?' },
+    settings,
+  },
+  'bots-8-research': {
+    ...rs, screen: 'convo', prompt: '(Research 알림)', reply: '논문 5편을 찾았어요.\n',
+    approval: { id: 'q9', summary: '어느 것부터 요약할까요?', choices: ['once', 'deny'], options: ['최신순', '인용 많은 순', '그만'], recommended: 0 },
+  },
+  'bots-9-research-sessions': { ...rs, screen: 'list', session: undefined, listFocus: 1 },
+  'bots-10-banner': { ...multi, screen: 'result', banner: { id: 'research', name: 'Research', bot: 'research', botName: 'Research', kind: 'answer' } },
+  'bots-11-botoff': { ...rs, screen: 'result', approval: undefined, done: { prompt: '오늘은 그만', status: 'completed', text: '알겠습니다. 찾은 논문 목록은 NOTES.md 에 남겨 뒀어요.' }, focus: 4, armed: true },
+  'bots-12-model': { ...rs, screen: 'model', pick: 'model', focus: 2 },
+}
+Object.assign(extraScreens, botScreens)
+
+// 0.7.1: "봇 삭제" (warning, then a second tap) and "연결된 기기".
+const devices: DeviceInfo[] = [
+  { id: 'legacy', name: '기존 기기 (공용 토큰)', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) EvenHub', client: 'plugin/0.7.0', first: now - 30 * 24 * H, last: now - 2 * H, legacy: true, self: false },
+  { id: 'd_1a2b3c', name: '안경 앱 · iPhone', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) EvenHub', client: 'plugin/0.7.1', first: now - 26 * H, last: now - 60_000, legacy: false, self: true },
+  { id: 'd_4d5e6f', name: 'Mac · Chrome', ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) Chrome/141.0', client: 'chat', first: now - 3 * H, last: now - 20 * 60_000, legacy: false, self: false },
+]
+const resDone: Ui = { ...rs, screen: 'result', approval: undefined, done: { prompt: '오늘은 그만', status: 'completed', text: '알겠습니다. 찾은 논문 목록은 NOTES.md 에 남겨 뒀어요.' } }
+export const secureScreens: Record<string, Ui> = {
+  'sec-1-botdel-button': { ...resDone, focus: 5 },
+  'sec-2-botdel-warning': { ...resDone, screen: 'botdel', focus: 0 },
+  'sec-3-botdel-delete': { ...resDone, screen: 'botdel', focus: 1 },
+  'sec-4-botdel-armed': { ...resDone, screen: 'botdel', focus: 1, armed: true },
+  'sec-5-bots-devices-row': { ...multi, screen: 'bots', botFocus: 4, session: undefined, devices },
+  'sec-6-devices': { ...multi, screen: 'devices', focus: 2, session: undefined, devices },
+  'sec-7-devices-armed': { ...multi, screen: 'devices', focus: 2, armed: true, session: undefined, devices },
+}
+Object.assign(extraScreens, secureScreens)
+
+export const fixtureParts = { base, main, done, orch }

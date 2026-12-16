@@ -1,0 +1,1907 @@
+// Controller: bridge data + gestures + microphone -> Ui -> glasses (screens.ts draws the pages).
+// The phone-side page (index.html) holds settings (pairing code, token) and a text box.
+//
+// Gestures (owner's mockup legend): swipe up = previous button, swipe down = next button,
+// tap = select, double tap = back, long press = speak (voice reply) from anywhere.
+
+import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
+import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
+import { Glasses, type Gesture } from './glasses'
+import { ARMED_ACTIONS, NOT_HEARD, botItems, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { isLocal, pickBridgeUrl } from './settings'
+import { META } from './view'
+import { diag, startDiag } from './diag'
+import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
+import { checkBridge, setupPublic, showSetup, wakeAudio } from './public.ts'
+
+const PUBLIC = EDITION === 'public'
+
+declare const __APP_VERSION__: string
+const VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
+
+const params = new URLSearchParams(location.search)
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+
+let sdk: EvenAppBridge
+let glasses: Glasses
+let client: BridgeClient
+let following: string | null = null
+let follower: AbortController | null = null
+/** The owner's message that started the followed turn (ui.prompt later shows their answers). */
+let turnPrompt: string | undefined
+/** The followed turn is the button test: it belongs to its own card, not the Glass row. */
+let testTurn: string | null = null
+
+const GLASS: BotCard = { id: 'glass', name: 'Glass', purpose: '', default: true, state: 'idle', live: 0, last: '' }
+/** The open bot's own row until the bridge lists it. */
+const mainStub = (): Session => ({ id: 'main', name: botName(ui), state: 'done', summary: '', main: true })
+
+// The bot list is the root (0.7.0); the app opens in the bot used last (Level 1).
+const ui: Ui = {
+  screen: 'result', connected: false, sessions: [], listFocus: 0, focus: 0, page: 0, armed: false,
+  reply: '', active: false, levels: [], heard: '', bots: [GLASS], bot: { id: 'glass', name: 'Glass', default: true }, botFocus: 0,
+}
+ui.session = mainStub()
+ui.sessions = [mainStub()]
+
+// The public edition keeps its settings under its own keys (never a private build's bridge or token).
+const KEY = (key: string) => (EDITION === 'public' ? `pub_${key}` : key)
+async function load(key: string): Promise<string> {
+  return (await sdk.getLocalStorage(KEY(key)).catch(() => '')) || localStorage.getItem(KEY(key)) || ''
+}
+async function save(key: string, value: string): Promise<void> {
+  localStorage.setItem(KEY(key), value)
+  await sdk.setLocalStorage(KEY(key), value).catch(() => false)
+}
+
+let diagFlush = () => {}
+let lastScreen = ''
+let lastSessionsBytes = 0
+
+let drawQueued = false
+let drawing: Promise<void> = Promise.resolve()
+function draw(): void {
+  // Coalesce bursts (deltas, audio levels) into one BLE update, serialized behind the previous one.
+  // Not requestAnimationFrame: the WebView is usually hidden (phone in pocket) and rAF stalls there.
+  if (drawQueued) return
+  drawQueued = true
+  drawing = drawing.then(paint).catch((err) => {
+    console.warn('[g2] paint failed', err)
+    diag('paint-error', { err: errText(err) })
+    diagFlush()
+  })
+}
+
+async function paint(): Promise<void> {
+  drawQueued = false
+  const page = render(ui)
+  const where = `${ui.link ?? ui.screen}${ui.session ? ':' + ui.session.id.slice(0, 24) : ''}`
+  if (where !== lastScreen) {
+    lastScreen = where
+    diag('screen', { screen: where, cards: ui.sessions.map((s) => `${s.id.slice(0, 12)}=${s.state}`).join(','), approval: !!ui.approval, active: ui.active })
+    diagFlush()
+  }
+  await glasses.show(page.boxes)
+  $('mirror').textContent = page.mirror
+  phoneAsk()
+  phoneHome()
+}
+
+/** The open question as numbered buttons on the phone page too (tap to answer, 기타 = type). */
+let phoneAskId = ''
+let phoneArmed = -1
+function phoneAsk(): void {
+  const box = $('ask')
+  const a = ui.approval
+  const key = a ? `${a.id}|${phoneArmed}` : ''
+  if (key === phoneAskId) return
+  phoneAskId = key
+  box.replaceChildren()
+  box.hidden = !a?.options?.length
+  if (!a?.options?.length) return
+  const q = document.createElement('div')
+  q.className = 'q'
+  q.textContent = a.summary
+  box.appendChild(q)
+  if (a.command) {
+    const c = document.createElement('code')
+    c.textContent = '$ ' + a.command
+    box.appendChild(c)
+  }
+  const list = buttons({ ...ui, screen: 'convo', connected: true }).filter((b) => b.n || b.action === 'speak')
+  list.forEach((b: Button, i) => {
+    const el = document.createElement('button')
+    el.className = b.n ? (b.rec ? 'opt rec' : 'opt') : 'opt other'
+    el.textContent = b.n ? (phoneArmed === i ? tr('{0} 한 번 더 눌러 확인', b.n) : choiceText(b)) : tr('기타 · 직접 입력')
+    el.onclick = () => {
+      if (!b.n) {
+        const box = $<HTMLTextAreaElement>('prompt')
+        box.placeholder = tr('답을 입력하고 보내기')
+        box.focus()
+        return
+      }
+      if (b.arm && phoneArmed !== i) {
+        phoneArmed = i
+        return phoneAsk()
+      }
+      phoneArmed = -1
+      void answer(a.options![b.n - 1], 'once')
+    }
+    box.appendChild(el)
+  })
+}
+
+// ── Phone page: the same levels (bots → a bot → its sessions → one session) ───────────────────
+type PhoneLevel = 'bots' | 'bot' | 'sessions' | 'session'
+let phoneLevel: PhoneLevel = 'bot'
+let phoneBotOffArmed: string | null = null
+let phoneNewArmed = false
+let phoneSession: string | null = null
+let phoneKey = ''
+let phoneKillArmed: string | null = null
+let phoneCloseAllArmed = false
+let phoneSettingsOpen = false
+/** "봇 삭제" warning on the phone: the bot, and whether 삭제 was tapped once. */
+let phoneDel: { id: string; name: string } | null = null
+let phoneDelArmed = false
+let phoneDevArmed: string | null = null
+let phoneDevList: DeviceInfo[] | null = null
+
+const P_ICON = { answer: '●', working: '○', done: '■' } as const
+const P_LABEL = { answer: tr('답변 필요'), working: tr('작업 중'), done: tr('지난 세션') } as const
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text) e.textContent = text
+  return e
+}
+
+function phoneGo(level: PhoneLevel, session: string | null = null): void {
+  phoneLevel = level
+  phoneSession = session
+  phoneKillArmed = null
+  phoneCloseAllArmed = false
+  phoneBotOffArmed = null
+  phoneNewArmed = false
+  $('homemsg').textContent = ''
+  phoneKey = ''
+  phoneHome()
+  window.scrollTo(0, 0)
+}
+
+function phoneHome(): void {
+  const s = phoneSession ? ui.sessions.find((x) => x.id === phoneSession) : undefined
+  if (phoneLevel === 'session' && !s) phoneLevel = 'sessions'
+  const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
+  const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
+    phoneKillArmed, phoneCloseAllArmed, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
+    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate])
+  if (key === phoneKey) return
+  phoneKey = key
+  for (const lv of ['bots', 'bot', 'sessions', 'session'] as const) $(`lv-${lv}`).hidden = !ui.connected || lv !== phoneLevel
+  const nav = $('nav')
+  nav.replaceChildren()
+  if (!ui.connected) return
+  // Breadcrumb: Glass › 세션 › <name>; each part goes back to that level.
+  const crumb = (label: string, go?: () => void) => {
+    const b = el('button', go ? 'crumb' : 'crumb here', label)
+    if (go) b.onclick = go
+    else b.disabled = true
+    nav.appendChild(b)
+  }
+  const bot = botName(ui)
+  if (!singleBot) crumb(tr('봇 {0}', ui.bots.length), phoneLevel === 'bots' ? undefined : () => toBots())
+  if (phoneLevel !== 'bots') crumb(bot, phoneLevel === 'bot' ? undefined : () => phoneGo('bot'))
+  if (phoneLevel !== 'bot' && phoneLevel !== 'bots') crumb(sessionsLabel(ui), phoneLevel === 'sessions' ? undefined : () => phoneGo('sessions'))
+  if (phoneLevel === 'session' && s) crumb(s.name)
+
+  $('promptlabel').textContent = tr('{0} 에게 (안경은 길게 눌러 말하기)', bot)
+  $('newlabel').textContent = tr('새 세션 ({0} 가 워커를 시작)', bot)
+  $('sask').textContent = tr('{0}에게 묻기', bot)
+
+  if (phoneLevel === 'bots') {
+    const list = $('blist')
+    list.replaceChildren()
+    const BI = { answer: '●', working: '●', idle: '○' } as const
+    const BL = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
+    for (const b of ui.bots) {
+      const c = el('button', b.id === ui.bot.id ? 'card here' : 'card')
+      const t = el('div', 't')
+      t.append(el('b', '', `${BI[b.state]} ${b.name}`), el('small', '', `${BL[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`))
+      c.append(t, el('div', 'p', b.purpose || ' '), el('div', 's', b.last ? `› ${b.last}` : tr('아직 말이 없어요')))
+      c.onclick = () => void switchBot(b.id)
+      list.appendChild(c)
+      if (!b.default) {
+        const off = el('button', 'kill small', phoneBotOffArmed === b.id ? tr('한 번 더 눌러 {0} 끄기', b.name) : tr('봇 끄기'))
+        off.onclick = async () => {
+          if (phoneBotOffArmed !== b.id) {
+            phoneBotOffArmed = b.id
+            phoneKey = ''
+            return phoneHome()
+          }
+          phoneBotOffArmed = null
+          off.disabled = true
+          await botOff(b.id)
+          $('homemsg').textContent = tr('{0} 봇을 껐어요 (폴더는 남아요)', b.name)
+        }
+        list.appendChild(off)
+        const del = el('button', 'kill small', tr('봇 삭제'))
+        del.onclick = (e) => {
+          e.stopPropagation()
+          phoneDel = { id: b.id, name: b.name }
+          phoneDelArmed = false
+          phoneBotDelete()
+        }
+        list.appendChild(del)
+      }
+    }
+    phoneBotDelete()
+    $('newbot').hidden = ui.canCreate === false
+    $<HTMLButtonElement>('botmake').textContent = phoneNewArmed ? tr('한 번 더 눌러 만들기') : tr('+ 새 봇 만들기')
+    return
+  }
+
+  if (phoneLevel === 'bot') {
+    const prompt = ui.active || ui.approval ? ui.prompt : (ui.done?.prompt ?? ui.prompt)
+    const box = $('botreply')
+    box.replaceChildren()
+    if (prompt && !/^\(.*\)$/.test(prompt.trim())) box.appendChild(el('div', 'me', prompt))
+    const lines = botText.split('\n').filter((l) => !l.startsWith(META)).join('\n').trim()
+    box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
+    const acts = $('botacts')
+    acts.replaceChildren()
+    const go = el('button', '', sessionsLabel(ui))
+    go.onclick = () => phoneGo('sessions')
+    acts.appendChild(go)
+    const rel = relatedSession(ui)
+    if (rel) {
+      const b = el('button', 'alt', tr('세션 보기 · {0}', rel.name))
+      b.onclick = () => phoneGo('session', rel.id)
+      acts.appendChild(b)
+    }
+    const st = el('button', 'alt', tr('모델·노력{0}', ui.settings ? ` · ${settingsText(ui.settings)}` : ''))
+    st.onclick = async () => {
+      phoneSettingsOpen = !phoneSettingsOpen
+      if (phoneSettingsOpen) ui.settings = await client.agentSettings().catch((err) => (($('homemsg').textContent = errText(err)), ui.settings))
+      phoneKey = ''
+      phoneHome()
+    }
+    acts.appendChild(st)
+    phoneSettings()
+    return
+  }
+
+  if (phoneLevel === 'sessions') {
+    const list = $('slist')
+    list.replaceChildren()
+    for (const r of homeItems(ui).filter((x) => !x.kind)) {
+      const c = el('button', 'card')
+      const t = el('div', 't')
+      t.append(el('b', '', `${P_ICON[r.state]} ${r.name}`), el('small', '', P_LABEL[r.state]))
+      c.append(t, el('div', 's', r.summary || ' '))
+      c.onclick = () => phoneGo('session', r.id)
+      list.appendChild(c)
+    }
+    const past = pastSessions(ui).length
+    if (past) {
+      const b = el('button', 'kill wide', phoneCloseAllArmed ? tr('한 번 더 눌러 {0}개 닫기', past) : tr('지난 세션 모두 닫기 ({0})', past))
+      b.onclick = async () => {
+        if (!phoneCloseAllArmed) {
+          phoneCloseAllArmed = true
+          phoneKey = ''
+          return phoneHome()
+        }
+        phoneCloseAllArmed = false
+        b.disabled = true
+        try {
+          const r = await client.closePast()
+          $('homemsg').textContent = tr('지난 세션 {0}개 닫았어요{1}', r.closed, r.warnings.length ? tr(' (경고: {0})', r.warnings.join('; ')) : '')
+        } catch (err) {
+          $('homemsg').textContent = tr('닫기 실패: {0}', errText(err))
+        }
+        await refreshSessions()
+      }
+      list.appendChild(b)
+    }
+    if (!list.childElementCount) list.appendChild(el('div', 'empty', tr('아직 세션이 없어요. 위에 할 일을 쓰고 "새 세션으로 시작".')))
+    return
+  }
+
+  // Level 3: one session.
+  if (!s) return
+  $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
+  $('stext').textContent = s.text || s.summary || tr('(아직 내용이 없어요)')
+  $('sdirect').hidden = !s.dispatchId
+  const live = s.state !== 'done'
+  const kill = $<HTMLButtonElement>('skill')
+  kill.hidden = live && !s.canStop
+  const word = live ? tr('끄기') : tr('닫기')
+  kill.textContent = phoneKillArmed === s.id ? tr('한 번 더 눌러 {0}', word) : tr('세션 {0}', word)
+}
+
+/** "봇 삭제" on the phone: the warning (취소 focused), 삭제, then one more tap. Anything else cancels. */
+function phoneBotDelete(): void {
+  const box = $('botdel')
+  box.hidden = !phoneDel
+  box.replaceChildren()
+  if (!phoneDel) return
+  const d = phoneDel
+  const no = el('button', 'alt', tr('취소'))
+  const yes = el('button', 'kill', phoneDelArmed ? tr('한 번 더 누르면 삭제') : tr('삭제'))
+  no.onclick = (e) => {
+    e.stopPropagation()
+    phoneDelCancel()
+  }
+  yes.onclick = async (e) => {
+    e.stopPropagation()
+    if (!phoneDelArmed) {
+      phoneDelArmed = true
+      return phoneBotDelete()
+    }
+    phoneDel = null
+    phoneDelArmed = false
+    phoneBotDelete()
+    await deleteBot(d.id)
+  }
+  const acts = el('div', 'wacts')
+  acts.append(no, yes)
+  box.append(el('b', '', tr('봇 삭제: {0}', d.name)), el('p', '', deleteWarning(d.name)), acts)
+  if (phoneDelArmed) box.appendChild(el('small', '', tr('다른 곳을 누르면 취소돼요')))
+  no.focus()
+}
+function phoneDelCancel(): void {
+  if (!phoneDel) return
+  phoneDel = null
+  phoneDelArmed = false
+  phoneBotDelete()
+  $('homemsg').textContent = tr('삭제를 취소했어요')
+}
+// Any tap outside the warning cancels it.
+document.addEventListener('click', (e) => {
+  if (phoneDel && !$('botdel').contains(e.target as Node)) phoneDelCancel()
+}, true)
+
+/** "연결된 기기" in the phone settings: every paired device, 연결 끊기 on the second tap. */
+async function phoneDevices(reload = true): Promise<void> {
+  const box = $('devlist')
+  if (reload) {
+    try {
+      phoneDevList = (await client.devices()).devices
+    } catch (err) {
+      box.textContent = tr('기기 목록 실패: {0}', errText(err))
+      return
+    }
+  }
+  box.replaceChildren()
+  for (const d of phoneDevList ?? []) {
+    const row = el('div', d.self ? 'dev self' : 'dev')
+    const t = el('div', 'dt')
+    t.append(
+      el('b', '', `${d.name}${d.self ? tr(' (이 기기)') : ''}`),
+      el('small', '', tr('처음 {0} · 마지막 {1}{2}', shortTime(d.first), shortTime(d.last), d.legacy ? tr(' · 0.7.1 이전 기기들이 함께 쓰는 토큰') : '')),
+      el('small', 'ua', d.ua || ' '),
+    )
+    const k = el('button', 'kill small', phoneDevArmed === d.id ? tr('한 번 더 눌러 끊기') : tr('연결 끊기'))
+    k.onclick = async () => {
+      if (phoneDevArmed !== d.id) {
+        phoneDevArmed = d.id
+        return void phoneDevices(false)
+      }
+      phoneDevArmed = null
+      k.disabled = true
+      await revokeDevice(d)
+    }
+    row.append(t, k)
+    box.appendChild(row)
+  }
+}
+
+/** Model / effort pickers on the phone (Level 1 "모델·노력"). */
+function phoneSettings(): void {
+  const box = $('settingsbox')
+  box.hidden = !phoneSettingsOpen
+  box.replaceChildren()
+  const st = ui.settings
+  if (!phoneSettingsOpen || !st) return
+  const row = (label: string, values: Array<{ id: string; label: string }>, current: string | null, key: 'model' | 'effort') => {
+    const wrap = el('div', 'pick')
+    wrap.appendChild(el('span', '', label))
+    for (const v of values) {
+      const b = el('button', v.id === current ? 'on' : 'alt', v.id === current ? tr('{0} (지금)', v.label) : v.label)
+      b.onclick = async () => {
+        $('homemsg').textContent = tr('바꾸는 중…')
+        try {
+          ui.settings = await client.setAgentSettings({ [key]: v.id })
+          $('homemsg').textContent = tr('바꿨어요: {0} (다음 답부터)', settingsText(ui.settings))
+        } catch (err) {
+          $('homemsg').textContent = tr('바꾸기 실패: {0}', errText(err))
+        }
+        phoneKey = ''
+        phoneHome()
+        draw()
+      }
+      wrap.appendChild(b)
+    }
+    box.appendChild(wrap)
+  }
+  row(tr('모델'), st.models, st.model, 'model')
+  if (st.efforts.length) row(tr('노력'), st.efforts.map((e) => ({ id: e, label: e })), st.effort, 'effort')
+  else box.appendChild(el('div', 'empty', tr('이 모델은 노력 단계가 없어요')))
+}
+
+function toast(msg: string, ms = 2500): void {
+  diag('toast', { msg: msg.slice(0, 80) })
+  ui.toast = msg
+  draw()
+  setTimeout(() => {
+    if (ui.toast === msg) {
+      ui.toast = undefined
+      draw()
+    }
+  }, ms)
+}
+
+const errText = (err: unknown) => String(err instanceof Error ? err.message : err).slice(0, 60)
+
+function mainSession(): Session {
+  return ui.sessions.find((s) => s.main) ?? mainStub()
+}
+
+/** The Glass row from live state (faster than the bridge poll); other rows from the bridge. */
+function mainRow(base: Session): Session {
+  if (following && following === testTurn) return base
+  if (ui.approval && !ui.approval.test) return { ...base, state: 'answer', summary: ui.approval.summary, updatedAt: Date.now() }
+  if (ui.active) {
+    const last = ui.reply.split('\n').map((l) => l.replace(META, '').trim()).filter(Boolean).at(-1)
+    return { ...base, state: 'working', summary: ui.lastTool ?? last ?? base.summary, updatedAt: Date.now() }
+  }
+  return base
+}
+
+async function refreshSessions(): Promise<void> {
+  const bot = ui.bot.id
+  const r = await client.sessions().catch((err) => (diag('sessions-error', { err: errText(err) }), null))
+  if (bot !== ui.bot.id) return // the owner opened another bot meanwhile
+  if (r) {
+    const bytes = JSON.stringify(r).length
+    const sig = r.sessions.map((s) => `${s.id.slice(0, 12)}=${s.state}`).join(',')
+    if (bytes !== lastSessionsBytes) diag('sessions', { bytes, n: r.sessions.length, cards: sig })
+    lastSessionsBytes = bytes
+  }
+  if (!r) {
+    // One failed poll may be a blip; a failed health check means the bridge is gone.
+    if (ui.connected && !(await client.health().then(() => true, () => false))) lost()
+    return
+  }
+  const asked = new Set(ui.sessions.filter((s) => s.state === 'answer').map((s) => s.id))
+  // Glass asked something on its own (a notice question): attach to it so the buttons show.
+  // The button test card attaches the same way.
+  const mainAsks = r.sessions.some((s) => (s.main || s.test) && s.state === 'answer')
+  // (Not gated on ui.active: a stale followed turn must not hide a new question; syncMain re-attaches.)
+  if (mainAsks && !ui.approval) await syncMain().catch(() => {})
+  const list = r.sessions.map((s) => (s.main ? mainRow(s) : s))
+  const focused = homeItems(ui)[ui.listFocus]?.id
+  ui.sessions = sortSessions(list.length ? list : [mainRow(mainStub())])
+  ui.listFocus = Math.max(0, homeItems(ui).findIndex((s) => s.id === focused))
+  if (ui.session) {
+    const now = ui.sessions.find((s) => s.id === ui.session!.id)
+    if (now) ui.session = now
+    else if (ui.screen === 'session' && !ui.session.main) {
+      // Closed elsewhere (phone, /chat): back to the list.
+      ui.screen = 'list'
+      ui.session = undefined
+      ui.armed = false
+    }
+  }
+  // Another session just started waiting for the owner: banner it on the screen they are on.
+  const other = ui.sessions.find((s) => !s.main && !s.test && s.state === 'answer' && !asked.has(s.id) && s.id !== ui.session?.id)
+  if (other && ui.screen !== 'list') showBanner({ id: other.id, name: other.name, botName: botName(ui) })
+  draw()
+}
+
+function showBanner(b: NonNullable<Ui['banner']>, ms = 8000): void {
+  ui.banner = b
+  diag('banner', { bot: b.bot ?? ui.bot.id, kind: b.kind ?? 'answer' })
+  setTimeout(() => {
+    if (ui.banner === b) {
+      ui.banner = undefined
+      draw()
+    }
+  }, ms)
+}
+
+// ── Bots (0.7.0) ─────────────────────────────────────────────────────────────────────────────
+/** Last seen state of every bot: a bot that starts asking, or sends a notice, gets a banner. */
+let botSeen: Map<string, { state: BotCard['state']; notice?: string }> | null = null
+/** The bridge predates 0.7.0 (no /bots): one bot, no bot list. */
+let singleBot = false
+
+async function refreshBots(): Promise<void> {
+  if (singleBot) return
+  const r = await client.bots().catch((err) => {
+    if (/404|no route/.test(String(err))) singleBot = true
+    return null
+  })
+  if (!r) return
+  void deviceState(r.device)
+  ui.bots = r.bots.length ? r.bots : [GLASS]
+  ui.canCreate = r.canCreate
+  const focused = botItems(ui)[ui.botFocus]?.id
+  ui.botFocus = Math.max(0, botItems(ui).findIndex((b) => b.id === focused))
+  const cur = ui.bots.find((b) => b.id === ui.bot.id)
+  if (cur && cur.name !== ui.bot.name) ui.bot = { id: cur.id, name: cur.name, default: cur.default }
+  // Another bot needs the owner, or said something on its own: banner it (with its name).
+  const prev = botSeen
+  botSeen = new Map(ui.bots.map((b) => [b.id, { state: b.state, notice: b.notice?.turnId }]))
+  if (prev && ui.screen !== 'bots') {
+    for (const b of ui.bots) {
+      if (b.id === ui.bot.id) continue
+      const was = prev.get(b.id)
+      if (b.state === 'answer' && was?.state !== 'answer') showBanner({ id: b.id, name: b.name, bot: b.id, botName: b.name, kind: 'answer' })
+      else if (b.notice && was && b.notice.turnId !== was.notice) showBanner({ id: b.id, name: b.name, bot: b.id, botName: b.name, kind: 'notice' })
+    }
+  }
+  draw()
+}
+
+/** Opens a bot's conversation (Level 1): its turns, sessions and settings replace the last bot's. */
+async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: string } } = {}): Promise<void> {
+  const card = ui.bots.find((b) => b.id === id)
+  const changed = id !== ui.bot.id
+  if (changed) {
+    follower?.abort()
+    following = null
+    testTurn = null
+    turnPrompt = undefined
+    Object.assign(ui, { reply: '', done: undefined, approval: undefined, active: false, lastTool: undefined, prompt: undefined, settings: undefined, armed: false })
+    ui.bot = { id, name: card?.name ?? id, default: card?.default }
+    client.bot = id
+    ui.sessions = [mainStub()]
+    ui.listFocus = 0
+    phoneGo('bot')
+  }
+  if (ui.banner?.bot === id) ui.banner = undefined
+  diag('bot', { bot: id, changed })
+  if (!singleBot) void client.openBot(id).catch(() => {})
+  if (opts.follow) follow(opts.follow.turnId, opts.follow.prompt)
+  else if (changed) await syncMain().catch(() => {})
+  toBot()
+  await refreshSessions()
+  void loadSettings()
+}
+
+/** The current bot's model (Level 1 header, phone settings line). */
+async function loadSettings(): Promise<void> {
+  const bot = ui.bot.id
+  const st = await client.agentSettings().catch(() => null)
+  if (st && bot === ui.bot.id) {
+    ui.settings = st
+    phoneKey = ''
+    draw()
+  }
+}
+
+/** The bot list (root). The cursor lands on the bot that is open (or `focusId`). */
+function toBots(focusId?: string): void {
+  if (singleBot) return void exitApp()
+  ui.screen = 'bots'
+  ui.armed = false
+  ui.banner = undefined
+  const want = focusId ?? ui.bot.id
+  ui.botFocus = Math.max(0, botItems(ui).findIndex((b) => b.id === want))
+  phoneGo('bots')
+  draw()
+  void refreshBots()
+}
+
+/** "+ 새 봇" after the purpose was heard: the bridge makes it, and the app opens it. */
+async function createBot(name: string, purpose: string): Promise<void> {
+  toast(tr('{0} 봇을 만드는 중…', name), 15000)
+  try {
+    const r = await client.createBot(name, purpose)
+    diag('bot-new', { bot: r.bot.id })
+    ui.newBot = undefined
+    await refreshBots()
+    if (!ui.bots.some((b) => b.id === r.bot.id)) ui.bots = [...ui.bots, { id: r.bot.id, name: r.bot.name, purpose: r.bot.purpose, state: 'working', live: 0, last: '' }]
+    toast(tr('{0} 봇을 만들었어요', r.bot.name))
+    await switchBot(r.bot.id, r.turnId ? { follow: { turnId: r.turnId, prompt: tr('새 봇: {0} · {1}', r.bot.name, r.bot.purpose) } } : {})
+  } catch (err) {
+    toast(tr('봇 만들기 실패: {0}', errText(err)), 6000)
+    toBots()
+  }
+}
+
+/** "봇 삭제" (0.7.1, after the warning and a second tap): gone for good; back to the bot list. */
+async function deleteBot(id: string): Promise<void> {
+  const card = ui.bots.find((b) => b.id === id)
+  const name = card?.name ?? id
+  toast(tr('{0} 봇을 삭제하는 중…', name), 15000)
+  try {
+    const r = await client.deleteBot(id)
+    diag('bot-delete', { bot: id, stopped: r.stopped, warn: r.warnings.join('; ').slice(0, 80) })
+    toast(tr('{0} 봇을 삭제했어요{1}{2}', name, r.stopped ? tr(' · 세션 {0}개 끔', r.stopped) : '', r.warnings.length ? tr(' (일부 정리 실패)') : ''), 5000)
+    $('homemsg').textContent = tr('{0} 봇을 삭제했어요{1}', name, r.warnings.length ? tr(' · 경고: {0}', r.warnings.join('; ')) : '')
+    ui.bots = ui.bots.filter((b) => b.id !== id)
+    const def = ui.bots.find((b) => b.default) ?? GLASS
+    if (ui.bot.id === id) await switchBot(def.id)
+    toBots(def.id)
+  } catch (err) {
+    toast(tr('봇 삭제 실패: {0}', errText(err)), 5000)
+    toBot()
+  }
+}
+
+/** Leaves the "봇 삭제" warning without deleting. */
+function cancelDelete(): void {
+  ui.armed = false
+  toast(tr('삭제를 취소했어요'))
+  toBot()
+}
+
+/** "연결된 기기" on the glasses (from the bot list). */
+async function openDevices(): Promise<void> {
+  ui.screen = 'devices'
+  ui.focus = 0
+  ui.armed = false
+  ui.devices = null
+  draw()
+  try {
+    ui.devices = (await client.devices()).devices
+  } catch (err) {
+    ui.devices = []
+    toast(tr('기기 목록 실패: {0}', errText(err)))
+  }
+  draw()
+}
+
+/** "연결 끊기" (second tap). Cutting off this device locks it at once. */
+async function revokeDevice(d: DeviceInfo): Promise<void> {
+  try {
+    await client.revokeDevice(d.id)
+    diag('device-revoke', { id: d.id, self: d.self })
+    if (d.self) return void unauthorized()
+    toast(tr('{0} 연결을 끊었어요', d.name))
+  } catch (err) {
+    toast(tr('끊기 실패: {0}', errText(err)))
+  }
+  if (ui.screen === 'devices') await openDevices()
+  phoneDevices()
+}
+
+/** The bridge refused our token: it was cut off (or is wrong). Forget it and ask for a code. */
+async function unauthorized(): Promise<void> {
+  if (!client.settings.token) return
+  diag('unauthorized', {})
+  client.settings = { ...client.settings, token: '' }
+  $<HTMLInputElement>('token').value = ''
+  await save('bridge_token', '')
+  follower?.abort()
+  following = null
+  $<HTMLDetailsElement>('settings').open = !PUBLIC
+  $('pair-msg').textContent = tr('이 기기의 연결이 끊겼어요. 새 연결 코드로 다시 연결하세요.')
+  if (PUBLIC) showSetup(true, tr('이 기기의 연결이 끊겼어요. 새 연결 코드로 다시 연결하세요.'))
+  setLink('pair', { error: undefined })
+}
+
+/**
+ * 0.7.1 device bookkeeping from GET /bots: a device still on the shared (pre-0.7.1) token swaps it
+ * for its own once (nothing to pair again), and a newly paired device is announced.
+ */
+let upgrading = false
+async function deviceState(d?: DeviceState): Promise<void> {
+  if (!d) return
+  if (d.legacy && !upgrading) {
+    upgrading = true
+    try {
+      const r = await client.upgrade()
+      client.settings = { ...client.settings, token: r.token }
+      $<HTMLInputElement>('token').value = r.token
+      await save('bridge_token', r.token)
+      diag('device-upgrade', { id: r.id })
+    } catch (err) {
+      diag('device-upgrade-error', { err: errText(err) })
+      upgrading = false // try again on the next poll
+    }
+  }
+  const n = d.newest
+  if (!n) return
+  const seen = await load('glass_seen_device')
+  if (seen !== n.id) await save('glass_seen_device', n.id)
+  if (seen && seen !== n.id && n.id !== d.self) {
+    toast(tr('새 기기가 연결됐어요: {0}', n.name), 8000)
+    $('homemsg').textContent = tr('새 기기가 연결됐어요: {0} ({1}) · 설정 > 연결된 기기', n.name, shortTime(n.first))
+  }
+}
+
+/** "봇 끄기" (second tap): ends that bot's chat, keeps its folder; back to the bot list. */
+async function botOff(id: string): Promise<void> {
+  const card = ui.bots.find((b) => b.id === id)
+  try {
+    const r = await client.botOff(id)
+    diag('bot-off', { bot: id, warn: r.warning?.slice(0, 60) })
+    toast(tr('{0} 봇을 껐어요{1}', card?.name ?? id, r.warning ? tr(' (채팅 닫기는 실패)') : ''), 4000)
+    ui.bots = ui.bots.filter((b) => b.id !== id)
+    const def = ui.bots.find((b) => b.default) ?? GLASS
+    if (ui.bot.id === id) await switchBot(def.id)
+    toBots(def.id)
+  } catch (err) {
+    toast(tr('봇 끄기 실패: {0}', errText(err)), 5000)
+  }
+}
+
+function line(text: string): void {
+  if (ui.reply && !ui.reply.endsWith('\n')) ui.reply += '\n'
+  ui.reply += META + text + '\n'
+}
+
+function onMain(): boolean {
+  return !ui.session || !!ui.session.main || !!ui.session.test
+}
+
+function onEvent(ev: BridgeEvent): void {
+  switch (ev.type) {
+    case 'delta':
+      ui.reply += ev.text
+      break
+    case 'tool':
+      ui.lastTool = ev.name === 'auto-approve' ? tr('자동허용 {0}', ev.detail ?? '') : `${ev.name}${ev.detail ? ' ' + ev.detail : ''}`
+      line(ui.lastTool)
+      break
+    case 'approval_request':
+      if (ev.test) testTurn = ev.turnId
+      ui.approval = { id: ev.id, summary: ev.summary, command: ev.command, choices: ev.choices, options: ev.options, recommended: ev.recommended, test: ev.test }
+      ui.armed = false
+      if (onMain() && (ui.screen === 'convo' || ui.screen === 'full' || ui.screen === 'result')) {
+        ui.screen = 'convo'
+        ui.focus = 0
+      }
+      break
+    case 'approval_resolved':
+      if (ui.approval?.id === ev.id) {
+        ui.approval = undefined
+        ui.armed = false
+        if (ui.screen === 'convo') ui.focus = 0
+      }
+      if (ev.by !== 'policy') line(ev.option ? tr('선택: {0}', ev.option) : tr('승인: {0}', ev.choice))
+      break
+    case 'error':
+      line(tr('오류: {0}', ev.message))
+      break
+    case 'done':
+      ui.active = false
+      ui.approval = undefined
+      ui.armed = false
+      ui.lastTool = undefined
+      ui.done = {
+        prompt: turnPrompt ?? ui.prompt,
+        text: typeof ev.text === 'string' && ev.text ? ev.text : ui.reply,
+        status: ev.status,
+        changedFiles: ev.facts?.changedFiles,
+        tests: ev.facts?.tests ?? null,
+      }
+      if (onMain() && (ui.screen === 'convo' || ui.screen === 'stop')) {
+        ui.screen = 'result'
+        ui.focus = 0
+      }
+      void refreshSessions()
+      break
+  }
+  draw()
+}
+
+function follow(turnId: string, prompt?: string): void {
+  following = turnId
+  follower?.abort()
+  follower = new AbortController()
+  ui.reply = ''
+  ui.approval = undefined
+  ui.lastTool = undefined
+  ui.active = true
+  if (prompt !== undefined) ui.prompt = prompt
+  turnPrompt = prompt ?? ui.prompt
+  const signal = follower.signal
+  diag('follow', { turn: turnId })
+  void client.follow(turnId, onEvent, signal, (what, detail) => {
+    diag(what, { turn: turnId, detail })
+    if (what !== 'sse-event') diagFlush()
+  }).then(() => {
+    // The stream gave up without "done" (the bridge restarted and forgot the turn): do not stay
+    // "working" forever, or a later Glass question would never be picked up.
+    if (signal.aborted || following !== turnId || !ui.active) return
+    following = null
+    ui.active = false
+    ui.approval = undefined
+    draw()
+    void refreshSessions()
+  })
+}
+
+/** Re-attach to the Glass conversation: follow a running turn, or load the last answer. */
+async function syncMain(): Promise<void> {
+  const bot = ui.bot.id
+  const st = await client.state()
+  if (bot !== ui.bot.id) return
+  if (st.activeTurn) {
+    // An open question comes from /state directly: the SSE replay can land late on the phone, and
+    // without it the Glass row would open the result screen of the previous turn.
+    const ask = st.pendingApprovals.at(-1)
+    if (ask?.test) testTurn = st.activeTurn
+    const show = () => {
+      if (ask && !ui.approval) {
+        ui.approval = { id: ask.id, summary: ask.summary, command: ask.command, choices: ask.choices, options: ask.options, recommended: ask.recommended, test: ask.test }
+        ui.armed = false
+      }
+    }
+    if (st.activeTurn !== following) {
+      const t = (await client.turns().catch(() => null))?.turns.find((x) => x.turnId === st.activeTurn)
+      follow(st.activeTurn, t?.prompt)
+      show()
+      // Replay lands asynchronously; give pending questions a moment to arrive.
+      await new Promise((r) => setTimeout(r, 400))
+    }
+    show()
+    return
+  }
+  ui.active = false
+  const s = await client.summary().catch(() => null)
+  if (bot !== ui.bot.id) return
+  if (s && s.turnId) {
+    const status = s.status === 'failed' || s.status === 'cancelled' ? s.status : 'completed'
+    ui.done = { prompt: s.prompt, text: s.text ?? s.lines.join('\n'), status, changedFiles: s.changedFiles, tests: s.tests ?? null }
+    ui.prompt = s.prompt
+  }
+}
+
+/** Level 3: one session's content and actions. */
+function open(s: Session): Promise<void> | void {
+  if (s.kind === 'new') return startSpeak('new')
+  if (s.kind) return
+  ui.session = s
+  ui.focus = 0
+  ui.page = 0
+  ui.armed = false
+  ui.screen = 'session'
+  draw()
+}
+
+/** Level 1: the Glass conversation (the root). */
+function toBot(): void {
+  ui.session = mainSession()
+  ui.screen = ui.approval || ui.active ? 'convo' : 'result'
+  ui.focus = 0
+  ui.armed = false
+  ui.banner = undefined
+  draw()
+}
+
+/** Level 2: the sessions Glass started; the cursor on `focusId` (or where it was). */
+function toList(focusId?: string): void {
+  ui.screen = 'list'
+  ui.session = undefined
+  ui.armed = false
+  // Coming back because of the banner: land on the session that asked.
+  const want = focusId ?? ui.banner?.id
+  ui.banner = undefined
+  if (want) ui.listFocus = Math.max(0, homeItems(ui).findIndex((s) => s.id === want))
+  ui.listFocus = Math.min(ui.listFocus, homeItems(ui).length - 1)
+  draw()
+  void refreshSessions()
+}
+
+/** Level 1 → model picker: loads Glass's current model / effort. */
+async function openSettings(): Promise<void> {
+  ui.screen = 'model'
+  ui.pick = 'model'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+  try {
+    ui.settings = await client.agentSettings()
+    ui.focus = Math.max(0, ui.settings.models.findIndex((m) => m.id === ui.settings!.model))
+  } catch (err) {
+    toast(tr('모델 정보를 못 읽었어요: {0}', errText(err)))
+  }
+  draw()
+}
+
+async function changeSettings(change: { model?: string; effort?: string }): Promise<void> {
+  toast(tr('바꾸는 중…'), 8000)
+  try {
+    ui.settings = await client.setAgentSettings(change)
+    diag('settings', { model: ui.settings.model, effort: ui.settings.effort })
+    toast(tr('바꿨어요: {0}', settingsText(ui.settings)))
+    // After a model, go on to its effort levels (if it has any).
+    if (change.model && ui.settings.efforts.length) {
+      ui.pick = 'effort'
+      ui.focus = Math.max(0, ui.settings.efforts.indexOf(ui.settings.effort ?? ''))
+    }
+  } catch (err) {
+    toast(tr('바꾸기 실패: {0}', errText(err)), 5000)
+  }
+  draw()
+}
+
+/** "지난 세션 모두 닫기" (after the second tap). */
+async function closeAllPast(): Promise<void> {
+  const n = pastSessions(ui).length
+  try {
+    const r = await client.closePast()
+    diag('close-past', { closed: r.closed, released: r.released, warnings: r.warnings.length })
+    toast(tr('지난 세션 {0}개 닫았어요{1}', r.closed, r.warnings.length ? tr(' (경고 {0})', r.warnings.length) : ''))
+  } catch (err) {
+    toast(tr('닫기 실패 ({0}개): {1}', n, errText(err)))
+  }
+  await refreshSessions()
+  ui.listFocus = 0
+  draw()
+}
+
+async function answer(option: string | undefined, choice: 'once' | 'deny'): Promise<void> {
+  const a = ui.approval
+  if (!a) return
+  try {
+    const r = await client.approve(a.id, choice, option)
+    ui.prompt = option ?? (choice === 'deny' ? tr('거부') : tr('허용'))
+    // A notice question's answer runs as a new turn: follow that one.
+    if (r.turnId && r.turnId !== following) {
+      follow(r.turnId, ui.prompt)
+      ui.screen = 'convo'
+      ui.focus = 0
+    }
+    toast(option ? tr('선택: {0}', option) : choice === 'deny' ? tr('거부함') : tr('허용함'))
+  } catch (err) {
+    toast(errText(err))
+  }
+}
+
+/**
+ * A typed or spoken message. To Glass (`glass`): answers the open question, steers a running turn,
+ * or starts one. `new`: Glass starts a worker. `tell` ("Glass에게 묻기"): Glass answers about
+ * `about`. All of these land on Level 1 to show Glass's reply. `direct` ("직접 지시"): straight to
+ * the worker, and the owner stays on its Level 3.
+ */
+async function sendText(text: string, about?: Session, intent: Intent = 'glass'): Promise<void> {
+  const worker = about && !about.main && !about.test ? about : undefined
+  try {
+    if (intent === 'direct' && worker) {
+      const r = await client.direct(worker.id, text)
+      diag('direct', { id: worker.id.slice(0, 24), via: r.via })
+      if (r.via === 'glass') {
+        // The worker had no live input left (terminal released): Glass carries it.
+        if (r.turnId && !r.steered) follow(r.turnId, `[${worker.name}] ${text}`)
+        toast(tr('세션이 닫혀 있어 {0} 를 거쳐 보냈어요', botName(ui)), 4000)
+        void refreshSessions()
+        return toBot()
+      }
+      toast(tr('{0} 에 바로 보냈어요', worker.name))
+      ui.session = ui.sessions.find((s) => s.id === worker.id) ?? worker
+      ui.screen = 'session'
+      ui.focus = 0
+      ui.armed = false
+      draw()
+      setTimeout(() => void refreshSessions(), 1200)
+      return
+    }
+    if (intent === 'new' || (intent === 'tell' && worker)) {
+      // Orchestration through Glass: it starts the worker / answers about it. Follow Glass's reply.
+      const r = intent === 'new' ? await client.newSession(text) : await client.tell(worker!.id, text, true)
+      const shown = intent === 'new' ? tr('새 세션으로 시작: {0}', text) : `[${worker!.name}] ${text}`
+      if (!r.steered) follow(r.turnId, shown)
+      else ui.prompt = shown
+      toast(intent === 'new' ? tr('새 세션을 {0} 에게 맡겼어요', botName(ui)) : tr('{0} 에게 물었어요', botName(ui)))
+      void refreshSessions()
+    } else if (ui.approval && !worker) {
+      const r = await client.answerText(ui.approval.id, text)
+      ui.prompt = text
+      if (r.turnId && r.turnId !== following) follow(r.turnId, text)
+    } else {
+      const body = worker ? `[${worker.name}] ${text}` : text
+      const r = await client.steer(body)
+      if (!r.steered) follow(r.turnId, body)
+      else ui.prompt = body
+    }
+    ui.session = mainSession()
+    ui.screen = 'convo'
+    ui.focus = 0
+    ui.armed = false
+    draw()
+  } catch (err) {
+    toast(errText(err))
+  }
+}
+
+// ── Voice ────────────────────────────────────────────────────────────────────────────────────
+interface Voice {
+  id: string | null
+  chunks: Uint8Array[]
+  timer?: ReturnType<typeof setInterval>
+  back: ScreenId
+  about?: Session
+  intent: Intent
+  closed: boolean
+  /** Started by the wake word: ends by itself after the speaker goes quiet (hands-free). */
+  wake?: boolean
+  spoke?: number
+  quietSince?: number
+  startedAt?: number
+}
+let voice: Voice | null = null
+let lastLevelDraw = 0
+
+function level(pcm: Uint8Array): number {
+  const v = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+  let sum = 0
+  const n = Math.floor(pcm.byteLength / 2)
+  for (let i = 0; i < n; i++) {
+    const x = v.getInt16(i * 2, true)
+    sum += x * x
+  }
+  const rms = Math.sqrt(sum / Math.max(1, n))
+  return Math.min(1, Math.log10(1 + rms) / 3.6)
+}
+
+async function stopVoice(cancel: boolean): Promise<void> {
+  const v = voice
+  if (!v || v.closed) return
+  v.closed = true
+  clearInterval(v.timer)
+  if (!demoVoice) await glasses.microphone(false).catch(() => false)
+  if (cancel && v.id) void client.voiceCancel(v.id)
+}
+
+async function flushVoice(): Promise<void> {
+  const v = voice
+  if (!v?.id || !v.chunks.length) return
+  const total = v.chunks.reduce((n, c) => n + c.length, 0)
+  const pcm = new Uint8Array(total)
+  let at = 0
+  for (const c of v.chunks.splice(0)) {
+    pcm.set(c, at)
+    at += c.length
+  }
+  try {
+    const r = await client.voiceAppend(v.id, pcm)
+    if (voice === v && r.text) {
+      ui.heard = r.text
+      draw()
+    }
+  } catch (err) {
+    ui.voiceNote = tr('음성 전송 실패: {0}', errText(err))
+    draw()
+  }
+}
+
+/**
+ * Long press / 말하기. What the words are for: on the session list, the focused row decides
+ * ("+ 새 세션" → a new session, a session → a direct instruction to it); on a session's screens →
+ * a direct instruction ("직접 지시"; "Glass에게 묻기" passes `tell`); elsewhere → Glass.
+ */
+async function startSpeak(want?: Intent): Promise<void> {
+  const again = ui.screen === 'speak' || ui.screen === 'heard'
+  const back: ScreenId = again ? (voice?.back ?? 'result') : ui.screen
+  // On the bot list, speaking is for "+ 새 봇": the name first, then (botpurpose) what it is for.
+  if (want === 'botname' || want === 'botpurpose' || (!want && !again && back === 'bots') || (again && (voice?.intent === 'botname' || voice?.intent === 'botpurpose'))) {
+    const intent: Intent = want ?? (again ? voice!.intent : 'botname')
+    if (intent === 'botname') ui.newBot = {}
+    ui.intent = intent
+    ui.fresh = false
+    await stopVoice(true)
+    voice = { id: null, chunks: [], back: 'bots', intent, closed: false }
+    ui.session = undefined
+    return listen(voice)
+  }
+  const row = back === 'list' && !again ? homeItems(ui)[ui.listFocus] : undefined
+  let about = again ? voice?.about : row && !row.kind ? row : back === 'list' ? undefined : ui.session
+  const worker = about && !about.main && !about.test
+  let intent: Intent = want ?? (again ? (voice?.intent ?? 'glass') : row?.kind === 'new' ? 'new' : worker ? (about!.dispatchId ? 'direct' : 'tell') : 'glass')
+  if ((intent === 'tell' || intent === 'direct') && !worker) intent = 'glass'
+  if (intent === 'direct' && !about?.dispatchId) intent = 'tell'
+  if (intent === 'glass' || intent === 'new') about = mainSession()
+  ui.fresh = false
+  ui.intent = intent
+  await stopVoice(true)
+  voice = { id: null, chunks: [], back, about, intent, closed: false }
+  ui.session = about
+  return listen(voice)
+}
+
+/** The voice screen: microphone on, live transcript. */
+async function listen(v: Voice): Promise<void> {
+  ui.screen = 'speak'
+  ui.focus = 0
+  ui.armed = false
+  ui.levels = []
+  ui.heard = ''
+  ui.voiceNote = undefined
+  draw()
+  if (demoVoice) return runDemoVoice(v)
+  try {
+    v.id = (await client.voiceOpen()).id
+  } catch (err) {
+    ui.voiceNote = /503|configured/.test(String(err)) ? tr('음성 인식이 꺼져 있어요') : tr('음성 시작 실패: {0}', errText(err))
+    return draw()
+  }
+  if (!(await glasses.microphone(true).catch(() => false))) {
+    ui.voiceNote = tr('마이크를 켤 수 없어요')
+    return draw()
+  }
+  v.timer = setInterval(() => void flushVoice(), 700)
+}
+
+function onAudio(pcm: Uint8Array): void {
+  const v = voice
+  if (!v || v.closed || ui.screen !== 'speak') {
+    if (PUBLIC && !v) wakeAudio(pcm)
+    return
+  }
+  v.chunks.push(pcm)
+  const lv = level(pcm)
+  if (v.wake) {
+    // Hands-free: speech, then 1.5 s of quiet (or 20 s in all) ends it like "다 말했어요".
+    const now = Date.now()
+    v.startedAt ??= now
+    if (lv > 0.42) {
+      v.spoke = (v.spoke ?? 0) + 1
+      v.quietSince = undefined
+    } else v.quietSince ??= now
+    if ((v.spoke ?? 0) > 3 && v.quietSince && now - v.quietSince > 1500) void finishSpeak()
+    else if (now - v.startedAt > 20_000) void finishSpeak()
+  }
+  ui.levels.push(lv)
+  if (ui.levels.length > 32) ui.levels.splice(0, ui.levels.length - 32)
+  if (Date.now() - lastLevelDraw > 150) {
+    lastLevelDraw = Date.now()
+    draw()
+  }
+}
+
+async function finishSpeak(): Promise<void> {
+  const v = voice
+  if (!v) return
+  await stopVoice(false)
+  if (v.id) {
+    ui.voiceNote = tr('정리하는 중…')
+    draw()
+    await flushVoice()
+    try {
+      // The final pass is authoritative: '' means silence, noise or only Whisper's made-up lines
+      // (the live text may hold them), so nothing is offered for sending.
+      ui.heard = (await client.voiceEnd(v.id)).text
+    } catch (err) {
+      ui.voiceNote = tr('인식 실패: {0}', errText(err))
+    }
+  }
+  ui.screen = 'heard'
+  ui.focus = ui.heard.trim() ? 0 : 1 // nothing heard: focus 다시 말하기
+  ui.voiceNote = undefined
+  draw()
+}
+
+async function cancelSpeak(): Promise<void> {
+  const back = voice?.back ?? 'result'
+  const about = voice?.about
+  await stopVoice(true)
+  voice = null
+  ui.fresh = false
+  ui.intent = undefined
+  ui.focus = 0
+  if (back === 'bots') {
+    ui.newBot = undefined
+    return toBots()
+  }
+  if (back === 'list') return toList()
+  if (back === 'session' && about && !about.main) {
+    ui.session = ui.sessions.find((s) => s.id === about.id) ?? about
+    ui.screen = 'session'
+    return draw()
+  }
+  if (back === 'full') {
+    ui.screen = 'full'
+    return draw()
+  }
+  toBot()
+}
+
+// Simulator demo only (`?demo_voice=<text>`): the headless simulator has no microphone, so this
+// fakes levels and a growing transcript to exercise the voice screens. Never set on the phone.
+const demoVoice = params.get('demo_voice')
+/** `a|b|c`: each time the microphone opens, the next phrase (the last one repeats). */
+let demoTurn = 0
+function runDemoVoice(v: Voice): void {
+  const phrases = demoVoice!.split('|')
+  const words = phrases[Math.min(demoTurn++, phrases.length - 1)].split(' ')
+  let t = 0
+  v.timer = setInterval(() => {
+    if (v.closed) return
+    t++
+    ui.levels.push(0.25 + 0.7 * Math.abs(Math.sin(t * 1.7)) * (t % 7 === 0 ? 0.3 : 1))
+    if (t % 4 === 0) ui.heard = words.slice(0, Math.min(words.length, t / 4)).join(' ')
+    draw()
+  }, 150)
+}
+
+// ── Gestures ─────────────────────────────────────────────────────────────────────────────────
+async function act(action: string): Promise<void> {
+  const a = ui.approval
+  if (action.startsWith('opt:')) {
+    const b = buttons(ui)[ui.focus]
+    if (b?.arm && b.action === action && !ui.armed) {
+      ui.armed = true
+      return draw()
+    }
+    ui.armed = false
+    return answer(a?.options?.[Number(action.slice(4))], 'once')
+  }
+  if (action.startsWith('devoff:')) {
+    const d = ui.devices?.find((x) => x.id === action.slice(7))
+    if (!d) return
+    if (!ui.armed) {
+      ui.armed = true
+      return draw()
+    }
+    ui.armed = false
+    return revokeDevice(d)
+  }
+  if (action.startsWith('model:')) return changeSettings({ model: action.slice(6) })
+  if (action.startsWith('effort:')) return changeSettings({ effort: action.slice(7) })
+  if (action.startsWith('pick:')) {
+    ui.pick = action.slice(5) as 'model' | 'effort'
+    const st = ui.settings
+    ui.focus = Math.max(0, ui.pick === 'effort' ? (st?.efforts.indexOf(st.effort ?? '') ?? 0) : (st?.models.findIndex((m) => m.id === st.model) ?? 0))
+    return draw()
+  }
+  switch (action) {
+    case 'speak':
+    case 'again':
+      return startSpeak()
+    case 'tell':
+      return startSpeak('tell')
+    case 'direct':
+      return startSpeak('direct')
+    case 'sessions':
+      return toList()
+    case 'related': {
+      const s = relatedSession(ui)
+      if (!s) return toList()
+      ui.listFocus = Math.max(0, homeItems(ui).findIndex((x) => x.id === s.id))
+      return open(s)
+    }
+    case 'settings':
+      return openSettings()
+    case 'back':
+      return toBot()
+    case 'kill': {
+      // Close this session only; it runs on the second tap. Live: stop the worker (it stays, as
+      // finished). Finished: release it in Orca if still held and drop it from the list.
+      if (!ui.armed) {
+        ui.armed = true
+        return draw()
+      }
+      ui.armed = false
+      const s = ui.session
+      if (!s) return
+      try {
+        const r = await client.closeSession(s.id)
+        diag('session-close', { id: s.id.slice(0, 24), action: r.action, warn: r.warning?.slice(0, 60) })
+        toast(r.action === 'stopped' ? tr('{0} 껐어요', s.name) : tr('{0} 닫았어요{1}', s.name, r.warning ? tr(' (Orca 정리는 실패)') : ''))
+        await refreshSessions()
+        if (r.action === 'stopped') {
+          ui.session = ui.sessions.find((x) => x.id === s.id) ?? s
+          return draw()
+        }
+        toList()
+      } catch (err) {
+        toast(tr('닫기 실패: {0}', errText(err)))
+      }
+      return
+    }
+    case 'botoff': {
+      // Turn this bot off (not Glass); it runs on the second tap.
+      if (!ui.armed) {
+        ui.armed = true
+        return draw()
+      }
+      ui.armed = false
+      return botOff(ui.bot.id)
+    }
+    case 'botdel':
+      // "봇 삭제": the warning first, 취소 focused.
+      ui.screen = 'botdel'
+      ui.focus = 0
+      ui.armed = false
+      return draw()
+    case 'delcancel':
+      return cancelDelete()
+    case 'botdelete':
+      if (!ui.armed) {
+        ui.armed = true
+        return draw()
+      }
+      ui.armed = false
+      return deleteBot(ui.bot.id)
+    case 'devclose':
+      return toBots()
+    case 'full':
+      ui.screen = 'full'
+      ui.page = 0
+      return draw()
+    case 'later':
+      return answer(a?.options?.at(-1), 'deny')
+    case 'do':
+      if (!ui.armed) {
+        ui.armed = true
+        return draw()
+      }
+      ui.armed = false
+      return answer(a?.options?.[0], 'once')
+    case 'list':
+      return toList()
+    case 'stopask':
+      // Stop confirmation: the safe "계속하기" is focused; stopping needs a second tap.
+      ui.screen = 'stop'
+      ui.focus = 0
+      ui.armed = false
+      return draw()
+    case 'resume':
+      ui.screen = ui.active ? 'convo' : 'result'
+      ui.focus = 0
+      return draw()
+    case 'halt':
+      if (!ui.armed) {
+        ui.armed = true
+        return draw()
+      }
+      ui.armed = false
+      try {
+        await client.stop()
+        toast(tr('멈추는 중…'))
+      } catch (err) {
+        toast(errText(err))
+      }
+      return
+    case 'rerun': {
+      const again = ui.done?.prompt
+      if (!again) return startSpeak()
+      try {
+        follow((await client.turn(again)).turnId, again)
+        ui.screen = 'convo'
+        ui.focus = 0
+        draw()
+      } catch (err) {
+        toast(errText(err))
+      }
+      return
+    }
+    case 'retry':
+      return connect()
+    case 'repair':
+      if (PUBLIC) showSetup(true)
+      else $<HTMLDetailsElement>('settings').open = true
+      return setLink('pair')
+    case 'stop':
+      return finishSpeak()
+    case 'cancel':
+      return cancelSpeak()
+    case 'send': {
+      const text = ui.heard.trim()
+      if (!text) return toast(NOT_HEARD)
+      const about = voice?.about
+      const intent = voice?.intent ?? 'glass'
+      if (intent === 'botname') {
+        // "+ 새 봇": the name is set; now what the bot is for.
+        ui.newBot = { name: text.replace(/[.。!?]+$/, '').slice(0, 24) }
+        return startSpeak('botpurpose')
+      }
+      voice = null
+      ui.fresh = false
+      ui.intent = undefined
+      if (intent === 'botpurpose') return createBot(ui.newBot?.name ?? '', text)
+      return sendText(text, about, intent)
+    }
+  }
+}
+
+async function onGesture(g: Gesture): Promise<void> {
+  diag('gesture', { g, screen: ui.screen, focus: ui.screen === 'list' ? ui.listFocus : ui.focus })
+  console.log('[g2] gesture', g, ui.screen)
+  if (g === 'long_release') return
+  if (!ui.connected) {
+    const list = buttons(ui)
+    if (g === 'double') return exitApp()
+    if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+    if (g === 'down') ui.focus = Math.min(Math.max(0, list.length - 1), ui.focus + 1)
+    if (g === 'tap') return list[ui.focus] ? act(list[ui.focus].action) : connect()
+    return draw()
+  }
+  if (ui.armed) {
+    // Second confirm: only a second tap on the armed button runs it; anything else cancels.
+    const b = buttons(ui)[ui.focus]
+    const onClose = ui.screen === 'list' && homeItems(ui)[ui.listFocus]?.kind === 'closeall'
+    if (!(g === 'tap' && (onClose || (b && (b.arm || ARMED_ACTIONS.has(b.action)))))) {
+      // "봇 삭제": any other gesture leaves the warning without deleting.
+      if (ui.screen === 'botdel') return cancelDelete()
+      ui.armed = false
+      toast(tr('취소했어요'))
+      return
+    }
+  }
+  if (g === 'long' && ui.screen === 'botdel') return cancelDelete()
+  if (g === 'long') return ui.screen === 'speak' ? finishSpeak() : startSpeak()
+  switch (ui.screen) {
+    case 'bots': {
+      // The root: every bot. Tap opens one (its Level 1), "+ 새 봇" asks for a name; double tap leaves.
+      const rows = botItems(ui)
+      if (g === 'up') ui.botFocus = Math.max(0, ui.botFocus - 1)
+      if (g === 'down') ui.botFocus = Math.min(rows.length - 1, ui.botFocus + 1)
+      const row = rows[ui.botFocus]
+      if (g === 'tap' && row?.kind === 'new') return startSpeak('botname')
+      if (g === 'tap' && row?.kind === 'devices') return openDevices()
+      if (g === 'tap' && row) return switchBot(row.id)
+      if (g === 'double') return exitApp()
+      return draw()
+    }
+    case 'list': {
+      // Level 2. Double tap: back to Glass (Level 1).
+      const rows = homeItems(ui)
+      if (g === 'up') ui.listFocus = Math.max(0, ui.listFocus - 1)
+      if (g === 'down') ui.listFocus = Math.min(rows.length - 1, ui.listFocus + 1)
+      const row = rows[ui.listFocus]
+      if (g === 'tap' && row?.kind === 'closeall') {
+        if (!ui.armed) {
+          ui.armed = true
+          return draw()
+        }
+        ui.armed = false
+        return closeAllPast()
+      }
+      if (g === 'tap' && row) return open(row)
+      if (g === 'double') return toBot()
+      return draw()
+    }
+    case 'full': {
+      if (g === 'up') ui.page = Math.max(0, ui.page - 1)
+      if (g === 'down') ui.page = Math.min(fullPages(ui) - 1, ui.page + 1)
+      if (g === 'tap') {
+        if (onMain() && ui.approval) {
+          ui.screen = 'convo'
+          ui.focus = 0
+          return draw()
+        }
+        return startSpeak()
+      }
+      if (g === 'double') {
+        if (!onMain() && ui.session) {
+          ui.screen = 'session'
+          ui.focus = 0
+          return draw()
+        }
+        return toBot()
+      }
+      return draw()
+    }
+    case 'botdel':
+    case 'devices': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') return ui.screen === 'botdel' ? cancelDelete() : toBots()
+      return draw()
+    }
+    case 'model': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') {
+        if (ui.pick === 'effort' && ui.settings?.models.length) return act('pick:model')
+        return toBot()
+      }
+      return draw()
+    }
+    case 'convo':
+    case 'result':
+    case 'stop':
+    case 'session':
+    case 'speak':
+    case 'heard': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') {
+        if (ui.screen === 'stop') return act('resume')
+        if (ui.screen === 'session') return toList(ui.session?.id)
+        if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
+        // Level 1: double tap goes up to the bot list, or to what the banner points at (another
+        // bot that asks / sent a notice, or a session of this bot that asks).
+        if (!onMain() && ui.session) return open(ui.session)
+        if (ui.banner?.bot) return switchBot(ui.banner.bot)
+        if (ui.banner) return toList()
+        return toBots()
+      }
+      return draw()
+    }
+  }
+}
+
+/** Root-page double tap: the system exit confirmation (mode 1), as Even Hub review requires. */
+async function exitApp(): Promise<void> {
+  follower?.abort()
+  await sdk.shutDownPageContainer(1)
+}
+
+// ── Connection ───────────────────────────────────────────────────────────────────────────────
+// No token: "pair". First try: "connecting", then "offline" on failure. A bridge lost while in use:
+// "retry" with a countdown (RETRY_S), then "offline". The screen the owner was on is kept.
+const RETRY_S = [2, 4, 8, 15, 30]
+let countdown: ReturnType<typeof setInterval> | undefined
+
+function setLink(link: Link, extra: Partial<Ui> = {}): void {
+  ui.connected = false
+  ui.link = link
+  ui.focus = 0
+  ui.armed = false
+  Object.assign(ui, extra)
+  draw()
+}
+
+function lost(): void {
+  if (!ui.connected) return
+  ui.attempt = 0
+  scheduleRetry()
+}
+
+function scheduleRetry(): void {
+  clearInterval(countdown)
+  const n = (ui.attempt ?? 0) + 1
+  if (n > RETRY_S.length) {
+    $<HTMLDetailsElement>('settings').open = true
+    return setLink('offline')
+  }
+  let left = RETRY_S[n - 1]
+  setLink('retry', { attempt: n, retryIn: left })
+  countdown = setInterval(() => {
+    ui.retryIn = Math.max(0, --left)
+    draw()
+    if (left <= 0) void connect()
+  }, 1000)
+}
+
+async function connect(): Promise<void> {
+  clearInterval(countdown)
+  ui.host = client.settings.url
+  if (!client.settings.token) {
+    if (PUBLIC) showSetup(true)
+    else $<HTMLDetailsElement>('settings').open = true
+    ui.error = undefined
+    return setLink('pair')
+  }
+  const retrying = ui.link === 'retry'
+  if (!retrying) setLink('connecting', { error: undefined })
+  else {
+    ui.retryIn = 0
+    draw()
+  }
+  try {
+    // Public: the token only goes to the PC this phone paired with (its bridge id).
+    if (PUBLIC) {
+      const bad = await checkBridge(client.settings.url, await load('bridge_id'))
+      if (bad) {
+        showSetup(true, bad)
+        throw new Error(bad)
+      }
+    }
+    await client.health()
+    ui.connected = true
+    ui.link = undefined
+    ui.attempt = 0
+    ui.error = undefined
+    ui.focus = 0
+    // Several bots (0.7.0): open the bot used last (a reconnect keeps the one that is open).
+    const first = !client.bot && !singleBot
+    const list = singleBot ? null : await client.bots().catch((err) => {
+      if (/404|no route/.test(String(err))) singleBot = true
+      return null
+    })
+    if (list) {
+      await deviceState(list.device)
+      ui.bots = list.bots.length ? list.bots : [GLASS]
+      ui.canCreate = list.canCreate
+      botSeen = new Map(ui.bots.map((b) => [b.id, { state: b.state, notice: b.notice?.turnId }]))
+      const want = first ? list.last : ui.bot.id
+      const card = ui.bots.find((b) => b.id === want) ?? ui.bots[0]
+      ui.bot = { id: card.id, name: card.name, default: card.default }
+      client.bot = card.id
+      if (first) diag('bot', { bot: card.id, start: true })
+    }
+    await syncMain()
+    await refreshSessions()
+    void loadSettings()
+    if (ui.screen === 'bots') draw()
+    else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
+      ui.session = mainSession()
+      ui.screen = ui.approval || ui.active ? 'convo' : 'result'
+    }
+    if (retrying) toast(tr('다시 연결됐어요'))
+  } catch (err) {
+    ui.error = errText(err)
+    if (retrying) return scheduleRetry()
+    if (PUBLIC) showSetup(true)
+    else $<HTMLDetailsElement>('settings').open = true
+    setLink('offline')
+  }
+  draw()
+}
+
+function wirePhoneUi(settings: Settings): void {
+  $<HTMLInputElement>('url').value = settings.url
+  $<HTMLInputElement>('token').value = settings.token
+  $('save').onclick = async () => {
+    const url = pickBridgeUrl({ param: params.get('bridge'), saved: $<HTMLInputElement>('url').value.trim() })
+    $<HTMLInputElement>('url').value = url
+    client.settings = { url, token: $<HTMLInputElement>('token').value.trim() }
+    await save('bridge_url', client.settings.url)
+    await save('bridge_token', client.settings.token)
+    await connect()
+  }
+  // iOS WebViews may not show the paste callout: read the clipboard on an explicit tap instead.
+  $('paste').onclick = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (text) $<HTMLInputElement>('token').value = text
+      else $('pair-msg').textContent = tr('클립보드가 비어 있어요')
+    } catch {
+      $('pair-msg').textContent = tr('붙여넣기를 쓸 수 없어요. 아래 연결 코드를 쓰세요.')
+    }
+  }
+  // Pairing: a 6-digit code from the web chat (안경 앱 연결 코드) is traded for the token.
+  $('pair-go').onclick = async () => {
+    const code = $<HTMLInputElement>('pair-code').value.replace(/\D/g, '')
+    if (code.length !== 6) return void ($('pair-msg').textContent = tr('6자리 코드를 넣으세요'))
+    const url = pickBridgeUrl({ param: params.get('bridge'), saved: $<HTMLInputElement>('url').value.trim() })
+    try {
+      const res = await fetch(`${url}/pair/claim`, { method: 'POST', headers: { 'content-type': 'application/json', ...CLIENT_HEADER }, body: JSON.stringify({ code }) })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.token) throw new Error(json.error ?? `HTTP ${res.status}`)
+      client.settings = { url, token: json.token }
+      $<HTMLInputElement>('url').value = url
+      $<HTMLInputElement>('token').value = json.token
+      $<HTMLInputElement>('pair-code').value = ''
+      await save('bridge_url', url)
+      await save('bridge_token', json.token)
+      $('pair-msg').textContent = tr('연결됐어요. 이 기기만의 토큰을 저장했습니다.')
+      await connect()
+    } catch (err) {
+      $('pair-msg').textContent = tr('연결 코드 실패: {0}', err instanceof Error ? err.message : err)
+    }
+  }
+  // 0.7.1: the paired devices, and a code for a new one (only a connected device can make it).
+  $('devload').onclick = () => void phoneDevices()
+  $('newcode').onclick = async () => {
+    try {
+      const { code, expiresIn } = await client.pairCode()
+      $('codemsg').textContent = tr('새 기기 연결 코드: {0} {1} · {2}분 동안 한 번', code.slice(0, 3), code.slice(3), Math.round(expiresIn / 60))
+    } catch (err) {
+      $('codemsg').textContent = tr('코드 만들기 실패: {0}', errText(err))
+    }
+  }
+  // Bot list: "+ 새 봇" (name + what it is for), made on the second tap.
+  $('botmake').onclick = () => {
+    const name = $<HTMLInputElement>('botname').value.trim()
+    const purpose = $<HTMLTextAreaElement>('botpurpose').value.trim()
+    if (!name || !purpose) {
+      $('homemsg').textContent = tr('봇 이름과 할 일을 모두 쓰세요')
+      return
+    }
+    if (!phoneNewArmed) {
+      phoneNewArmed = true
+      phoneKey = ''
+      return phoneHome()
+    }
+    phoneNewArmed = false
+    $<HTMLButtonElement>('botmake').disabled = true
+    $('homemsg').textContent = tr('{0} 봇을 만드는 중…', name)
+    void createBot(name, purpose).finally(() => {
+      $<HTMLButtonElement>('botmake').disabled = false
+      $<HTMLInputElement>('botname').value = ''
+      $<HTMLTextAreaElement>('botpurpose').value = ''
+    })
+  }
+  // Level 1: to the open bot.
+  $('send').onclick = () => {
+    const box = $<HTMLTextAreaElement>('prompt')
+    const text = box.value.trim()
+    if (!text) return
+    void sendText(text).then(() => (box.value = ''))
+  }
+  // Level 2: a new session through Glass, then show Glass's reply (Level 1).
+  $('newsess').onclick = () => {
+    const box = $<HTMLTextAreaElement>('newtext')
+    const text = box.value.trim()
+    if (!text) {
+      $('homemsg').textContent = tr('새 세션에서 할 일을 쓰고 누르세요')
+      return box.focus()
+    }
+    void sendText(text, undefined, 'new').then(() => {
+      box.value = ''
+      phoneGo('bot')
+      $('homemsg').textContent = tr('새 세션을 {0} 에게 맡겼어요', botName(ui))
+    })
+  }
+  // Level 3: straight to the worker, or ask Glass about it; close with a second tap.
+  const sessionText = (): [Session, string] | null => {
+    const s = ui.sessions.find((x) => x.id === phoneSession)
+    const box = $<HTMLTextAreaElement>('sprompt')
+    const text = box.value.trim()
+    if (!s) return null
+    if (!text) {
+      $('homemsg').textContent = tr('먼저 위 칸에 쓰세요')
+      box.focus()
+      return null
+    }
+    return [s, text]
+  }
+  $('sdirect').onclick = () => {
+    const got = sessionText()
+    if (!got) return
+    void sendText(got[1], got[0], 'direct').then(() => {
+      $<HTMLTextAreaElement>('sprompt').value = ''
+      $('homemsg').textContent = tr('{0} 에 보냈어요', got[0].name)
+    })
+  }
+  $('sask').onclick = () => {
+    const got = sessionText()
+    if (!got) return
+    void sendText(got[1], got[0], 'tell').then(() => {
+      $<HTMLTextAreaElement>('sprompt').value = ''
+      phoneGo('bot')
+      $('homemsg').textContent = tr('{0} 에게 물었어요', botName(ui))
+    })
+  }
+  $('skill').onclick = async () => {
+    const s = ui.sessions.find((x) => x.id === phoneSession)
+    if (!s) return
+    if (phoneKillArmed !== s.id) {
+      phoneKillArmed = s.id
+      phoneKey = ''
+      return phoneHome()
+    }
+    phoneKillArmed = null
+    try {
+      const r = await client.closeSession(s.id)
+      $('homemsg').textContent = `${s.name}: ${r.action === 'stopped' ? tr('껐어요') : tr('닫았어요')}${r.warning ? tr(' (Orca 정리 실패: {0})', r.warning) : ''}`
+      await refreshSessions()
+      if (r.action !== 'stopped') phoneGo('sessions')
+    } catch (err) {
+      $('homemsg').textContent = tr('닫기 실패: {0}', errText(err))
+    }
+    phoneKey = ''
+    phoneHome()
+  }
+}
+
+/**
+ * Settings precedence: URL `?bridge=` > saved settings (a saved loopback/private URL is ignored) >
+ * DEFAULT_BRIDGE. See settings.ts. 0.7.1: a token is never taken from a URL, except `#token=`
+ * together with a loopback `?bridge=` (the simulator scripts' throwaway fake bridge).
+ */
+async function resolveSettings(): Promise<Settings> {
+  const hash = new URLSearchParams(location.hash.slice(1))
+  const urlBridge = params.get('bridge')
+  const urlToken = urlBridge && isLocal(urlBridge) ? hash.get('token') : null
+  if (urlToken) await save('bridge_token', urlToken)
+  if (hash.has('token') || params.has('token')) {
+    const clean = new URL(location.href)
+    clean.searchParams.delete('token')
+    clean.hash = ''
+    window.history.replaceState(null, '', clean.toString())
+  }
+  const url = pickBridgeUrl({ param: urlBridge, saved: await load('bridge_url'), origin: location.origin })
+  if (!urlBridge) await save('bridge_url', url) // replaces a stale loopback value
+  // Public: a token is only used together with the bridge id it was paired with.
+  const token = urlToken ?? (await load('bridge_token'))
+  return {
+    url,
+    token: PUBLIC && !(await load('bridge_id')) ? '' : token,
+  }
+}
+
+/**
+ * Glass also speaks on its own (a worker finished, …): the bridge stores those as "(Glass 알림)"
+ * turns. While nothing runs, poll for them and show the newest one like a finished turn.
+ */
+async function main(): Promise<void> {
+  sdk = await waitForEvenAppBridge()
+  glasses = new Glasses(sdk)
+  const settings = await resolveSettings()
+  client = new BridgeClient(settings)
+  client.poll = PUBLIC
+  client.onUnauthorized = () => void unauthorized()
+  wirePhoneUi(settings)
+  if (PUBLIC) {
+    translateDom()
+    setupPublic({
+      load, save,
+      async use(url, token) {
+        client.settings = { url, token }
+        $<HTMLInputElement>('url').value = url
+        $<HTMLInputElement>('token').value = token
+        await save('bridge_url', url)
+        await save('bridge_token', token)
+        await connect()
+      },
+      token: () => client.settings.token,
+      microphone: (on) => glasses.microphone(on),
+      onAudio: (fn) => glasses.onAudio(fn),
+      idle: () => ui.connected && !voice && !['speak', 'heard'].includes(ui.screen) && !ui.approval,
+      wake: () => {
+        diag('wake', {})
+        void startSpeak().then(() => voice && (voice.wake = true))
+      },
+    })
+  }
+  glasses.onGesture((g) => void onGesture(g))
+  glasses.onAudio(onAudio)
+  // Hook for scripted demos and debugging from the WebView inspector.
+  Object.assign(window, { g2: { ui, sendText, open, draw } })
+  // Design mockups (simulator only): `?fixture=extra-8-result` draws a fixed state, no bridge.
+  const fixture = params.get('fixture')
+  if (fixture) {
+    const { extraScreens } = await import('./fixtures')
+    const promo = fixture.startsWith('promo-') ? (await import('./promo-fixtures.ts')).promoScreens()[fixture] : undefined
+    Object.assign(ui, extraScreens[fixture] ?? promo ?? {})
+    // `&phone=sessions|session:<id>`: the phone page at that level (screenshots).
+    const phone = params.get('phone')
+    if (phone) {
+      const [lv, id] = phone.split(':')
+      phoneLevel = lv === 'session' ? 'session' : lv === 'sessions' ? 'sessions' : lv === 'bots' ? 'bots' : 'bot'
+      phoneSession = id ?? null
+      phoneSettingsOpen = params.has('phone_settings')
+      const del = params.get('phone_botdel')
+      if (del) {
+        phoneDel = { id: del, name: ui.bots.find((b) => b.id === del)?.name ?? del }
+        phoneDelArmed = params.has('phone_armed')
+      }
+      if (params.has('phone_devices')) {
+        $<HTMLDetailsElement>('settings').open = true
+        phoneDevList = ui.devices ?? []
+        void phoneDevices(false).then(() => setTimeout(() => $('devlist').scrollIntoView(), 300))
+      }
+    }
+    return draw()
+  }
+  $('version').textContent = VERSION
+  $('mirror-status').textContent = `${APP_NAME} ${VERSION}`
+  ui.toast = `${APP_NAME} ${VERSION}`
+  draw()
+  diagFlush = startDiag(
+    (entries) => (ui.connected ? client.clientLog(entries) : Promise.reject(new Error('offline'))),
+    () => ({
+      v: VERSION, screen: lastScreen, connected: ui.connected, n: ui.sessions.length,
+      cards: ui.sessions.map((s) => `${s.id.slice(0, 12)}=${s.state}`).join(','), approval: ui.approval?.id ?? null,
+      active: ui.active, following, sessionsBytes: lastSessionsBytes, hidden: document.hidden,
+    }),
+  ).flushSoon
+  diag('start', { v: VERSION, ua: navigator.userAgent.slice(0, 80) })
+  window.addEventListener('error', (e) => diag('js-error', { err: String(e.message).slice(0, 120) }))
+  window.addEventListener('unhandledrejection', (e) => diag('js-reject', { err: String(e.reason).slice(0, 120) }))
+  await connect()
+  // The version stays in the footer for a few seconds after start so the owner can see which build runs.
+  setTimeout(() => {
+    if (ui.toast === `${APP_NAME} ${VERSION}`) {
+      ui.toast = undefined
+      draw()
+    }
+  }, 6000)
+  // Keep the session list fresh (Glass's workers change state on their own).
+  setInterval(() => {
+    if (ui.connected && ui.screen !== 'speak' && ui.screen !== 'heard') {
+      void refreshSessions()
+      void refreshBots()
+    }
+  }, 5000)
+}
+
+void main()
