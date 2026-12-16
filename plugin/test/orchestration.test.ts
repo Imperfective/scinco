@@ -85,3 +85,21 @@ test('model picker: models with the current one ticked, then its effort levels',
   assert.match(head(haiku), /모델·노력 +Haiku 5\.5$/)
   assert.match(left(haiku), /노력 단계가 없어요/)
 })
+
+test('0.8.5 session model: "모델·노력" on a session that can change, the bot\'s picker for that session, header shows its model', () => {
+  const sm = s['lv3-session-model']
+  assert.deepEqual(labels(sm), ['글보기', '직접 지시', 'Glass에게 묻기', '모델·노력', '세션 닫기'], 'like the bot screen: 글보기 first, 모델·노력 before the dangerous one')
+  assert.match(head(sm), /지난 세션 · Sonnet 5\.5$/)
+  assert.ok(!labels(s['lv3-past']).includes('모델·노력'), 'hidden where it cannot change (a Codex terminal, a closed one)')
+  assert.ok(!head(s['lv3-past']).includes('·'), 'no model shown before it is known')
+  const m = s['lv3-model']
+  assert.deepEqual(labels(m), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5', '노력 high'], 'same list as the bot\'s, current one marked')
+  assert.match(head(m), /^◁ README 정리  모델·노력 +Sonnet 5\.5 · high$/)
+  assert.match(left(m), /대화는 그대로/)
+  assert.deepEqual(labels(s['lv3-effort']), ['low', 'medium', 'high (지금)', 'xhigh', 'max', '모델 고르기'])
+  assert.match(left(s['lv3-model-busy']), /지금은 바꿀 수 없어요/)
+  // The bot's own picker is untouched by a session's (settingsFor unset).
+  assert.deepEqual(labels({ ...m, settingsFor: undefined }), ['Fable 5.2', 'Opus 5.5 (지금)', 'Sonnet 5.5', 'Haiku 5.5', '노력 medium'])
+  // Loading: only 닫기 until that session's settings arrive.
+  assert.deepEqual(labels({ ...m, sessionSettings: undefined }), ['닫기'])
+})

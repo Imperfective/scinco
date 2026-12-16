@@ -2,7 +2,7 @@
 // (one allowlisted, one that needs the owner), wait for the approval, then — like a Scinco
 // bot following the "확인 필요:" convention — ask a free-option confirm question, then finish.
 
-import type { Adapter, AgentSettings, ApprovalChoice, Emit, SessionInfo, TurnFacts, TurnHandle } from '../types.ts'
+import { HttpError, type Adapter, type AgentSettings, type ApprovalChoice, type Emit, type SessionInfo, type TurnFacts, type TurnHandle } from '../types.ts'
 import { modelLabel } from '../models.ts'
 
 export interface FakeOptions {
@@ -249,9 +249,9 @@ export class FakeAdapter implements Adapter {
     if (this.workers) return this.workers
     const t = Date.now()
     return (this.workers = [
-      { id: 'fake-w1', dispatchId: 'ctx_fake1', canStop: true, name: '입력 검증', state: 'working', summary: '입력 검증 테스트 실행 중', text: '입력 검증 테스트를 돌리고 있어요.\n[2/4] 경계값 테스트 작성 중', updatedAt: t - 60_000 },
-      { id: 'fake-w2', dispatchId: 'ctx_fake2', canStop: true, name: 'README 정리', state: 'done', summary: 'README 3개 파일 수정', text: 'README 3개 파일을 고쳤어요. 설치, 사용법, 문제 해결 절을 다시 썼습니다.', updatedAt: t - 600_000 },
-      { id: 'fake-w3', dispatchId: 'ctx_fake3', canStop: false, name: '로그 정리', state: 'done', summary: '오래된 로그 12개 지움', text: '오래된 로그 12개를 지웠어요.', updatedAt: t - 8 * 3600_000 },
+      { id: 'fake-w1', dispatchId: 'ctx_fake1', canStop: true, agent: 'claude', settings: 'chat', name: '입력 검증', state: 'working', summary: '입력 검증 테스트 실행 중', text: '입력 검증 테스트를 돌리고 있어요.\n[2/4] 경계값 테스트 작성 중', updatedAt: t - 60_000 },
+      { id: 'fake-w2', dispatchId: 'ctx_fake2', canStop: true, agent: 'claude', settings: 'terminal', name: 'README 정리', state: 'done', summary: 'README 3개 파일 수정', text: 'README 3개 파일을 고쳤어요. 설치, 사용법, 문제 해결 절을 다시 썼습니다.', updatedAt: t - 600_000 },
+      { id: 'fake-w3', dispatchId: 'ctx_fake3', canStop: false, agent: 'codex', name: '로그 정리', state: 'done', summary: '오래된 로그 12개 지움', text: '오래된 로그 12개를 지웠어요.', updatedAt: t - 8 * 3600_000 },
       { id: 'fake-w4', dispatchId: 'ctx_fake4', canStop: false, name: '의존성 점검', state: 'done', summary: '업데이트 3개 제안', text: 'vite, typescript, pretext 업데이트를 제안했어요.', updatedAt: t - 26 * 3600_000 },
     ])
   }
@@ -306,6 +306,32 @@ export class FakeAdapter implements Adapter {
     if (change.model) this.settings.model = change.model
     if (change.effort) this.settings.effort = change.effort
     return this.agentSettings()
+  }
+
+  /** 0.8.5: each demo session's own model (chat: any time; terminal: only while idle). */
+  private sessionModels = new Map<string, { model: string; effort: string }>()
+  async sessionSettings(id: string): Promise<AgentSettings> {
+    const s = (this.workers ?? []).find((x) => x.id === id || x.dispatchId === id)
+    if (!s?.settings) throw new Error(`no settings for ${id}`)
+    const cur = this.sessionModels.get(s.id) ?? { model: s.settings === 'chat' ? 'opus' : 'claude-sonnet-5-5', effort: 'medium' }
+    const ids = s.settings === 'chat' ? ['fable', 'opus', 'sonnet', 'haiku'] : ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']
+    const efforts = /haiku/.test(cur.model) ? [] : ['low', 'medium', 'high', 'xhigh', 'max']
+    return {
+      model: cur.model,
+      effort: efforts.length ? cur.effort : null,
+      models: ids.map((x) => ({ id: x, label: modelLabel(x) })),
+      modelLabel: modelLabel(cur.model),
+      efforts,
+      how: s.settings === 'chat' ? 'Orca 채팅 설정 (가짜)' : 'Claude Code 터미널에 /model (가짜)',
+      ...(s.settings === 'terminal' && s.state !== 'done' ? { busy: '일하는 중이거나 답을 기다리는 중이라 지금은 바꿀 수 없어요. 멈춘 뒤에 바꿔요' } : {}),
+    }
+  }
+  async setSessionSettings(id: string, change: { model?: string; effort?: string }): Promise<AgentSettings> {
+    const st = await this.sessionSettings(id)
+    if (st.busy) throw new HttpError(409, st.busy)
+    const s = (this.workers ?? []).find((x) => x.id === id || x.dispatchId === id)!
+    this.sessionModels.set(s.id, { model: change.model ?? st.model!, effort: change.effort ?? st.effort ?? 'medium' })
+    return this.sessionSettings(id)
   }
 
   async steer(_turnId: string, _text: string): Promise<void> {}

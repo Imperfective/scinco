@@ -21,7 +21,7 @@ export interface GroupDef {
   id: string
   name: string
   purpose: string
-  adapter: Pick<Adapter, 'sessions' | 'stopSession' | 'direct'>
+  adapter: Pick<Adapter, 'sessions' | 'stopSession' | 'direct' | 'sessionSettings' | 'setSessionSettings'>
   /**
    * 0.7.4: can the bot behind this group be talked to from this server (its computer connected, the
    * bot shared)? Absent: never (leftovers of gone bots).
@@ -148,6 +148,19 @@ export class SessionGroup {
     const r = await this.adapter.direct(s.id, text)
     if (r.via === 'glass') throw new HttpError(409, `${s.name} 의 입력이 닫혀 있어 보낼 수 없어요`)
     return { id: s.id, via: r.via }
+  }
+
+  /** 0.8.5: one session's model / effort, and changing it (same as a bot's session). */
+  async sessionSettings(id: string) {
+    const s = await this.one(id)
+    if (!s.settings || !this.adapter.sessionSettings) throw new HttpError(409, `${s.name} 은(는) 여기서 모델을 바꿀 수 없어요`)
+    return this.adapter.sessionSettings(s.id)
+  }
+
+  async setSessionSettings(id: string, change: { model?: string; effort?: string }) {
+    const s = await this.one(id)
+    if (!s.settings || !this.adapter.setSessionSettings) throw new HttpError(409, `${s.name} 은(는) 여기서 모델을 바꿀 수 없어요`)
+    return this.adapter.setSessionSettings(s.id, change)
   }
 
   /** 0.7.4: can its bot be talked to from here (and if not, why, in one line). */

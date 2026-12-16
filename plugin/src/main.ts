@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -139,6 +139,8 @@ let phoneLevel: PhoneLevel = 'bot'
 let phoneBotOffArmed: string | null = null
 let phoneNewArmed = false
 let phoneSession: string | null = null
+/** 0.8.5: the session whose model pickers are open on the phone. */
+let phoneSessSettings: string | null = null
 let phoneKey = ''
 let phoneKillArmed: string | null = null
 let phoneCloseAllArmed = false
@@ -183,7 +185,7 @@ function phoneHome(): void {
   const group = isGroup(ui)
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
-    phoneKillArmed, phoneCloseAllArmed, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
+    phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
     ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk])
   if (key === phoneKey) return
   phoneKey = key
@@ -383,7 +385,28 @@ function phoneHome(): void {
 
   // Level 3: one session.
   if (!s) return
-  $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
+  const sm = ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined
+  $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${sm ? ` · ${settingsText(sm)}` : ''}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
+  // 0.8.5: this session's "모델·노력" (same pickers as the bot's), where it can change.
+  $('ssettings').hidden = !s.settings
+  const sbox = $('ssettingsbox')
+  sbox.hidden = !(s.settings && phoneSessSettings === s.id)
+  sbox.replaceChildren()
+  if (!sbox.hidden) {
+    if (!sm) sbox.appendChild(el('div', 'empty', tr('불러오는 중…')))
+    else fillPicks(sbox, sm, async (change) => {
+      $('homemsg').textContent = tr('바꾸는 중…')
+      try {
+        ui.sessionSettings = { ...(await client.setSessionSettings(s.id, change)), id: s.id }
+        $('homemsg').textContent = tr('{0}: 바꿨어요 {1} (대화는 그대로, 다음 답부터)', s.name, settingsText(ui.sessionSettings))
+      } catch (err) {
+        $('homemsg').textContent = tr('바꾸기 실패: {0}', errText(err))
+      }
+      phoneKey = ''
+      phoneHome()
+      draw()
+    })
+  }
   $('stext').textContent = s.text || s.summary || tr('(아직 내용이 없어요)')
   $('sdirect').hidden = !s.dispatchId
   const live = s.state !== 'done'
@@ -477,23 +500,29 @@ function phoneSettings(): void {
   box.replaceChildren()
   const st = ui.settings
   if (!phoneSettingsOpen || !st) return
+  fillPicks(box, st, async (change) => {
+    $('homemsg').textContent = tr('바꾸는 중…')
+    try {
+      ui.settings = await client.setAgentSettings(change)
+      $('homemsg').textContent = tr('바꿨어요: {0} (다음 답부터)', settingsText(ui.settings))
+    } catch (err) {
+      $('homemsg').textContent = tr('바꾸기 실패: {0}', errText(err))
+    }
+    phoneKey = ''
+    phoneHome()
+    draw()
+  })
+}
+
+/** The phone's model / effort rows (the bot's or a session's): current marked "(지금)". */
+function fillPicks(box: HTMLElement, st: AgentSettings, pick: (change: { model?: string; effort?: string }) => void): void {
+  if (st.busy) box.appendChild(el('div', 'empty', st.busy))
   const row = (label: string, values: Array<{ id: string; label: string }>, current: string | null, key: 'model' | 'effort') => {
     const wrap = el('div', 'pick')
     wrap.appendChild(el('span', '', label))
     for (const v of values) {
       const b = el('button', v.id === current ? 'on' : 'alt', v.id === current ? tr('{0} (지금)', v.label) : v.label)
-      b.onclick = async () => {
-        $('homemsg').textContent = tr('바꾸는 중…')
-        try {
-          ui.settings = await client.setAgentSettings({ [key]: v.id })
-          $('homemsg').textContent = tr('바꿨어요: {0} (다음 답부터)', settingsText(ui.settings))
-        } catch (err) {
-          $('homemsg').textContent = tr('바꾸기 실패: {0}', errText(err))
-        }
-        phoneKey = ''
-        phoneHome()
-        draw()
-      }
+      b.onclick = () => pick({ [key]: v.id })
       wrap.appendChild(b)
     }
     box.appendChild(wrap)
@@ -997,6 +1026,48 @@ function open(s: Session): Promise<void> | void {
   ui.armed = false
   ui.screen = 'session'
   draw()
+  void loadSessionModel(s)
+}
+
+/** 0.8.5: the session's model for its header (and the picker), when it has one that can change. */
+async function loadSessionModel(s: Session): Promise<void> {
+  if (!s.settings) return
+  const st = await client.sessionSettings(s.id).catch(() => null)
+  if (st && ui.session?.id === s.id) {
+    ui.sessionSettings = { ...st, id: s.id }
+    draw()
+  }
+}
+
+/** 0.8.5 session screen → "모델·노력": the bot's model picker, for this session. */
+async function openSessionSettings(): Promise<void> {
+  const s = ui.session
+  if (!s?.settings) return
+  ui.settingsFor = s.id
+  ui.screen = 'model'
+  ui.pick = 'model'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+  try {
+    const st = await client.sessionSettings(s.id)
+    if (ui.settingsFor !== s.id) return
+    ui.sessionSettings = { ...st, id: s.id }
+    ui.focus = Math.max(0, st.models.findIndex((m) => m.id === st.model))
+  } catch (err) {
+    toast(tr('모델 정보를 못 읽었어요: {0}', errText(err)))
+  }
+  draw()
+}
+
+/** Leaves the model screen: back to the session it was about, else to the bot. */
+function modelBack(): void {
+  if (!ui.settingsFor) return toBot()
+  ui.settingsFor = undefined
+  ui.screen = ui.session ? 'session' : 'list'
+  ui.focus = 0
+  ui.armed = false
+  draw()
 }
 
 // ── Editors (Scinco Link) ────────────────────────────────────────────────────────────────────
@@ -1131,6 +1202,7 @@ function whereBack(): void | Promise<void> {
 
 /** Level 1: the Glass conversation (the root). */
 function toBot(): void {
+  ui.settingsFor = undefined
   // 0.7.4: a group has a bot screen too (no conversation: its reach line and the four buttons).
   if (isGroup(ui)) {
     ui.session = undefined
@@ -1165,6 +1237,7 @@ function toList(focusId?: string): void {
 
 /** Level 1 → model picker: loads Glass's current model / effort. */
 async function openSettings(): Promise<void> {
+  ui.settingsFor = undefined
   ui.screen = 'model'
   ui.pick = 'model'
   ui.focus = 0
@@ -1180,15 +1253,24 @@ async function openSettings(): Promise<void> {
 }
 
 async function changeSettings(change: { model?: string; effort?: string }): Promise<void> {
-  toast(tr('바꾸는 중…'), 8000)
+  toast(tr('바꾸는 중…'), 12000)
+  const sid = ui.settingsFor
   try {
-    ui.settings = await client.setAgentSettings(change)
-    diag('settings', { model: ui.settings.model, effort: ui.settings.effort })
-    toast(tr('바꿨어요: {0}', settingsText(ui.settings)))
+    let st: AgentSettings & { id?: string }
+    if (sid) {
+      // 0.8.5: one session (its conversation stays).
+      st = ui.sessionSettings = { ...(await client.setSessionSettings(sid, change)), id: sid }
+      diag('session-settings', { id: sid, model: st.model, effort: st.effort })
+      toast(tr('바꿨어요: {0} (대화는 그대로)', settingsText(st)))
+    } else {
+      st = ui.settings = await client.setAgentSettings(change)
+      diag('settings', { model: st.model, effort: st.effort })
+      toast(tr('바꿨어요: {0}', settingsText(st)))
+    }
     // After a model, go on to its effort levels (if it has any).
-    if (change.model && ui.settings.efforts.length) {
+    if (change.model && st.efforts.length) {
       ui.pick = 'effort'
-      ui.focus = Math.max(0, ui.settings.efforts.indexOf(ui.settings.effort ?? ''))
+      ui.focus = Math.max(0, st.efforts.indexOf(st.effort ?? ''))
     }
   } catch (err) {
     toast(tr('바꾸기 실패: {0}', errText(err)), 5000)
@@ -1599,7 +1681,7 @@ async function act(action: string): Promise<void> {
   if (action.startsWith('effort:')) return changeSettings({ effort: action.slice(7) })
   if (action.startsWith('pick:')) {
     ui.pick = action.slice(5) as 'model' | 'effort'
-    const st = ui.settings
+    const st = pickSettings(ui)
     ui.focus = Math.max(0, ui.pick === 'effort' ? (st?.efforts.indexOf(st.effort ?? '') ?? 0) : (st?.models.findIndex((m) => m.id === st.model) ?? 0))
     return draw()
   }
@@ -1621,8 +1703,10 @@ async function act(action: string): Promise<void> {
     }
     case 'settings':
       return openSettings()
+    case 'ssettings':
+      return openSessionSettings()
     case 'back':
-      return toBot()
+      return ui.screen === 'model' ? modelBack() : toBot()
     case 'kill': {
       // Close this session only; it runs on the second tap. Live: stop the worker (it stays, as
       // finished). Finished: release it in Orca if still held and drop it from the list.
@@ -1908,8 +1992,8 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
       if (g === 'double') {
-        if (ui.pick === 'effort' && ui.settings?.models.length) return act('pick:model')
-        return toBot()
+        if (ui.pick === 'effort' && pickSettings(ui)?.models.length) return act('pick:model')
+        return modelBack()
       }
       return draw()
     }
@@ -2180,6 +2264,19 @@ function wirePhoneUi(settings: Settings): void {
       phoneGo('bot')
       $('homemsg').textContent = tr('{0} 에게 물었어요', botName(ui))
     })
+  }
+  $('ssettings').onclick = async () => {
+    const s = ui.sessions.find((x) => x.id === phoneSession)
+    if (!s) return
+    phoneSessSettings = phoneSessSettings === s.id ? null : s.id
+    phoneKey = ''
+    phoneHome()
+    if (phoneSessSettings) {
+      const st = await client.sessionSettings(s.id).catch((err) => (($('homemsg').textContent = tr('모델 정보를 못 읽었어요: {0}', errText(err))), null))
+      if (st) ui.sessionSettings = { ...st, id: s.id }
+      phoneKey = ''
+      phoneHome()
+    }
   }
   $('skill').onclick = async () => {
     const s = ui.sessions.find((x) => x.id === phoneSession)

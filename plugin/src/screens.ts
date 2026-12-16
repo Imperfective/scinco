@@ -36,6 +36,10 @@ export interface Session {
   old?: boolean
   /** Session-list rows that are not sessions: "+ 새 세션", "지난 세션 모두 닫기". */
   kind?: 'new' | 'closeall'
+  /** The agent CLI (`claude`, `codex`; bridge 0.8.5). */
+  agent?: string
+  /** 0.8.5: its model / effort can be changed here (bridge GET/POST /sessions/settings). */
+  settings?: 'chat' | 'terminal'
 }
 
 export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'readmenu'
@@ -150,6 +154,8 @@ export interface AgentSettings {
   efforts: string[]
   /** The current model with its version ("Opus 5.5"; bridge 0.7.0). */
   modelLabel?: string | null
+  /** 0.8.5, a session's settings: why it cannot change right now (it is working or asking). */
+  busy?: string
 }
 
 /** "작업 현황 정리" (bridge GET /bots/status, 0.7.3): ≤6 short lines, waiting on the owner first. */
@@ -227,6 +233,12 @@ export interface Ui {
   /** Model picker (Level 1 "모델·노력"): what Glass runs on, and which list is open. */
   settings?: AgentSettings
   pick?: 'model' | 'effort'
+  /**
+   * 0.8.5: the model screen is about this session (its id), not the bot; `sessionSettings` holds
+   * that session's model (also shown on the session screen's header).
+   */
+  settingsFor?: string
+  sessionSettings?: AgentSettings & { id?: string }
   /** Agent / folder picker for "+ 새 세션" and "+ 새 봇" (screen 'where'). */
   where?: Where
   /** Editors attached to the bridge (Scinco Link), and the open editor screen. */
@@ -443,6 +455,20 @@ function botNav(ui: Ui): Button[] {
 }
 
 const SETTINGS_BTN: Button = { label: tr('모델·노력'), action: 'settings' }
+/** 0.8.5: the session screen's "모델·노력" (same label and picker as the bot's). */
+const SESSION_SETTINGS_BTN: Button = { label: tr('모델·노력'), action: 'ssettings' }
+
+/** The model / effort the model screen shows: the open session's (0.8.5) or the bot's. */
+export function pickSettings(ui: Ui): AgentSettings | undefined {
+  if (!ui.settingsFor) return ui.settings
+  return ui.sessionSettings?.id === ui.settingsFor ? ui.sessionSettings : undefined
+}
+
+/** The open session's model for its header ("Opus 5.5 · high"), once loaded. */
+export function sessionModelText(ui: Ui): string {
+  const st = ui.sessionSettings
+  return st && ui.session && st.id === ui.session.id && st.models ? modelText(st) : ''
+}
 
 /** The bot screen's own buttons (0.7.3), always these four first and in this order. */
 export const BOT_BUTTONS: readonly Button[] = [
@@ -741,6 +767,8 @@ export function buttons(ui: Ui): Button[] {
         ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
         // A group has no bot to ask.
         ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
+        // 0.8.5: the same "모델·노력" entry as the bot's, where this session's model can change.
+        ...(s?.settings ? [SESSION_SETTINGS_BTN] : []),
         ...(s && (!live || s.canStop) ? [{ label: ui.armed ? tr('한 번 더 누름') : live ? tr('세션 끄기') : tr('세션 닫기'), action: 'kill', arm: true }] : []),
       ]
     }
@@ -785,7 +813,7 @@ export function buttons(ui: Ui): Button[] {
       ]
     }
     case 'model': {
-      const st = ui.settings
+      const st = pickSettings(ui)
       if (!st) return [{ label: tr('닫기'), action: 'back' }]
       if (ui.pick === 'effort') {
         return [
@@ -1233,7 +1261,8 @@ export function render(ui: Ui): Page {
     case 'session': {
       // Level 3: one worker Glass started. What it said last on the left, its actions on the right.
       const s = ui.session!
-      head = header(`◁ ${ICON[s.state]} ${name}`, s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state])
+      // 0.8.5: the session's model next to its state, once loaded ("작업 중 · Opus 5.5").
+      head = header(`◁ ${ICON[s.state]} ${name}`, [s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state], sessionModelText(ui)].filter(Boolean).join(' · '))
       const room = Math.floor((258 - 38) / 27)
       const said = saidLines(s.text || s.summary || tr('(아직 내용이 없어요)'), LEFT_TEXT_W)
       const prog = s.state === 'done' ? null : progressOf(s.text ?? '')
@@ -1373,10 +1402,14 @@ export function render(ui: Ui): Page {
       break
     }
     case 'model': {
-      // Model / effort of the Glass conversation (Level 1 "모델·노력").
-      const st = ui.settings
-      head = header(tr('◁ {0}  모델·노력', name), settingsText(st))
+      // Model / effort of the Glass conversation (Level 1 "모델·노력"), or of one session (0.8.5).
+      const st = pickSettings(ui)
+      const forSession = !!ui.settingsFor
+      head = header(tr('◁ {0}  모델·노력', forSession ? clean(ui.session?.name ?? '') : name), settingsText(st))
       const note = !st ? [tr('불러오는 중…')]
+        : st.busy ? [...wrap(st.busy, LEFT_TEXT_W), '', fit(tr('지금: {0}', settingsText(st)), LEFT_TEXT_W)]
+        : forSession && ui.pick !== 'effort' ? [...wrap(tr('이 세션의 모델을 고르세요. 대화는 그대로, 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', fit(tr('지금: {0}', settingsText(st)), LEFT_TEXT_W),
+           ...(st.efforts.length ? [] : ['', ...wrap(tr('이 모델은 노력 단계가 없어요'), LEFT_TEXT_W)])]
         : ui.pick === 'effort' ? [...wrap(tr('노력(effort)을 고르세요. 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', fit(tr('지금: {0}', st.effort ?? tr('없음')), LEFT_TEXT_W)]
         : [...wrap(tr('모델을 고르세요. 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', fit(tr('지금: {0}', settingsText(st)), LEFT_TEXT_W),
            ...(st.efforts.length ? [] : ['', ...wrap(tr('이 모델은 노력 단계가 없어요'), LEFT_TEXT_W)])]

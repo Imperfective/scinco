@@ -463,6 +463,20 @@ export class TurnManager {
     return { id: s.id, via: 'glass', ...(await this.tell(s.id, text)) }
   }
 
+  /** 0.8.5: one session's model / effort (sessions listed with `settings`). */
+  async sessionSettings(id: string) {
+    const s = await this.other(id)
+    if (!s.settings || !this.opts.adapter.sessionSettings) throw new HttpError(409, `${s.name} 은(는) 여기서 모델을 바꿀 수 없어요`)
+    return this.opts.adapter.sessionSettings(s.id)
+  }
+
+  /** 0.8.5: changes one session's model / effort; its conversation stays. */
+  async setSessionSettings(id: string, change: { model?: string; effort?: string }) {
+    const s = await this.other(id)
+    if (!s.settings || !this.opts.adapter.setSessionSettings) throw new HttpError(409, `${s.name} 은(는) 여기서 모델을 바꿀 수 없어요`)
+    return this.opts.adapter.setSessionSettings(s.id, change)
+  }
+
   async agentSettings() {
     if (!this.opts.adapter.agentSettings) throw new HttpError(501, `${this.adapterName} has no model settings`)
     return this.opts.adapter.agentSettings()
