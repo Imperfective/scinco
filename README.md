@@ -2,6 +2,8 @@
 
 **Your IDE. Beyond the screen.**
 
+🌐 **[scinco.dev](https://scinco.dev/en/)** · [Docs](https://docs.scinco.dev/en/)
+
 [한국어](#한국어) · [English](#english)
 
 **Every Orca on every PC, on your glasses.** Scinco is a free, open-source app for **Even Realities G2** smart
@@ -32,6 +34,8 @@ curl -fsSL https://scinco.dev/install.sh | sh     # on your PC, then: scinco pai
 ---
 
 ## 한국어
+
+홈페이지: **[scinco.dev](https://scinco.dev/)** · 설명서: [docs.scinco.dev](https://docs.scinco.dev/)
 
 ### 무엇인가요
 
@@ -216,6 +220,8 @@ Scinco 는 무료입니다. 연결, 봇, 세션, 승인, 음성, 알림이 모�
 ---
 
 ## English
+
+Website: **[scinco.dev](https://scinco.dev/en/)** · Docs: [docs.scinco.dev](https://docs.scinco.dev/en/)
 
 ### What it is
 
