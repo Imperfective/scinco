@@ -109,6 +109,9 @@ export class BridgeClient {
   closePast = () => this.call<{ ok: boolean; closed: number; released: number; warnings: string[] }>('POST', '/sessions/close-past', {})
   agentSettings = () => this.call<AgentSettings>('GET', '/agent-settings')
   setAgentSettings = (change: { model?: string; effort?: string }) => this.call<AgentSettings>('POST', '/agent-settings', change)
+  /** 0.8.5: one session's model / effort (sessions with `settings`); a change keeps its conversation. */
+  sessionSettings = (id: string) => this.call<AgentSettings>('GET', `/sessions/settings?id=${encodeURIComponent(id)}`)
+  setSessionSettings = (id: string, change: { model?: string; effort?: string }) => this.call<AgentSettings>('POST', '/sessions/settings', { id, ...change })
   voiceOpen = () => this.call<{ id: string }>('POST', '/voice', {})
   voiceEnd = (id: string) => this.call<{ text: string; seconds: number }>('POST', `/voice/${id}/end`, {})
   voiceCancel = (id: string) => this.call<{ ok: boolean }>('POST', `/voice/${id}/cancel`, {}).catch(() => null)

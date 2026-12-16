@@ -87,6 +87,12 @@ const settings = {
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 }
 const list: Ui = { ...orch, screen: 'list', session: undefined }
+// 0.8.5: a session's own model (a Claude Code terminal that is idle; one still working).
+const w3m = { ...w3, agent: 'claude', settings: 'terminal' as const }
+const w2m = { ...w2, agent: 'claude', settings: 'terminal' as const }
+const termModels = [{ id: 'claude-fable-5-2', label: 'Fable 5.2' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }]
+const w3set = { id: 'w3', model: 'claude-sonnet-5-5', modelLabel: 'Sonnet 5.5', effort: 'high', models: termModels, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }
+const w2set = { ...w3set, id: 'w2', busy: '일하는 중이거나 답을 기다리는 중이라 지금은 바꿀 수 없어요. 멈춘 뒤에 바꿔요' }
 export const orchScreens: Record<string, Ui> = {
   'lv1-bot': orch,
   'lv1-ask': {
@@ -105,6 +111,10 @@ export const orchScreens: Record<string, Ui> = {
   'lv3-past': { ...orch, screen: 'session', session: w3 },
   'lv3-direct-heard': { ...orch, screen: 'heard', session: w2, intent: 'direct', heard: '경계값 테스트는 빼고 먼저 PR 올려 줘' },
   'lv3-ask-heard': { ...orch, screen: 'heard', session: w2, intent: 'tell', heard: '이거 언제쯤 끝나?' },
+  'lv3-session-model': { ...orch, screen: 'session', session: w3m, sessionSettings: w3set, focus: 3 },
+  'lv3-model': { ...orch, screen: 'model', session: w3m, settingsFor: 'w3', sessionSettings: w3set, settings, pick: 'model', focus: 2 },
+  'lv3-effort': { ...orch, screen: 'model', session: w3m, settingsFor: 'w3', sessionSettings: w3set, settings, pick: 'effort', focus: 2 },
+  'lv3-model-busy': { ...orch, screen: 'model', session: w2m, settingsFor: 'w2', sessionSettings: w2set, settings, pick: 'model', focus: 2 },
   'lv2-new-speak': { ...list, screen: 'speak', session: orchSessions.find((x) => x.main), intent: 'new', levels: [0.2, 0.8, 0.5, 1, 0.1, 0.6], heard: '결제 모듈 환불 API 추가' },
   'lv2-new-heard': { ...list, screen: 'heard', session: orchSessions.find((x) => x.main), intent: 'new', heard: '결제 모듈에 환불 API 추가하고 테스트까지 돌려 줘' },
 }

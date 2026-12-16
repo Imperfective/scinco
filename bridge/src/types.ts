@@ -88,6 +88,12 @@ export interface Adapter {
   agentSettings?(): Promise<AgentSettings>
   setAgentSettings?(change: { model?: string; effort?: string }): Promise<AgentSettings>
   /**
+   * Optional (0.8.5): the model / effort of one of `sessions()` (rows with `settings`), and changing
+   * them without losing that session's conversation.
+   */
+  sessionSettings?(id: string): Promise<AgentSettings>
+  setSessionSettings?(id: string, change: { model?: string; effort?: string }): Promise<AgentSettings>
+  /**
    * Optional (0.7.0 "봇 끄기"): end the bot's own conversation in the backend (its folder stays).
    * Resolves with a warning when the backend could not close it.
    */
@@ -107,6 +113,8 @@ export interface AgentSettings {
   modelLabel?: string | null
   /** How a change is applied (shown on the phone): e.g. "/model … in the chat". */
   how?: string
+  /** 0.8.5, a session's settings: why a change cannot be made right now (shown, buttons stay). */
+  busy?: string
 }
 
 /** One row of the glasses' session list. `answer` = needs the owner, `working`, `done`. */
@@ -131,6 +139,14 @@ export interface SessionInfo {
   canDirect?: boolean
   /** Finished a while ago (OLD_SESSION_MS): listed under "지난 세션", not on the home screen. */
   old?: boolean
+  /** The agent CLI (`claude`, `codex`, …) when Orca knows it. */
+  agent?: string
+  /**
+   * 0.8.5: its model / effort can be changed from the glasses (GET/POST /sessions/settings), and how:
+   * `chat` = Orca's chat options (any agent Orca runs as a chat), `terminal` = typed into a live
+   * Claude Code terminal (/model, /effort). Absent where it cannot (a Codex terminal, a closed one).
+   */
+  settings?: 'chat' | 'terminal'
 }
 
 /** Finished sessions older than this go behind the "지난 세션" entry. */

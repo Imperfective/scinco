@@ -21,7 +21,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { answerFor, parseConfirm, parseQuestion } from '../confirm.ts'
-import { modelLabel, type CatalogModel } from '../models.ts'
+import { familyOf, modelLabel, type CatalogModel } from '../models.ts'
+import { claudeSettingsFile, countLines, parseClaudeTerminal, restoreDefaults, SET_EFFORT_RE, SET_MODEL_RE, snapshotDefaults } from '../session-model.ts'
 import { HttpError, type Adapter, type AgentSettings, type ApprovalChoice, type Emit, type SessionInfo, type TurnHandle } from '../types.ts'
 
 export interface ExecResult {
@@ -103,6 +104,9 @@ export interface WorkerRow {
   coordinatedFrom?: string | null
   /** The agent session it runs in (`resource.endpointIncarnation` "structured:<orcaSessionId>"). */
   agentSession?: string
+  /** 0.8.5: the agent CLI it was launched with (`projection.provider.id`) and the model then. */
+  agent?: string
+  launchModel?: string
 }
 
 /** Concise and `--full` worker-list rows name the same things differently. */
@@ -116,6 +120,8 @@ export function normalizeWorker(w: any): WorkerRow {
     outcome: w.outcome ?? p.outcome,
     liveness: typeof w.liveness === 'string' ? w.liveness : (p.liveness?.verdict ?? w.liveness?.verdict),
     terminal: w.terminal ?? w.agentTerminalHandle ?? w.resource?.terminalHandle,
+    agent: typeof w.agent === 'string' ? w.agent : typeof p.provider?.id === 'string' ? p.provider.id : undefined,
+    launchModel: typeof w.model === 'string' ? w.model : typeof p.provider?.model === 'string' ? p.provider.model : undefined,
     terminalState: w.terminalState,
     workspace: w.workspace ?? w.resource?.worktreeId ?? p.workspace?.id,
     coordinatedFrom: w.coordinatedFrom ?? null,
@@ -234,7 +240,11 @@ export class OrcaDirectory {
   catalog(agent = 'claude'): Promise<CatalogModel[]> {
     return this.cached(`models:${agent}`, 3600_000, async () => {
       const res = await this.orca(['agent', 'models', '--agent', agent], 'agent models').catch(() => null)
-      return (Array.isArray(res?.models) ? res!.models : []).map((m: any) => ({ id: String(m.resolvedModel ?? m.id), label: m.label ? String(m.label) : undefined }))
+      return (Array.isArray(res?.models) ? res!.models : []).map((m: any) => ({
+        id: String(m.resolvedModel ?? m.id),
+        label: m.label ? String(m.label) : undefined,
+        efforts: Array.isArray(m.efforts) ? m.efforts.map((e: any) => String(e?.value ?? e)) : undefined,
+      }))
     })
   }
 }
@@ -246,6 +256,10 @@ const DEFAULT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 interface WorkerIo {
   agentSession?: string
   agentKind?: string
+  /** The agent CLI (`claude`, `codex`). */
+  agent?: string
+  /** The agent's state in Orca (working, blocked, waiting, done, …). */
+  agentState?: string
   terminal?: string
   terminalState?: string
   liveness?: string
@@ -270,6 +284,11 @@ export interface OrcaOptions {
   watchMs?: number
   /** Runtime RPC for chat options (model / effort). Default: the local runtime socket. */
   rpc?: OrcaRpc
+  /** 0.8.5: Claude Code's user settings, put back after `/model` in a session's terminal. */
+  claudeSettingsFile?: string
+  /** 0.8.5: how often / how long to read a terminal for the `/model` confirmation. */
+  terminalPollMs?: number
+  terminalWaitMs?: number
   /** Agents / workers / Runs shared with the other bots' adapters (default: its own). */
   directory?: OrcaDirectory
   /**
@@ -326,7 +345,8 @@ function findKey(obj: unknown, re: RegExp): unknown {
 
 export class OrcaAdapter implements Adapter {
   readonly name = 'orca'
-  private opts: Required<Omit<OrcaOptions, 'run' | 'sessionFile' | 'rpc' | 'directory' | 'owner' | 'select'>> & {
+  private opts: Required<Omit<OrcaOptions, 'run' | 'sessionFile' | 'rpc' | 'directory' | 'owner' | 'select' | 'claudeSettingsFile'>> & {
+    claudeSettingsFile?: string
     run: OrcaRunner; sessionFile?: string; rpc: OrcaRpc; directory: OrcaDirectory; owner?: OrcaOptions['owner']; select?: OrcaOptions['select']
   }
   private watcher: NodeJS.Timeout | undefined
@@ -350,6 +370,9 @@ export class OrcaAdapter implements Adapter {
       agent: opts.agent ?? 'claude',
       watchMs: opts.watchMs ?? 0,
       rpc: opts.rpc ?? socketRpc(),
+      claudeSettingsFile: opts.claudeSettingsFile,
+      terminalPollMs: opts.terminalPollMs ?? 300,
+      terminalWaitMs: opts.terminalWaitMs ?? 8000,
     }
   }
 
@@ -603,7 +626,9 @@ export class OrcaAdapter implements Adapter {
 
   private sessionCache: { at: number; list: SessionInfo[] } | null = null
   /** How to reach each listed worker directly (chat session / terminal), by session row id. */
-  private io = new Map<string, WorkerIo>()
+  private io = new Map<string, WorkerIo & { launchModel?: string }>()
+  /** 0.8.5: what the bridge last set on a terminal session (when its screen no longer shows it). */
+  private termSet = new Map<string, { model?: string; effort?: string }>()
 
   /**
    * Glass's other sessions, for the glasses home screen:
@@ -655,8 +680,13 @@ export class OrcaAdapter implements Adapter {
       const canStop = !!w && (running || w.terminalState === 'active' || w.terminalState === 'reclaimable')
       const id = a ? `orca_session_id:${a.orcaSessionId}` : `dispatch:${w!.dispatchId}`
       this.io.set(id, {
-        agentSession: a?.orcaSessionId, agentKind: a?.kind, terminal: w?.terminal, terminalState: w?.terminalState, liveness: w?.liveness,
+        agentSession: a?.orcaSessionId, agentKind: a?.kind, agent: a?.agent, agentState: a?.state,
+        terminal: w?.terminal, terminalState: w?.terminalState, liveness: w?.liveness, launchModel: w?.launchModel,
       })
+      const termOpen = !!w?.terminal && /^(active|retained|reclaimable)$/.test(w.terminalState ?? '') && w.liveness !== 'exited'
+      // 0.8.5: chats take Orca's chat options; only Claude Code's terminal takes /model with an argument.
+      const settings = a?.kind === 'chat' && a.orcaSessionId ? 'chat' as const
+        : a?.kind !== 'chat' && termOpen && String(a?.agent ?? w?.agent ?? '') === 'claude' ? 'terminal' as const : undefined
       return {
         id,
         name: flat(String(a?.title || task?.title.replace(/\.{3}$/, '…') || a?.workspace || w?.taskId || a?.agent || '세션')).slice(0, 80),
@@ -665,6 +695,8 @@ export class OrcaAdapter implements Adapter {
         text: (text || fallback).slice(0, 6000),
         updatedAt: Number(a?.updatedAt ?? 0) || task?.completedAt || task?.createdAt || undefined,
         ...(w ? { dispatchId: String(w.dispatchId), canStop } : {}),
+        ...(a?.agent ? { agent: String(a.agent) } : {}),
+        ...(settings ? { settings } : {}),
       }
     }
     // Each worker's own agent session first (exact), then the newest unused agent in its folder.
@@ -745,6 +777,20 @@ export class OrcaAdapter implements Adapter {
   /** The Glass chat's model and effort, from Orca's own chat options. */
   async agentSettings(): Promise<AgentSettings> {
     const sessionId = (await this.resolveSession()).replace(/^orca_session_id:/, '')
+    return this.chatSettings(sessionId, this.opts.agent)
+  }
+
+  /**
+   * Changes the Glass chat's model / effort the way Orca's chat picker does (agentSession.setOption:
+   * persisted on the chat, used from its next turn), then reads them back to confirm.
+   */
+  async setAgentSettings(change: { model?: string; effort?: string }): Promise<AgentSettings> {
+    const sessionId = (await this.resolveSession()).replace(/^orca_session_id:/, '')
+    return this.setChatSettings(sessionId, this.opts.agent, change)
+  }
+
+  /** Model and effort of any Orca chat (the bot's, or a session's), from Orca's own chat options. */
+  private async chatSettings(sessionId: string, agent: string): Promise<AgentSettings> {
     const r = await this.opts.rpc('agentSession.options', { sessionId })
     const models: any[] = Array.isArray(r?.models) ? r.models : []
     const cur = r?.current ?? {}
@@ -754,7 +800,7 @@ export class OrcaAdapter implements Adapter {
     const efforts: string[] = of?.efforts?.length ? of.efforts.map((e: any) => String(e.value))
       : of && of.effortsKnown !== false ? [] : DEFAULT_EFFORTS
     // "Opus 5.5": the chat lists aliases; the version comes from the full id Orca resolves each to.
-    const catalog = await this.opts.directory.catalog(this.opts.agent).catch(() => [])
+    const catalog = await this.opts.directory.catalog(agent).catch(() => [])
     const label = (id: string, given?: string) => modelLabel(id, catalog, given)
     return {
       model: cur.model ?? null,
@@ -766,13 +812,8 @@ export class OrcaAdapter implements Adapter {
     }
   }
 
-  /**
-   * Changes the Glass chat's model / effort the way Orca's chat picker does (agentSession.setOption:
-   * persisted on the chat, used from its next turn), then reads them back to confirm.
-   */
-  async setAgentSettings(change: { model?: string; effort?: string }): Promise<AgentSettings> {
-    const sessionId = (await this.resolveSession()).replace(/^orca_session_id:/, '')
-    const before = await this.agentSettings()
+  private async setChatSettings(sessionId: string, agent: string, change: { model?: string; effort?: string }): Promise<AgentSettings> {
+    const before = await this.chatSettings(sessionId, agent)
     if (change.model && !before.models.some((m) => m.id === change.model)) throw new HttpError(400, `unknown model ${change.model}`)
     const set = async (key: 'model' | 'effort', value: string) => {
       const fields = { key, value }
@@ -787,7 +828,7 @@ export class OrcaAdapter implements Adapter {
     try {
       if (change.model && change.model !== before.model) await set('model', change.model)
       if (change.effort) {
-        const mid = change.model ? await this.agentSettings() : before
+        const mid = change.model ? await this.chatSettings(sessionId, agent) : before
         if (!mid.efforts.includes(change.effort)) throw new HttpError(400, `${mid.model ?? '이 모델'} 은(는) ${change.effort} 를 지원하지 않아요`)
         if (change.effort !== mid.effort) await set('effort', change.effort)
       }
@@ -795,11 +836,142 @@ export class OrcaAdapter implements Adapter {
       if (err instanceof HttpError) throw err
       throw new HttpError(502, String(err instanceof Error ? err.message : err).slice(0, 300))
     }
-    const after = await this.agentSettings()
+    const after = await this.chatSettings(sessionId, agent)
     if ((change.model && after.model !== change.model) || (change.effort && after.effort !== change.effort)) {
       throw new HttpError(502, `바뀌지 않았어요 (지금 ${after.model} · ${after.effort})`)
     }
     return after
+  }
+
+  /** One listed session with a model setting, and how to reach it (404 / 409 otherwise). */
+  private async settingsTarget(id: string): Promise<{ s: SessionInfo; io: WorkerIo & { launchModel?: string } }> {
+    const s = (await this.sessions()).find((x) => x.id === id || x.dispatchId === id)
+    if (!s) throw new HttpError(404, `no session ${id}`)
+    if (!s.settings) throw new HttpError(409, `${s.name} 은(는) 여기서 모델을 바꿀 수 없어요`)
+    return { s, io: this.io.get(s.id) ?? {} }
+  }
+
+  /**
+   * 0.8.5: a session's model and effort. A chat: Orca's chat options. A Claude Code terminal: read
+   * off its screen (banner, "Set model to …", the effort badge), else what the bridge set last,
+   * else the model it was launched with; choices from `orca agent models`.
+   */
+  async sessionSettings(id: string): Promise<AgentSettings> {
+    const { s, io } = await this.settingsTarget(id)
+    const agent = io.agent ?? s.agent ?? 'claude'
+    if (s.settings === 'chat') return this.chatSettings(io.agentSession!, agent)
+    return this.terminalSettings(s, io)
+  }
+
+  async setSessionSettings(id: string, change: { model?: string; effort?: string }): Promise<AgentSettings> {
+    const { s, io } = await this.settingsTarget(id)
+    const agent = io.agent ?? s.agent ?? 'claude'
+    if (s.settings === 'chat') return this.setChatSettings(io.agentSession!, agent, change)
+    return this.setTerminalSettings(s, io, change)
+  }
+
+  /** A terminal's visible lines and what sits typed but unsent in its prompt (`draft`). */
+  private async screenState(terminal: string): Promise<{ lines: string[]; draft: string }> {
+    const r = await this.orca(['terminal', 'read', '--terminal', terminal], 'terminal read', 15_000)
+    const t = r.terminal ?? r
+    return {
+      lines: [...(Array.isArray(t.lines) ? t.lines : []), ...(Array.isArray(t.tail) ? t.tail : [])].map(String),
+      draft: typeof t.draft === 'string' ? t.draft : '',
+    }
+  }
+
+  /** Busy = typing now would land in a running turn or answer a prompt (permission, question). */
+  private terminalBusy(s: SessionInfo, io: WorkerIo): string | undefined {
+    // Orca's agent state tracks the CLI itself (a worker may still be "working" in its Dispatch while
+    // Claude Code sits at an empty prompt); without one, go by the row.
+    if (io.agentState ? /^(working|blocked|waiting)$/.test(io.agentState) : s.state !== 'done') {
+      return '일하는 중이거나 답을 기다리는 중이라 지금은 바꿀 수 없어요. 멈춘 뒤에 바꿔요'
+    }
+    return undefined
+  }
+
+  private async terminalSettings(s: SessionInfo, io: WorkerIo & { launchModel?: string }): Promise<AgentSettings> {
+    // One per family, the newest (Orca lists the current line-up first), like the bot's list.
+    const all = (await this.opts.directory.catalog('claude').catch(() => [])).filter((m) => m.id)
+    const catalog = all.filter((m, i) => all.findIndex((x) => familyOf(x.id) === familyOf(m.id)) === i)
+    const seen = parseClaudeTerminal((await this.screenState(io.terminal!).catch(() => ({ lines: [] }))).lines)
+    const set = this.termSet.get(s.id) ?? {}
+    // The screen's label ("Opus 5.5") back to a catalog id; else what was set; else the launch model.
+    const shown = seen.label?.replace(/ \(1M\)$/, '')
+    const byLabel = shown ? catalog.find((m) => modelLabel(m.id, catalog, m.label) === shown) : undefined
+    const model = byLabel?.id ?? set.model ?? io.launchModel ?? null
+    const of = all.find((m) => m.id === model)
+    // A session on an older model still shows it (marked as the current one).
+    if (of && !catalog.includes(of)) catalog.push(of)
+    const efforts = of ? (of.efforts ?? DEFAULT_EFFORTS) : DEFAULT_EFFORTS
+    return {
+      model,
+      effort: seen.effort ?? set.effort ?? null,
+      models: catalog.map((m) => ({ id: m.id, label: modelLabel(m.id, catalog, m.label) })),
+      modelLabel: seen.label ?? (model ? modelLabel(model, catalog) : null),
+      efforts,
+      how: 'Claude Code 터미널에 /model · /effort (이 세션만)',
+      ...(this.terminalBusy(s, io) ? { busy: this.terminalBusy(s, io) } : {}),
+    }
+  }
+
+  /**
+   * Types `/model <id>` (and `/effort <level>`) into the session's Claude Code prompt, waits for its
+   * "Set model to …" line, then puts the user's default-model keys back (see session-model.ts).
+   */
+  private async setTerminalSettings(s: SessionInfo, io: WorkerIo & { launchModel?: string }, change: { model?: string; effort?: string }): Promise<AgentSettings> {
+    const busy = this.terminalBusy(s, io)
+    if (busy) throw new HttpError(409, busy)
+    const before = await this.terminalSettings(s, io)
+    if (change.model && !before.models.some((m) => m.id === change.model)) throw new HttpError(400, `unknown model ${change.model}`)
+    const term = io.terminal!
+    const file = this.opts.claudeSettingsFile ?? claudeSettingsFile()
+    const snap = snapshotDefaults(file)
+    // Typed as keys, then Enter on its own: Claude Code's slash-command menu can swallow an Enter that
+    // comes with the text (seen on 2.1.348), so Enter is sent again while the text still sits there.
+    const send = (text: string) => this.orca(['terminal', 'send', '--terminal', term, '--text', text], 'terminal send')
+    const typed = async (text: string, confirm: RegExp) => {
+      const n = countLines((await this.screenState(term)).lines, confirm)
+      await send(text)
+      await new Promise((r) => setTimeout(r, this.opts.terminalPollMs))
+      await send('\r')
+      let enters = 1
+      for (let waited = 0; waited < this.opts.terminalWaitMs; waited += this.opts.terminalPollMs) {
+        await new Promise((r) => setTimeout(r, this.opts.terminalPollMs))
+        const now = await this.screenState(term).catch(() => ({ lines: [] as string[], draft: '' }))
+        if (countLines(now.lines, confirm) > n) return
+        if (now.draft.trim() === text && enters < 3) (await send('\r'), enters++)
+      }
+      throw new HttpError(504, `${text} 를 보냈지만 확인 줄이 안 보여요 (터미널을 확인해 주세요)`)
+    }
+    // Never type over something the owner left in that prompt.
+    const draft = (await this.screenState(term).catch(() => ({ draft: '' }))).draft.trim()
+    if (draft) throw new HttpError(409, '그 터미널 입력줄에 쓰다 만 글이 있어 바꾸지 않았어요')
+    const set = { ...this.termSet.get(s.id) }
+    try {
+      if (change.model && change.model !== before.model) {
+        await typed(`/model ${change.model}`, SET_MODEL_RE)
+        set.model = change.model
+      }
+      if (change.effort) {
+        const of = before.models.length ? (await this.opts.directory.catalog('claude').catch(() => [])).find((m) => m.id === (set.model ?? before.model)) : undefined
+        const efforts = of?.efforts ?? before.efforts
+        if (!efforts.includes(change.effort)) throw new HttpError(400, `이 모델은 ${change.effort} 를 지원하지 않아요`)
+        if (change.effort !== before.effort || change.model) {
+          await typed(`/effort ${change.effort}`, SET_EFFORT_RE)
+          set.effort = change.effort
+        }
+      }
+    } catch (err) {
+      if (err instanceof HttpError) throw err
+      throw new HttpError(502, String(err instanceof Error ? err.message : err).slice(0, 300))
+    } finally {
+      this.termSet.set(s.id, set)
+      // Claude Code writes its defaults right after printing the confirmation.
+      await new Promise((r) => setTimeout(r, Math.min(500, this.opts.terminalPollMs * 2)))
+      restoreDefaults(file, snap)
+    }
+    return this.terminalSettings(s, io)
   }
 
   /** The owner's instruction during a running turn: delivered at once with `--now`. */

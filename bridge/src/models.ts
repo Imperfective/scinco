@@ -36,6 +36,8 @@ export function familyOf(id: string): string {
 export interface CatalogModel {
   id: string
   label?: string
+  /** Its effort levels (`orca agent models` lists them per model; empty = none, e.g. Haiku). */
+  efforts?: string[]
 }
 
 /**
@@ -47,6 +49,8 @@ export function modelLabel(id: string, catalog: readonly CatalogModel[] = [], gi
   const direct = labelFromId(id)
   if (direct) return direct
   const fam = familyOf(id)
+  // Not a Claude id or alias (Codex `gpt-5.6-luna`, …): that exact id's own label, never a sibling's.
+  if (fam !== 'claude' && !MODEL_TABLE[fam] && !/^claude-/i.test(id)) return catalog.find((m) => m.id === id && m.label)?.label ?? given ?? id
   const hit = catalog.find((m) => familyOf(m.id) === fam && labelFromId(m.id))
   if (hit) return labelFromId(hit.id)!
   const byLabel = catalog.find((m) => m.label && familyOf(m.label) === fam && /\d/.test(m.label))

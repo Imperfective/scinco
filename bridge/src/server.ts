@@ -24,6 +24,9 @@
 //   POST /sessions/direct {id, text} -> {ok, id, via: chat|terminal|glass}  straight to that worker (not Glass)
 //   POST /sessions/new {text}        -> {turnId, steered}  "새 세션으로 시작: <text>" to Glass
 //   POST /sessions/tell {id, text, ask?} -> {turnId, steered}  "세션 지시|세션 문의 (<name>, <dispatch>): <text>" to Glass
+//   GET  /sessions/settings?id=<id>  -> AgentSettings of one session (0.8.5; rows with `settings`)
+//   POST /sessions/settings {id, model?, effort?} -> the same, after the change (its conversation stays;
+//                                       a chat: Orca's chat options; a Claude Code terminal: /model, /effort)
 //   GET  /agent-settings             -> {model, effort, models, efforts}  of the Glass conversation
 //   POST /agent-settings {model?, effort?} -> the same, after the change
 //   POST /test-question               -> {turnId} a fake question for the button test (never sent to Glass)
@@ -74,6 +77,23 @@ import { Guard, clientIp } from './guard.ts'
 import type { VoiceManager } from './voice.ts'
 import { APPROVAL_CHOICES, HttpError, type ApprovalChoice, type BridgeEvent } from './types.ts'
 
+/** `?id=` of a session route (400 without one). */
+function sessionId(url: URL): string {
+  const id = url.searchParams.get('id')
+  if (!id) throw new HttpError(400, 'id is required')
+  return id
+}
+
+/** A model / effort change from a request body, checked (the model id goes into a terminal: no spaces). */
+function settingsChange(body: any, withId: boolean): { id?: string; model?: string; effort?: string } {
+  const { id, model, effort } = body ?? {}
+  if (withId && (typeof id !== 'string' || !id)) throw new HttpError(400, 'id is required')
+  if (model !== undefined && (typeof model !== 'string' || !/^[\w.\-\[\]:/]{1,80}$/.test(model))) throw new HttpError(400, 'bad model')
+  if (effort !== undefined && (typeof effort !== 'string' || !/^[a-z]{1,12}$/.test(effort))) throw new HttpError(400, 'bad effort')
+  if (!model && !effort) throw new HttpError(400, 'model or effort is required')
+  return { id, model, effort }
+}
+
 export interface ServerOptions {
   /** Several bots (0.7.0). Without it, `manager` is the only bot. */
   registry?: BotRegistry
@@ -116,7 +136,7 @@ export interface ServerOptions {
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
+const API_PATHS = new Set(['/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -333,6 +353,14 @@ export function createBridgeServer(opts: ServerOptions): Server {
             if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'text is required')
             return send(res, 202, { ok: true, ...(await group.direct(id, text.trim())) })
           }
+          case 'GET /sessions/settings':
+            return send(res, 200, await group.sessionSettings(sessionId(url)))
+          case 'POST /sessions/settings': {
+            const { id, model, effort } = settingsChange(await readJson(req), true)
+            const r = await group.setSessionSettings(id!, { model, effort })
+            console.log(`group-session-settings group=${group.id} id=${id} model=${r.model} effort=${r.effort} by=${who.id}`)
+            return send(res, 200, r)
+          }
           // Clients load these for every bot they open: an empty conversation.
           case 'GET /state':
             return send(res, 200, { adapter: 'group', activeTurn: null, pendingApprovals: [] })
@@ -495,11 +523,16 @@ export function createBridgeServer(opts: ServerOptions): Server {
         case 'GET /agent-settings':
           return send(res, 200, await bot().agentSettings())
         case 'POST /agent-settings': {
-          const { model, effort } = await readJson(req)
-          if (model !== undefined && (typeof model !== 'string' || !/^[\w.\-\[\]:]{1,80}$/.test(model))) throw new HttpError(400, 'bad model')
-          if (effort !== undefined && (typeof effort !== 'string' || !/^[a-z]{1,12}$/.test(effort))) throw new HttpError(400, 'bad effort')
-          if (!model && !effort) throw new HttpError(400, 'model or effort is required')
+          const { model, effort } = settingsChange(await readJson(req), false)
           return send(res, 200, await bot().setAgentSettings({ model, effort }))
+        }
+        case 'GET /sessions/settings':
+          return send(res, 200, await bot().sessionSettings(sessionId(url)))
+        case 'POST /sessions/settings': {
+          const { id, model, effort } = settingsChange(await readJson(req), true)
+          const r = await bot().setSessionSettings(id!, { model, effort })
+          console.log(`session-settings id=${id} model=${r.model} effort=${r.effort} by=${who.id}`)
+          return send(res, 200, r)
         }
         case 'POST /sessions/new': {
           const { text } = await readJson(req)
