@@ -4,31 +4,62 @@ Scinco gives a phone control over coding agents on your PC, so security reports 
 
 ## Reporting a vulnerability
 
-Please **do not open a public issue** for a security problem. Use GitHub's private vulnerability reporting
-("Security" tab → "Report a vulnerability") on this repository. We aim to answer within 7 days and to fix
-confirmed issues before they are disclosed.
+Please **do not open a public issue** for a security problem. Either:
 
-Helpful: what an attacker needs (network position, a paired device, the PC address …), what they can do, and steps to reproduce.
+- email **security@scinco.dev** (if you want, ask for a key to encrypt the details), or
+- use GitHub's private vulnerability reporting on this repository ("Security" tab → "Report a vulnerability").
 
-## What we consider in scope
+We aim to acknowledge within 3 days, to give a first assessment within 7 days, and to fix confirmed issues before
+they are disclosed. We will credit you in the release notes unless you prefer not to be named. Please give us a
+reasonable time (normally up to 90 days) before you publish details.
+
+Helpful: what an attacker needs (network position, a paired device, the PC address …), what they can do, the
+version (`scinco status`), and steps to reproduce. Never send us real tokens, pairing codes or PC addresses.
+
+## Supported versions
+
+Scinco is young; only the latest release gets security fixes.
+
+| Version | Supported |
+|---|---|
+| latest release on `main` (bridge, CLI, relay) and the current Even Hub build of the app | ✓ |
+| anything older | ✗ — update with the install command, then `scinco restart` |
+
+## Threat model (summary)
+
+What we protect: access to your bots and agents (they act with your permissions on your PC), your device tokens,
+and the content of your conversations, code and voice.
+
+- **Pairing and per-device tokens.** A phone pairs with a single-use 6-digit code (5 minutes) that can only be made
+  on the PC (`scinco pair`) or by an already paired device. Each device then has its own token; the PC stores only
+  SHA-256 hashes (`~/.config/scinco/devices.json`, mode 600). Any device can be revoked from the PC
+  (`scinco revoke <id>`) or a paired device and is locked out at once.
+- **Lockout.** 5 wrong codes lock that client out for 15 minutes; a code is burned after 20 wrong guesses in total.
+  10 wrong tokens within 10 minutes also lock the client out for 15 minutes. Behind the relay the lockout counts
+  per phone IP, as forwarded by the relay with its key.
+- **No network master key.** The PC's master token only works on a local admin socket (mode 600), never through
+  the tunnel or the relay.
+- **The phone checks the PC.** Before it sends its token, the app checks the bridge id it paired with, so a wrong
+  or hijacked address never receives the token.
+- **The relay stores no content.** The relay (a Cloudflare Worker, code in `relay/`) only maps a bridge id to the
+  PC's current tunnel URL. TLS ends at Cloudflare, so the relay has each request in memory while it passes, but it
+  logs and stores none of it (Worker logs and observability are off). It stores: bridge id, current tunnel URL, a
+  hash of the registration secret, the relay key, the last registration time. You can run without the relay
+  (`scinco setup --no-relay`) or deploy your own.
+- **No telemetry.** No analytics, tracking or crash reporting anywhere.
+- **Least privilege on the PC.** The installer needs no sudo; everything runs as your user. Bots ask before push,
+  deploy, delete and similar, and risky choices need a second tap on the glasses — but that is a rule for the
+  model, not a sandbox: protect important repositories with Orca's and your agent's permission settings too.
+
+## In scope
 
 - The bridge (`bridge/`): authentication, pairing codes, device tokens, rate limits, the admin socket, anything
   that lets someone without a paired device reach a bot or the PC.
 - The relay (`relay/`): forwarding to the wrong PC, reading or keeping data that passes through it, taking over a bridge id.
 - The glasses app (`plugin/`): sending a token to a PC it was not paired with, leaking tokens or voice.
 - The installer and CLI (`install.sh`, `cli/`): file permissions, secrets in logs or output.
+- The editor extension (`vscode/`): running commands or reading files without the user's confirmation.
 
-Out of scope: what a bot does with the permissions you give it in Orca (that is Orca's and your agent's
-permission model), and attacks that need control of your PC or phone already.
-
-## How it is built (short)
-
-- Every phone pairs with a single-use 6-digit code (5 minutes) made on the PC (`scinco pair`) or by a paired device.
-  Wrong codes and wrong tokens are rate-limited per client IP and lock it out for 15 minutes.
-- Each device has its own token; the PC stores only SHA-256 hashes (`~/.config/scinco/devices.json`, 600).
-  Devices can be revoked from the PC or a paired device and are locked out at once.
-- The PC's master token only works on a local admin socket (600), never over the network.
-- The phone checks the PC's bridge id before it sends its token.
-- No analytics, no telemetry. The relay keeps no request logs.
-
-See the README's "Security model" for details.
+Out of scope: what a bot or agent does with the permissions you give it (that is Orca's and the agent's own
+permission model), attacks that need control of your PC or phone already, and Cloudflare's or Even Realities'
+own infrastructure (report those to them).

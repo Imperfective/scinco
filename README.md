@@ -12,6 +12,20 @@ Your bots run in **Orca** on your own PC with your own Claude account. The glass
 [G2 glasses] ⇄ BLE ⇄ [Even app: Scinco] ⇄ HTTPS ⇄ (relay) ⇄ Cloudflare tunnel ⇄ [your PC: scinco bridge] ⇄ Orca ⇄ Claude
 ```
 
+<p>
+<img src="images/en/01-chat.png" width="288" alt="A bot's answer on the glasses">
+<img src="images/en/02-choice.png" width="288" alt="A decision as numbered buttons">
+<img src="images/en/03-sessions.png" width="288" alt="Worker sessions at a glance">
+<img src="images/en/04-bots.png" width="288" alt="Several bots">
+<img src="images/en/05-speak.png" width="288" alt="Speaking to a bot">
+</p>
+
+*Real glasses screens (576x288), rendered by the app in the Even Hub simulator with made-up content.*
+
+```sh
+curl -fsSL https://scinco.dev/install.sh | sh     # on your PC, then: scinco pair
+```
+
 ---
 
 ## 한국어
@@ -27,6 +41,41 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 - 봇이 결정을 물으면 안경·폰에 번호 버튼이 뜹니다. 위험한 선택(push, 배포, 삭제 …)은 두 번 눌러야 합니다.
 - 모델·노력 바꾸기, 봇 만들기·끄기·삭제, 연결된 기기 관리.
 
+<p>
+<img src="images/ko/01-chat.png" width="288" alt="안경에 뜬 봇의 답">
+<img src="images/ko/02-choice.png" width="288" alt="번호 버튼으로 고르기">
+<img src="images/ko/03-sessions.png" width="288" alt="세션 목록">
+</p>
+
+### 지원 도구
+
+| 도구 | 상태 | 어떻게 |
+|---|---|---|
+| [Orca](https://orca.so) | 지원 | 봇 = Orca 의 Claude 채팅, 긴 일은 Orca 워커 세션 |
+| Claude Code (`claude`) | 베타 | "+ 새 세션"/"+ 새 봇" 에서 에이전트로 고르기 (내 계정으로 로그인된 CLI) |
+| OpenAI Codex (`codex`) | 베타 | 같은 방식 (`codex app-server`) |
+| ACP 에이전트 | 베타 | OpenCode, Gemini CLI, Claude Code ACP 어댑터, Antigravity(`agy`), GitHub Copilot CLI 등 |
+| VS Code 계열 에디터 | 베타 | `vscode/` 의 Scinco Link 확장: VS Code, Cursor, Windsurf, Antigravity, VSCodium |
+
+각 도구의 이용 약관과 요금은 그 도구의 것입니다. Scinco 는 내 PC 에 설치된 도구를 내 계정으로 실행할 뿐입니다.
+
+### 에이전트와 에디터 (베타)
+
+Orca 봇 말고도 PC 에 설치된 코딩 에이전트를 안경에서 바로 다룰 수 있습니다. 모두 **내 계정**으로 로그인된 내 PC 의
+CLI 를 브리지가 실행할 뿐이고, Scinco 는 AI 계정 정보를 보관하지 않습니다.
+
+- **"+ 새 세션"**: 에이전트(봇의 Orca 워커, Claude Code, Codex, ACP 에이전트)를 고르고, 최근 폴더나 "찾아보기"로
+  프로젝트 폴더를 고른 뒤 할 일을 말합니다. 세션은 그 봇의 세션 목록에 나오고, 에이전트의 질문·승인은 번호 버튼으로
+  옵니다(마지막 "기타"는 말로 답하기). 폰/브라우저 `/chat` 에서도 같습니다.
+- **"+ 새 봇"**: 할 일을 말한 뒤 에이전트와 폴더를 고르면 그 에이전트로 도는 봇이 됩니다. 고른 프로젝트 폴더는
+  "봇 삭제" 로 지워지지 않습니다.
+- 지원: Claude Code(`claude`), OpenAI Codex(`codex`), ACP(Agent Client Protocol) 에이전트 — OpenCode, Gemini CLI,
+  Claude Code ACP 어댑터, Antigravity(`agy`), GitHub Copilot CLI 등. 각 도구를 설치하고 한 번 로그인해 두세요.
+- **에디터**: `vscode/` 의 Scinco Link 확장(VS Code, Cursor, Windsurf, Antigravity, VSCodium)을 설치하고
+  "Scinco: Connect" 에 연결 코드를 넣으면, 안경 봇 목록에 "▣ 에디터" 가 생깁니다. 문제(오류·경고, 눌러서 그 줄 열기),
+  열린 파일, 작업 실행, 알림 보내기. 터미널 명령은 에디터에서 한 번 더 확인합니다.
+- 폴더 찾아보기는 홈 폴더 안만 됩니다(`AGENT_ROOTS` 로 바꿀 수 있음).
+
 ### 필요한 것
 
 - Even Realities G2 안경과 Even 앱 (iPhone 또는 Android)
@@ -38,8 +87,11 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 ### 설치 (PC)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh
+curl -fsSL https://scinco.dev/install.sh | sh
 ```
+
+같은 파일이 저장소에도 있습니다: `curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh`.
+스크립트를 먼저 읽어 보고 싶으면 내려받아 열어 본 뒤 `sh install.sh` 로 실행하세요.
 
 설치 프로그램이 하는 일 (sudo 없음):
 
@@ -90,6 +142,19 @@ curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh
 - 봇은 Orca 안에서 내 권한으로 돕니다. 봇 규칙(`CLAUDE.md`)은 push·배포·삭제 같은 일 전에 반드시 묻게 되어 있지만,
   규칙은 규칙일 뿐입니다: 중요한 저장소는 Orca 의 권한 설정으로도 지키세요.
 
+### 자주 묻는 질문
+
+- **무료인가요?** 네. 결제 기능이 없고, 모든 기능이 이 저장소에 있으며 내 PC 에서 돕니다. AI 사용량은 내 Claude·Codex 등 계정의 것입니다.
+- **개발자 서버가 내 대화를 보나요?** 아니요. 대화·코드·음성은 폰 ⇄ (릴레이) ⇄ 내 PC 로만 갑니다. 릴레이는 PC 주소를
+  고정해 줄 뿐 지나가는 요청을 기록·저장하지 않습니다 (아래 "보안 모델"). 원하면 릴레이 없이 쓰거나 직접 띄울 수 있습니다.
+- **PC 를 끄면?** 봇도 멈춥니다. 봇은 내 PC 에서 돌기 때문입니다. 다시 켜면 서비스가 스스로 다시 뜨고, 릴레이를 쓰면 폰에서 할 일은 없습니다.
+- **Windows 는요?** 아직입니다. macOS 와 Linux (WSL2 는 시험 안 함).
+- **G2 말고 다른 안경이나 폰·워치는?** 지금은 G2 와 폰/브라우저 웹 채팅(`/chat`)입니다. 다른 기기는 계획 중입니다.
+- **폰을 잃어버렸어요.** PC 에서 `scinco devices` 로 보고 `scinco revoke <id>` 로 끊으세요. 그 토큰은 바로 막힙니다.
+- **봇이 위험한 일을 마음대로 하나요?** 봇 규칙은 push·배포·삭제 전에 묻게 되어 있고, 안경에서는 두 번 눌러야 합니다.
+  그래도 중요한 저장소는 Orca·에이전트의 권한 설정으로도 지키세요.
+- **회사 코드에 써도 되나요?** 코드는 회사 PC 를 떠나지 않지만 (내 AI 계정으로는 갑니다), 회사의 AI 도구 정책을 먼저 확인하세요.
+
 ### 명령
 
 | 명령 | |
@@ -136,6 +201,38 @@ scinco uninstall --purge  # 설정과 연결된 기기 목록까지
   delete …) need a second tap.
 - Change model and effort, make / turn off / delete bots, manage paired devices.
 
+### Supported tools
+
+| Tool | Status | How |
+|---|---|---|
+| [Orca](https://orca.so) | Supported | A bot is a Claude chat in Orca; long work goes to Orca worker sessions |
+| Claude Code (`claude`) | Beta | Pick it as the agent in "+ New session" / "+ New bot" (your own signed-in CLI) |
+| OpenAI Codex (`codex`) | Beta | The same (`codex app-server`) |
+| ACP agents | Beta | OpenCode, Gemini CLI, the Claude Code ACP adapter, Antigravity (`agy`), GitHub Copilot CLI and others |
+| VS Code family editors | Beta | The Scinco Link extension in `vscode/`: VS Code, Cursor, Windsurf, Antigravity, VSCodium |
+
+Each tool's terms and pricing are its own. Scinco only runs the tools installed on your PC, with your accounts.
+
+### Agents and editors (beta)
+
+Besides Orca bots, the glasses can drive coding agents installed on your PC. The bridge only runs **your own**
+CLIs, signed in with your own accounts; Scinco never holds AI credentials.
+
+- **"+ New session"**: pick an agent (the bot's Orca worker, Claude Code, Codex or an ACP agent), then a recent
+  folder or browse to a project folder, then say the task. The session shows on that bot's session list; the
+  agent's questions and approvals come as numbered buttons (the last one, "Other", answers by voice). The same
+  works on the phone/browser `/chat` page.
+- **"+ New bot"**: after the purpose, pick an agent and a folder and the bot runs on that agent. A chosen project
+  folder is never removed by "Delete bot".
+- Supported: Claude Code (`claude`), OpenAI Codex (`codex`), ACP (Agent Client Protocol) agents such as OpenCode,
+  Gemini CLI, the Claude Code ACP adapter, Antigravity (`agy`) and GitHub Copilot CLI. Install each tool and sign
+  in once.
+- **Editors**: install the Scinco Link extension from `vscode/` (VS Code, Cursor, Windsurf, Antigravity, VSCodium)
+  and enter a pairing code in "Scinco: Connect". An "▣ Editors" entry appears on the glasses: problems (errors and
+  warnings, tap to open the line), open files, run a task, send a notice. Terminal commands are confirmed in the
+  editor first.
+- Folder browsing is limited to your home folder (change with `AGENT_ROOTS`).
+
 ### Requirements
 
 - Even Realities G2 glasses and the Even app (iPhone or Android)
@@ -147,8 +244,11 @@ scinco uninstall --purge  # 설정과 연결된 기기 목록까지
 ### Install (PC)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh
+curl -fsSL https://scinco.dev/install.sh | sh
 ```
+
+The same file is in this repository: `curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh`.
+To read it first, download it, look, then run `sh install.sh`.
 
 What it does (no sudo):
 
@@ -203,6 +303,20 @@ A free quick tunnel gets a new URL whenever cloudflared restarts (reboot, crash)
 - Bots act with your permissions inside Orca. Their rules (`CLAUDE.md`) make them ask before push, deploy, delete
   and similar, but rules are rules: protect important repositories with Orca's own permission settings too.
 
+### FAQ
+
+- **Is it free?** Yes. There is nothing to pay for; everything is in this repository and runs on your PC. AI usage is on your own Claude, Codex, … accounts.
+- **Does a developer server see my conversations?** No. Conversations, code and voice go phone ⇄ (relay) ⇄ your PC only. The
+  relay only gives your PC a fixed address and logs or stores none of what passes through (see "Security model").
+  You can skip the relay or run your own.
+- **What if my PC is off?** Your bots stop too: they run on your PC. When it is back, the services start by themselves; with the relay there is nothing to redo on the phone.
+- **Windows?** Not yet. macOS and Linux (WSL2 untested).
+- **Other glasses, phones, watches?** For now G2 and the phone/browser web chat (`/chat`). Other devices are planned.
+- **I lost my phone.** On the PC, `scinco devices`, then `scinco revoke <id>`. Its token stops working at once.
+- **Can a bot do risky things on its own?** Bot rules make it ask before push, deploy, delete; on the glasses risky
+  choices need a second tap. Still, protect important repositories with Orca's and your agent's own permission settings.
+- **Can I use it for work code?** Code stays on your work PC (apart from what your AI account sees), but check your employer's AI tool policy first.
+
 ### Commands
 
 | Command | |
@@ -238,7 +352,7 @@ Bot folders (`~/Scinco`) are kept: hide them in Orca or delete them yourself. On
 
 Scinco is free. Pairing, bots, sessions, approvals, voice and notifications are all in this repository and run on
 your own PC. Feedback and contributions: [issues](../../issues), [CONTRIBUTING.md](CONTRIBUTING.md),
-[SECURITY.md](SECURITY.md).
+[SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ### Repository
 
@@ -251,4 +365,4 @@ Tests: `cd bridge && npm i && npm test`, `cd plugin && npm i && npm test`, `node
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). "Scinco" and the 신코 mascot are not covered by the code license.

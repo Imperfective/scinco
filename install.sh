@@ -1,11 +1,12 @@
 #!/bin/sh
 # Scinco installer (macOS, Linux):
-#   curl -fsSL https://raw.githubusercontent.com/__REPO__/main/install.sh | sh
+#   curl -fsSL https://scinco.dev/install.sh | sh
+#   (the same file: https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh)
 # Options are passed to `scinco setup`, e.g. `| sh -s -- --no-voice`.
 # Installs into ~/.local/share/scinco (no sudo), puts `scinco` in ~/.local/bin, runs setup.
 set -eu
 
-REPO="${SCINCO_REPO:-__REPO__}"
+REPO="${SCINCO_REPO:-Imperfective/scinco}"
 REF="${SCINCO_REF:-main}"
 DATA="${SCINCO_DATA:-$HOME/.local/share/scinco}"
 BIN="$HOME/.local/bin"

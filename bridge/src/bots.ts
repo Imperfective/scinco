@@ -24,11 +24,17 @@ export interface BotSpec {
   createdAt: number
   /** Removed from the list ("봇 끄기"); its folder and turns are kept, it can be made again. */
   off?: boolean
+  /** Scinco integrations: the agent this bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
+  provider?: string
+  /** Scinco integrations: the project folder the agent works in (never trashed, unlike `home`). */
+  folder?: string
 }
 
 /** One card of the bot list (GET /bots). */
 export interface BotCard {
   id: string
+  /** Scinco integrations: the agent the bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
+  agent?: string
   name: string
   purpose: string
   default: boolean
@@ -222,7 +228,7 @@ export class BotRegistry {
       const notice = m.lastNotice()
       const updatedAt = Math.max(main.updatedAt ?? 0, ...workers.map((s) => s.updatedAt ?? 0)) || undefined
       return {
-        id: bot.id, name: bot.name, purpose: bot.purpose, default: !!bot.isDefault, state, live: live.length, asks,
+        id: bot.id, name: bot.name, purpose: bot.purpose, default: !!bot.isDefault, state, ...(bot.provider ? { agent: bot.provider } : {}), live: live.length, asks,
         last: flat(main.summary ?? '').slice(0, 160), ...(updatedAt ? { updatedAt } : {}),
         ...(notice ? { notice: { turnId: notice.turnId, at: notice.at } } : {}),
       }
@@ -233,7 +239,7 @@ export class BotRegistry {
    * "+ 새 봇": prepares the bot (Orca: its home folder with rules copied from Glass), starts its
    * conversation and sends its first message. A removed bot of the same name comes back instead.
    */
-  async create(name: string, purpose: string): Promise<{ bot: BotSpec; turnId: string | null; revived: boolean }> {
+  async create(name: string, purpose: string, extra: Pick<BotSpec, 'provider' | 'folder'> = {}): Promise<{ bot: BotSpec; turnId: string | null; revived: boolean }> {
     if (!this.opts.backend.prepare) throw new HttpError(501, `${this.opts.backend.name} 백엔드는 새 봇을 만들 수 없어요`)
     name = flat(name).replace(/^["'“”‘’]+|["'“”‘’.]+$/g, '').slice(0, 24).trim()
     purpose = flat(purpose).slice(0, 200)
@@ -243,8 +249,8 @@ export class BotRegistry {
     if (this.list().some(same)) throw new HttpError(409, `${name} 봇이 이미 있어요`)
     const old = this.bots.find((b) => b.off && same(b))
     const draft: BotSpec = old
-      ? { ...old, purpose, off: false }
-      : { id: botId(this.opts.idPrefix ? `${this.opts.idPrefix} ${name}` : name, this.known()), name, purpose, createdAt: Date.now() }
+      ? { ...old, purpose, off: false, ...extra }
+      : { id: botId(this.opts.idPrefix ? `${this.opts.idPrefix} ${name}` : name, this.known()), name, purpose, createdAt: Date.now(), ...extra }
     let bot: BotSpec
     try {
       bot = await this.opts.backend.prepare(draft)
@@ -261,7 +267,43 @@ export class BotRegistry {
     return { bot, turnId, revived: !!old }
   }
 
-  /** "봇 끄기": ends the bot's conversation and takes it off the list; its folder stays. */
+  /** Stops every live session `m` started (only those; finished ones and other bots' stay). */
+  private async stopLive(m: TurnManager, warnings: string[]): Promise<number> {
+    const why = (err: unknown) => String(err instanceof Error ? err.message : err).slice(0, 200)
+    let stopped = 0
+    const rows = await m.sessions().catch((err) => (warnings.push(`세션 목록: ${why(err)}`), []))
+    for (const s of rows) {
+      if (s.main || s.test || s.state === 'done' || !s.canStop) continue
+      try {
+        await m.closeSession(s.id)
+        stopped++
+      } catch (err) {
+        warnings.push(`${s.name}: ${why(err)}`)
+      }
+    }
+    return stopped
+  }
+
+  /**
+   * "봇 끄기" (0.7.3, from the bot screen after a confirm): stops what the bot is doing and every
+   * session it runs, and keeps everything (folder, notes, conversation, finished sessions). A bot
+   * made with "+ 새 봇" also has its chat closed and leaves the list (it comes back by making it
+   * again with the same name); Glass, the default bot, stays on the list with its chat, idle, and
+   * wakes up on the next message.
+   */
+  async turnOff(id: string): Promise<{ id: string; name: string; stopped: number; kept: boolean; warnings: string[] }> {
+    const bot = this.spec(id)
+    const warnings: string[] = []
+    const m = this.manager(bot.id)
+    await m.stop().catch((err) => warnings.push(`대화 멈추기: ${String(err?.message ?? err).slice(0, 200)}`))
+    const stopped = await this.stopLive(m, warnings)
+    if (bot.isDefault) return { id: bot.id, name: bot.name, stopped, kept: true, warnings }
+    const r = await this.remove(bot.id)
+    if (r.warning) warnings.push(`채팅 닫기: ${r.warning}`)
+    return { id: bot.id, name: bot.name, stopped, kept: false, warnings }
+  }
+
+  /** "봇 끄기" (0.7.0): ends the bot's conversation and takes it off the list; its folder stays. */
   async remove(id: string): Promise<{ id: string; warning?: string }> {
     const bot = this.spec(id)
     if (bot.isDefault) throw new HttpError(409, `${bot.name} 은(는) 기본 봇이라 끌 수 없어요`)
@@ -291,17 +333,7 @@ export class BotRegistry {
     const why = (err: unknown) => String(err instanceof Error ? err.message : err).slice(0, 200)
     // An off bot has no conversation running: build one just to find and stop its sessions.
     const m = this.managers.get(bot.id) ?? this.opts.make(bot)
-    let stopped = 0
-    const rows = await m.sessions().catch((err) => (warnings.push(`세션 목록: ${why(err)}`), []))
-    for (const s of rows) {
-      if (s.main || s.test || s.state === 'done' || !s.canStop) continue
-      try {
-        await m.closeSession(s.id)
-        stopped++
-      } catch (err) {
-        warnings.push(`${s.name}: ${why(err)}`)
-      }
-    }
+    const stopped = await this.stopLive(m, warnings)
     const closed = await m.closeBot().catch((err) => ({ warning: why(err) }))
     if (closed.warning) warnings.push(`채팅 닫기: ${closed.warning}`)
     this.managers.delete(bot.id)

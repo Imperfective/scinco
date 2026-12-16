@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -146,6 +146,9 @@ let phoneDel: { id: string; name: string } | null = null
 let phoneDelArmed = false
 let phoneDevArmed: string | null = null
 let phoneDevList: DeviceInfo[] | null = null
+/** 0.7.3 bot screen on the phone: the 작업 현황 정리 lines (null: loading) and the 봇 끄기 confirm. */
+let phoneStatus: string[] | null | undefined
+let phoneOffAsk = false
 
 const P_ICON = { answer: '●', working: '○', done: '■' } as const
 const P_LABEL = { answer: tr('답변 필요'), working: tr('작업 중'), done: tr('지난 세션') } as const
@@ -164,6 +167,8 @@ function phoneGo(level: PhoneLevel, session: string | null = null): void {
   phoneCloseAllArmed = false
   phoneBotOffArmed = null
   phoneNewArmed = false
+  phoneStatus = undefined
+  phoneOffAsk = false
   $('homemsg').textContent = ''
   phoneKey = ''
   phoneHome()
@@ -178,7 +183,7 @@ function phoneHome(): void {
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
     phoneKillArmed, phoneCloseAllArmed, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
-    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate])
+    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk])
   if (key === phoneKey) return
   phoneKey = key
   for (const lv of ['bots', 'bot', 'sessions', 'session'] as const) $(`lv-${lv}`).hidden = !ui.connected || lv !== phoneLevel
@@ -259,9 +264,57 @@ function phoneHome(): void {
     box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
     const acts = $('botacts')
     acts.replaceChildren()
-    const go = el('button', '', sessionsLabel(ui))
+    // 0.7.3: the bot's own four buttons, in the glasses' order.
+    const talk = el('button', '', tr('직접 말하기'))
+    talk.onclick = () => {
+      $('prompt').scrollIntoView({ block: 'center' })
+      $<HTMLTextAreaElement>('prompt').focus()
+    }
+    const sum = el('button', 'alt', tr('작업 현황 정리'))
+    sum.onclick = async () => {
+      phoneStatus = null
+      phoneHome()
+      try {
+        phoneStatus = (await client.botStatus()).lines
+      } catch (err) {
+        phoneStatus = [tr('정리하지 못했어요: {0}', errText(err))]
+      }
+      phoneHome()
+    }
+    const go = el('button', 'alt', tr('전체 보기 · {0}', sessionsLabel(ui)))
     go.onclick = () => phoneGo('sessions')
-    acts.appendChild(go)
+    const off = el('button', 'kill', tr('봇 끄기'))
+    off.onclick = () => {
+      phoneOffAsk = true
+      phoneHome()
+    }
+    acts.append(talk, sum, go, off)
+    if (phoneStatus !== undefined) {
+      const box = el('div', 'status')
+      box.append(el('b', '', tr('{0} 작업 현황', bot)), el('div', '', phoneStatus ? phoneStatus.join('\n') : tr('정리하는 중…')))
+      acts.appendChild(box)
+    }
+    if (phoneOffAsk) {
+      // The "확인 필요" pattern: the question, what happens, 1 취소 (추천) / 2 봇 끄기.
+      const n = liveSessions(ui).filter((x) => x.canStop !== false).length
+      const box = el('div', 'confirm')
+      box.append(el('b', '', tr('확인 필요: {0} 를 끌까요?', bot)),
+        el('div', '', tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
+      const no = el('button', '', tr('1 취소 (추천)'))
+      no.onclick = () => {
+        phoneOffAsk = false
+        phoneHome()
+      }
+      const yes = el('button', 'kill', tr('2 봇 끄기'))
+      yes.onclick = async () => {
+        phoneOffAsk = false
+        yes.disabled = true
+        await botOff(ui.bot.id)
+        $('homemsg').textContent = tr('{0} 봇을 껐어요 (폴더·대화는 남아요)', bot)
+      }
+      box.append(no, yes)
+      acts.appendChild(box)
+    }
     const rel = relatedSession(ui)
     if (rel) {
       const b = el('button', 'alt', tr('세션 보기 · {0}', rel.name))
@@ -526,6 +579,8 @@ let botSeen: Map<string, { state: BotCard['state']; notice?: string }> | null = 
 /** The bridge predates 0.7.0 (no /bots): one bot, no bot list. */
 let singleBot = false
 
+let noEditors = false
+
 async function refreshBots(): Promise<void> {
   if (singleBot) return
   const r = await client.bots().catch((err) => {
@@ -536,6 +591,11 @@ async function refreshBots(): Promise<void> {
   void deviceState(r.device)
   ui.bots = r.bots.length ? r.bots : [GLASS]
   ui.canCreate = r.canCreate
+  // Scinco Link: editors attached to the bridge (older bridges: none).
+  ui.editors = noEditors ? [] : await client.editors().then((x) => x.editors, (err) => {
+    if (/404|no route/.test(String(err))) noEditors = true
+    return ui.editors ?? []
+  })
   const focused = botItems(ui)[ui.botFocus]?.id
   ui.botFocus = Math.max(0, botItems(ui).findIndex((b) => b.id === focused))
   const cur = ui.bots.find((b) => b.id === ui.bot.id)
@@ -612,10 +672,10 @@ function toBots(focusId?: string): void {
 }
 
 /** "+ 새 봇" after the purpose was heard: the bridge makes it, and the app opens it. */
-async function createBot(name: string, purpose: string): Promise<void> {
+async function createBot(name: string, purpose: string, on: { agent?: string; folder?: string } = {}): Promise<void> {
   toast(tr('{0} 봇을 만드는 중…', name), 15000)
   try {
-    const r = await client.createBot(name, purpose)
+    const r = await client.createBot(name, purpose, on)
     diag('bot-new', { bot: r.bot.id })
     ui.newBot = undefined
     await refreshBots()
@@ -730,13 +790,21 @@ async function deviceState(d?: DeviceState): Promise<void> {
   }
 }
 
-/** "봇 끄기" (second tap): ends that bot's chat, keeps its folder; back to the bot list. */
+/**
+ * "봇 끄기" (0.7.3, after its confirm): the bridge stops the bot's turn and its live sessions and
+ * keeps everything. Glass stays (back on its screen); a made bot leaves the list (to the bot list).
+ */
 async function botOff(id: string): Promise<void> {
   const card = ui.bots.find((b) => b.id === id)
   try {
     const r = await client.botOff(id)
-    diag('bot-off', { bot: id, warn: r.warning?.slice(0, 60) })
-    toast(tr('{0} 봇을 껐어요{1}', card?.name ?? id, r.warning ? tr(' (채팅 닫기는 실패)') : ''), 4000)
+    diag('bot-off', { bot: id, stopped: r.stopped, kept: r.kept, warn: r.warning?.slice(0, 60) })
+    const stopped = r.stopped ? tr(' · 세션 {0}개 멈춤', r.stopped) : ''
+    toast(tr('{0} 봇을 껐어요{1}', card?.name ?? id, stopped + (r.warning ? tr(' (일부 실패)') : '')), 4000)
+    if (r.kept) {
+      await Promise.all([refreshSessions(), refreshBots()])
+      return toBot()
+    }
     ui.bots = ui.bots.filter((b) => b.id !== id)
     const def = ui.bots.find((b) => b.default) ?? GLASS
     if (ui.bot.id === id) await switchBot(def.id)
@@ -869,9 +937,25 @@ async function syncMain(): Promise<void> {
   }
 }
 
+/** "작업 현황 정리" (0.7.3): the bridge builds it from the bot's sessions, so it is instant. */
+async function openStatus(): Promise<void> {
+  ui.screen = 'status'
+  ui.status = null
+  ui.focus = 0
+  ui.armed = false
+  draw()
+  try {
+    ui.status = await client.botStatus()
+    diag('bot-status', { bot: ui.bot.id, lines: ui.status.lines.length })
+  } catch (err) {
+    ui.status = { lines: [tr('정리하지 못했어요: {0}', errText(err))], counts: { answer: 0, working: 0, done: 0 }, at: Date.now() }
+  }
+  if (ui.screen === 'status') draw()
+}
+
 /** Level 3: one session's content and actions. */
 function open(s: Session): Promise<void> | void {
-  if (s.kind === 'new') return startSpeak('new')
+  if (s.kind === 'new') return openWhere('session')
   if (s.kind) return
   ui.session = s
   ui.focus = 0
@@ -879,6 +963,136 @@ function open(s: Session): Promise<void> | void {
   ui.armed = false
   ui.screen = 'session'
   draw()
+}
+
+// ── Editors (Scinco Link) ────────────────────────────────────────────────────────────────────
+function openEditor(id?: string): void {
+  const e = id ? ui.editors?.find((x) => x.id === id) : currentEditor(ui)
+  ui.editor = { id: e?.id ?? '', mode: 'menu' }
+  ui.screen = 'editor'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+}
+
+async function editorDo(action: string, args: Record<string, unknown> = {}): Promise<any> {
+  const e = currentEditor(ui)
+  if (!e) throw new Error(tr('연결된 에디터가 없어요'))
+  const r = await client.editorCommand(e.id, action, args)
+  if (!r.ok) throw new Error(r.error ?? tr('에디터가 거절했어요'))
+  return r.result
+}
+
+/** Problems / open files / tasks of the editor as a list; a tap opens the file or runs the task. */
+async function editorList(mode: 'problems' | 'files' | 'tasks'): Promise<void> {
+  if (!ui.editor) return
+  ui.editor = { ...ui.editor, mode, loading: true, items: [], note: undefined }
+  ui.focus = 0
+  draw()
+  try {
+    if (mode === 'problems') {
+      const r = await editorDo('diagnostics')
+      ui.editor.items = (r.items ?? []).map((d: any) => ({ label: `${d.severity === 'error' ? '✕' : '!'} ${folderName(d.path)}:${d.line}`, detail: d.message, action: 'open' as const, args: { path: d.path, line: d.line } }))
+    } else if (mode === 'files') {
+      const r = await editorDo('files')
+      ui.editor.items = (r.files ?? []).map((f: any) => ({ label: `${f.active ? '● ' : ''}${folderName(f.path)}`, detail: f.path, action: 'open' as const, args: { path: f.path } }))
+    } else {
+      const r = await editorDo('tasks')
+      ui.editor.items = (r.tasks ?? []).map((t: string) => ({ label: t, action: 'task' as const, args: { name: t } }))
+    }
+  } catch (err) {
+    ui.editor.note = errText(err)
+  }
+  ui.editor.loading = false
+  draw()
+}
+
+async function editorItem(i: number): Promise<void> {
+  const it = ui.editor?.items?.[i]
+  if (!it || !ui.editor) return
+  try {
+    await editorDo(it.action, it.args)
+    ui.editor.note = it.action === 'open' ? tr('열었어요: {0}', it.label.replace(/^[✕!●]\s*/, '')) : tr('시작했어요: {0}', it.label)
+  } catch (err) {
+    ui.editor.note = errText(err)
+  }
+  draw()
+}
+
+// ── "+ 새 세션" / "+ 새 봇" with agents (Scinco integrations) ──────────────────────────────────
+/**
+ * The agent / folder picker. A bridge without agents (older, or none installed) keeps the old way:
+ * "+ 새 세션" goes straight to the voice screen (the bot starts a worker), "+ 새 봇" is made on Orca.
+ */
+async function openWhere(kind: 'session' | 'bot'): Promise<void> {
+  const fallback = () => {
+    ui.where = undefined
+    return kind === 'session' ? startSpeak('new') : createBot(ui.newBot?.name ?? '', ui.newBot?.purpose ?? '')
+  }
+  ui.where = { for: kind, step: 'agent', agents: null, path: null, dirs: [], recent: [], roots: [] }
+  ui.screen = 'where'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+  let agents
+  try {
+    agents = (await client.agents()).agents
+  } catch {
+    return fallback()
+  }
+  if (ui.screen !== 'where' || !ui.where) return
+  const usable = agents.filter((a) => a.installed)
+  if (!usable.length && !agentBot(ui)) return fallback()
+  ui.where.agents = agents
+  // An agent bot starts its sessions with its own agent first.
+  const own = agentBot(ui)
+  const list = buttons(ui)
+  ui.focus = Math.max(0, own && kind === 'session' ? list.findIndex((b) => b.action === `where:agent:${own}`) : 0)
+  draw()
+}
+
+async function whereFolders(path: string | null): Promise<void> {
+  const w = ui.where
+  if (!w) return
+  try {
+    const r = await client.folders(path)
+    Object.assign(w, { step: 'folder', path: r.path, parent: r.parent, dirs: r.dirs, recent: r.recent, roots: r.roots })
+    ui.focus = 0
+  } catch (err) {
+    toast(tr('폴더를 못 열었어요: {0}', errText(err)))
+  }
+  draw()
+}
+
+/** The folder is chosen: "+ 새 세션" asks for the task by voice, "+ 새 봇" makes the bot there. */
+async function wherePick(cwd: string): Promise<void> {
+  const w = ui.where
+  if (!w?.agent) return
+  w.cwd = cwd
+  if (w.for === 'bot') {
+    ui.where = undefined
+    return createBot(ui.newBot?.name ?? '', ui.newBot?.purpose ?? '', { agent: w.agent, folder: cwd })
+  }
+  toast(`${folderName(cwd)} · ${w.agents?.find((a) => a.id === w.agent)?.label ?? w.agent}`)
+  return startSpeak('new')
+}
+
+function whereBack(): void | Promise<void> {
+  const w = ui.where
+  if (!w) return toList()
+  if (w.step === 'folder' && w.path !== null) return whereFolders(w.parent ?? null)
+  if (w.step === 'folder') {
+    w.step = 'agent'
+    w.agent = undefined
+    ui.focus = 0
+    return draw()
+  }
+  ui.where = undefined
+  if (w.for === 'bot') {
+    ui.newBot = undefined
+    return toBots()
+  }
+  return toList()
 }
 
 /** Level 1: the Glass conversation (the root). */
@@ -897,6 +1111,7 @@ function toBot(): void {
 function toList(focusId?: string): void {
   ui.screen = 'list'
   ui.session = undefined
+  ui.where = undefined
   ui.armed = false
   // Coming back because of the banner: land on the session that asked.
   const want = focusId ?? ui.banner?.id
@@ -1000,6 +1215,22 @@ async function sendText(text: string, about?: Session, intent: Intent = 'glass')
       draw()
       setTimeout(() => void refreshSessions(), 1200)
       return
+    }
+    if (intent === 'notify') {
+      await editorDo('notify', { text })
+      if (ui.editor) ui.editor.note = tr('알림을 띄웠어요: {0}', text)
+      ui.screen = 'editor'
+      ui.focus = 0
+      return draw()
+    }
+    const where = ui.where
+    if (intent === 'new' && where?.agent && where.cwd) {
+      // An agent session in the chosen folder, on this bot's list (bridge POST /sessions/start).
+      ui.where = undefined
+      const r = await client.startSession(where.agent, where.cwd, text)
+      toast(tr('{0} 에서 새 세션을 시작했어요', folderName(where.cwd)))
+      await refreshSessions()
+      return toList(r.id)
     }
     if (intent === 'new' || (intent === 'tell' && worker)) {
       // Orchestration through Glass: it starts the worker / answers about it. Follow Glass's reply.
@@ -1266,6 +1497,34 @@ async function act(action: string): Promise<void> {
     ui.armed = false
     return revokeDevice(d)
   }
+  if (action === 'ed:close') return toBots('+editors')
+  if (action === 'ed:menu' && ui.editor) {
+    ui.editor = { id: ui.editor.id, mode: 'menu', note: ui.editor.note }
+    ui.focus = 0
+    return draw()
+  }
+  if (action === 'ed:problems') return editorList('problems')
+  if (action === 'ed:files') return editorList('files')
+  if (action === 'ed:tasks') return editorList('tasks')
+  if (action === 'ed:notify') return startSpeak('notify')
+  if (action === 'ed:next' && ui.editors?.length) {
+    const i = ui.editors.findIndex((e) => e.id === currentEditor(ui)?.id)
+    return openEditor(ui.editors[(i + 1) % ui.editors.length].id)
+  }
+  if (action.startsWith('ed:item:')) return editorItem(Number(action.slice(8)))
+  if (action === 'where:close') return whereBack()
+  if (action === 'where:recent') return whereFolders(null)
+  if (action === 'where:orca') {
+    const w = ui.where
+    ui.where = undefined
+    return w?.for === 'bot' ? createBot(ui.newBot?.name ?? '', ui.newBot?.purpose ?? '') : startSpeak('new')
+  }
+  if (action.startsWith('where:agent:')) {
+    if (ui.where) ui.where.agent = action.slice(12)
+    return whereFolders(null)
+  }
+  if (action.startsWith('where:browse:')) return whereFolders(action.slice(13))
+  if (action.startsWith('where:pick:')) return wherePick(action.slice(11))
   if (action.startsWith('model:')) return changeSettings({ model: action.slice(6) })
   if (action.startsWith('effort:')) return changeSettings({ effort: action.slice(7) })
   if (action.startsWith('pick:')) {
@@ -1319,15 +1578,20 @@ async function act(action: string): Promise<void> {
       }
       return
     }
-    case 'botoff': {
-      // Turn this bot off (not Glass); it runs on the second tap.
-      if (!ui.armed) {
-        ui.armed = true
-        return draw()
-      }
+    case 'status':
+      return openStatus()
+    case 'offask':
+      // "봇 끄기" (0.7.3): a "확인 필요" screen first, "그대로 두기" focused.
+      ui.offCount = liveSessions(ui).filter((s) => s.canStop !== false).length
+      ui.screen = 'botoff'
+      ui.focus = 0
       ui.armed = false
+      return draw()
+    case 'offcancel':
+      toast(tr('그대로 뒀어요'))
+      return toBot()
+    case 'botoff':
       return botOff(ui.bot.id)
-    }
     case 'botdel':
       // "봇 삭제": the warning first, 취소 focused.
       ui.screen = 'botdel'
@@ -1419,7 +1683,11 @@ async function act(action: string): Promise<void> {
       voice = null
       ui.fresh = false
       ui.intent = undefined
-      if (intent === 'botpurpose') return createBot(ui.newBot?.name ?? '', text)
+      if (intent === 'botpurpose') {
+        // Which agent and folder the bot runs on (Orca as before when the bridge has no agents).
+        ui.newBot = { ...ui.newBot, purpose: text }
+        return openWhere('bot')
+      }
       return sendText(text, about, intent)
     }
   }
@@ -1460,6 +1728,7 @@ async function onGesture(g: Gesture): Promise<void> {
       const row = rows[ui.botFocus]
       if (g === 'tap' && row?.kind === 'new') return startSpeak('botname')
       if (g === 'tap' && row?.kind === 'devices') return openDevices()
+      if (g === 'tap' && row?.kind === 'editors') return openEditor()
       if (g === 'tap' && row) return switchBot(row.id)
       if (g === 'double') return exitApp()
       return draw()
@@ -1512,6 +1781,22 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'double') return ui.screen === 'botdel' ? cancelDelete() : toBots()
       return draw()
     }
+    case 'editor': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') return ui.editor && ui.editor.mode !== 'menu' ? act('ed:menu') : toBots('+editors')
+      return draw()
+    }
+    case 'where': {
+      const list = buttons(ui)
+      if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
+      if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
+      if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
+      if (g === 'double') return whereBack()
+      return draw()
+    }
     case 'model': {
       const list = buttons(ui)
       if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
@@ -1525,6 +1810,8 @@ async function onGesture(g: Gesture): Promise<void> {
     }
     case 'convo':
     case 'result':
+    case 'status':
+    case 'botoff':
     case 'stop':
     case 'session':
     case 'speak':
@@ -1535,6 +1822,8 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
       if (g === 'double') {
         if (ui.screen === 'stop') return act('resume')
+        if (ui.screen === 'botoff') return act('offcancel')
+        if (ui.screen === 'status') return toBot()
         if (ui.screen === 'session') return toList(ui.session?.id)
         if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
         // Level 1: double tap goes up to the bot list, or to what the banner points at (another

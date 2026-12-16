@@ -1,0 +1,66 @@
+{
+  "name": "scinco-link",
+  "displayName": "Scinco Link",
+  "description": "Scinco: your IDE, beyond the screen. Lets your smart glasses see this editor: problems, open files, tasks, notifications.",
+  "version": "0.1.1",
+  "publisher": "scinco",
+  "license": "SEE LICENSE IN README.md",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "scinco.connect",
+        "title": "Scinco: Connect to bridge (pairing code)"
+      },
+      {
+        "command": "scinco.disconnect",
+        "title": "Scinco: Disconnect"
+      },
+      {
+        "command": "scinco.status",
+        "title": "Scinco: Show connection status"
+      }
+    ],
+    "configuration": {
+      "title": "Scinco",
+      "properties": {
+        "scinco.bridgeUrl": {
+          "type": "string",
+          "default": "",
+          "description": "The Scinco bridge URL (e.g. http://127.0.0.1:8787)."
+        },
+        "scinco.editorName": {
+          "type": "string",
+          "default": "",
+          "description": "Name shown on the glasses (default: workspace name)."
+        },
+        "scinco.runTerminalWithoutAsking": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run terminal commands from the glasses without a confirmation in the editor."
+        }
+      }
+    }
+  },
+  "keywords": [
+    "scinco",
+    "glasses",
+    "even realities",
+    "g2",
+    "remote"
+  ],
+  "scripts": {
+    "package": "npx @vscode/vsce package --allow-missing-repository --skip-license -o scinco-link-$npm_package_version.vsix",
+    "e2e": "node e2e/run.mjs",
+    "e2e:codium": "node e2e/run.mjs --codium"
+  }
+}

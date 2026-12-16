@@ -2,7 +2,7 @@
 // Level 1 with its own name and model, "봇 끄기" on the second tap, banners that name the bot.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bannerText, botItems, buttons, render, type Ui } from '../src/screens.ts'
+import { bannerText, botItems, buttons, choiceText, render, type Ui } from '../src/screens.ts'
 import { botScreens, orchScreens } from '../src/fixtures.ts'
 
 const s = botScreens
@@ -11,6 +11,7 @@ const foot = (u: Ui) => render(u).boxes[1].text
 const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('bot')).map((b) => b.text)
 const labels = (u: Ui) => buttons(u).map((b) => b.label)
 const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const texts = (u: Ui) => render(u).boxes.map((b) => b.text).join('\n')
 
 test('bot list: every bot with its state, live sessions, purpose and last words; + 새 봇 last', () => {
   const u = s['bots-1-list']
@@ -41,7 +42,7 @@ test('+ 새 봇: name heard -> purpose -> confirm shows both -> 봇 만들기', 
   assert.match(box(c, 'box'), /^이름: 문서 정리\n할 일: README 와 docs/)
 })
 
-test('another bot\'s Level 1: its name, its model with the version, its sessions; 봇 끄기 needs a second tap', () => {
+test('another bot\'s Level 1: its name, its model with the version, its sessions; 봇 끄기 asks first', () => {
   const r = s['bots-8-research']
   assert.match(head(r), /^● Research  답변 필요/)
   assert.deepEqual(labels(r).slice(0, 4), ['최신순', '인용 많은 순', '그만', '기타 · 말로 답하기'])
@@ -49,11 +50,12 @@ test('another bot\'s Level 1: its name, its model with the version, its sessions
   assert.match(head(list), /^◁ Research  세션 1/)
   assert.match(foot(list), /●● Research/)
   const off = s['bots-11-botoff']
-  assert.match(head(off), /^■ Research  완료 +Sonnet 5\.5$/, 'the current model with its version in the header')
-  assert.deepEqual(labels(off), ['말하기', '세션 1 ○', '전체 보기', '모델·노력', '한 번 더 누름', '봇 삭제'])
-  assert.match(foot(off), /한 번 더/)
-  assert.ok(!labels({ ...off, armed: false, bot: { id: 'glass', name: 'Glass', default: true } }).includes('봇 끄기'), 'Glass cannot be turned off')
-  assert.ok(labels({ ...off, armed: false }).includes('봇 끄기'))
+  assert.match(head(off), /^● Research  확인 필요/)
+  assert.deepEqual(buttons(off).map(choiceText), ['1 취소 (추천)', '2 봇 끄기'])
+  assert.match(texts(off).replace(/\n/g, ' '), /같은 이름으로 만들면 돌아와요/)
+  const res = { ...off, screen: 'result' as const, focus: 0 }
+  assert.match(head(res), /^■ Research  완료 +Sonnet 5\.5$/, 'the current model with its version in the header')
+  assert.deepEqual(labels(res), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '대화 넘겨보기', '모델·노력', '봇 삭제'])
   assert.match(head(s['bots-12-model']), /모델·노력 +Sonnet 5\.5 · high$/)
   assert.deepEqual(labels(s['bots-12-model']).slice(0, 4), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5'])
   assert.match(head(s['bots-7-made']), /^■ 문서 정리  완료 +Opus 5\.5$/)

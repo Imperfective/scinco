@@ -13,20 +13,20 @@ const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('card')
 const labels = (u: Ui) => buttons(u).map((b) => b.label)
 const left = (u: Ui) => render(u).boxes.find((b) => b.name === 'left')?.text ?? ''
 
-test('level 1: Glass\'s latest reply, 말하기 / 세션 N ● / 세션 보기 / 전체 보기 / 모델·노력', () => {
+test('level 1 (0.7.3 bot screen): Glass\'s latest reply, 직접 말하기 / 작업 현황 정리 / 전체 보기 / 봇 끄기, then the rest', () => {
   const u = s['lv1-bot']
   assert.match(head(u), /^■ Glass  완료/)
   assert.match(left(u), /결제 모듈 세션/)
   assert.equal(sessionsLabel(u), '세션 2 ●', 'two live, one needs an answer')
-  assert.deepEqual(labels(u), ['말하기', '세션 2 ●', '세션 보기', '전체 보기', '모델·노력'])
+  assert.deepEqual(labels(u), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '대화 넘겨보기', '세션 보기', '모델·노력'])
   assert.equal(relatedSession(u)?.id, 'w1', 'the reply names ctx_7f3a91c2d0e4')
   assert.match(foot(u), /●● 봇 목록/, '0.7.0: the bot list is one double tap up')
   const ask = s['lv1-ask']
   assert.deepEqual(labels(ask), ['3번', '5번', '없음', '기타 · 말로 답하기', '전체 보기', '세션 2 ●', '세션 보기'])
-  assert.deepEqual(labels(s['lv1-working']), ['말하기', '세션 2 ●', '세션 보기', '작업 멈추기', '전체 보기'])
+  assert.deepEqual(labels(s['lv1-working']), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '작업 멈추기', '대화 넘겨보기', '세션 보기'])
   const empty = s['lv1-empty']
-  assert.deepEqual(labels(empty), ['말하기', '세션 0', '모델·노력'])
-  assert.match(left(empty), /Glass 와 이야기하는 곳이에요/)
+  assert.deepEqual(labels(empty), ['직접 말하기', '작업 현황 정리', '전체 보기', '봇 끄기', '모델·노력'])
+  assert.match(left(empty), /Glass 에게 직접 말하세요/)
 })
 
 test('level 2: + 새 세션, live first, then past, then 지난 세션 모두 닫기 (second tap)', () => {

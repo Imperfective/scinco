@@ -34,5 +34,13 @@ assert.equal((await call('/b/zzzz-zzzz-zzzz/bots')).status, 404)
 globalThis.fetch = async (u, init) => String(u).startsWith('https://access.test') ? new Response('', { status: 403 }) : realFetch(String(u).replace('https://fake-bridge.trycloudflare.com', `http://127.0.0.1:${port}`), init)
 env.ACCESS_CHECK_URL = 'https://access.test/check'
 assert.equal((await call('/b/abcd-efgh-jkmn/bots')).status, 403)
+// Rate limit: the 21st registration from one IP within a minute is refused.
+delete env.ACCESS_CHECK_URL
+let last
+for (let i = 0; i < 21; i++) last = await call('/register', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.50' }, body: JSON.stringify({ id: 'abcd-efgh-jkmn', url: 'https://fake-bridge.trycloudflare.com', secret: 's'.repeat(43), key: 'k'.repeat(32) }) })
+assert.equal(last.status, 429)
+// With a binding, its answer decides.
+env.LIMIT_FORWARD = { limit: async () => ({ success: false }) }
+assert.equal((await call('/b/abcd-efgh-jkmn/bots', { headers: { 'cf-connecting-ip': '203.0.113.51' } })).status, 429)
 bridge.close()
 console.log('relay ok')

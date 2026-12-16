@@ -1,12 +1,13 @@
 # Contributing
 
-Thanks for helping! Scinco is free and open source. Issues, ideas and pull requests are welcome.
+Thanks for helping! Scinco is free and open source. Issues, ideas and pull requests are welcome, in Korean or English.
+Please follow our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 
 - **Bugs**: open an issue with what you did, what you expected, what happened, and `scinco status` / `scinco logs`
   output (remove anything private: PC address, codes, tokens are never needed).
-- **Security problems**: please use private reporting, see [SECURITY.md](SECURITY.md).
+- **Security problems**: never in a public issue: email security@scinco.dev or use private reporting, see [SECURITY.md](SECURITY.md).
 - **Bigger changes** (a new integration, a new screen): open an issue first so we can agree on the shape.
 
 ## Development
@@ -31,4 +32,10 @@ Run the bridge against a fake backend without Orca: `cd bridge && BRIDGE_TOKEN=d
 - Glasses screens are 576x288 with a firmware font: check text fits in both Korean and English.
 - Never commit tokens, PC addresses, personal paths or logs.
 
-By contributing you agree that your contribution is licensed under the repository's license.
+## License of contributions
+
+By contributing you agree that your contribution is licensed under the repository's license ([LICENSE](LICENSE)),
+and you confirm you have the right to submit it (your own work, or code under a compatible license that you name in
+the pull request). Please sign off your commits (`git commit -s`, [Developer Certificate of Origin](https://developercertificate.org)).
+
+The names "Scinco" and the 신코 mascot are not part of the code license; forks should use their own name and logo.

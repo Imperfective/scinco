@@ -30,6 +30,13 @@
   #nav { padding: 6px 14px; border-bottom: 1px solid #243024; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   #nav button { padding: 5px 10px; font-size: 13px; }
   #nav .here { background: #3a3f3a; }
+  #botbar { padding: 6px 14px; border-bottom: 1px solid #243024; display: flex; gap: 6px; flex-wrap: wrap; }
+  #botbar button { padding: 7px 12px; font-size: 14px; }
+  #botbar button.kill { background: #7a3030; }
+  #botpanel { margin: 8px 14px; padding: 10px; border: 1px solid #243024; border-radius: 10px; background: #0b0f0b; white-space: pre-wrap; }
+  #botpanel.confirm { border-color: #6a5a2b; }
+  #botpanel b { display: block; margin-bottom: 6px; }
+  #botpanel button { margin: 8px 8px 0 0; }
   #nav .sep { color: #567; }
   .view { flex: 1; overflow-y: auto; padding: 12px 14px; }
   .card { display: block; width: 100%; text-align: left; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; background: #121612; color: inherit; }
@@ -73,25 +80,45 @@
   .wacts { display: flex; gap: 8px; }
   .wacts button { flex: 1; }
   .wacts button:focus { outline: 3px solid #7fe07f; outline-offset: 2px; }
+  /* Scinco integrations: agent / folder picker, editors */
+  #where, #editor { padding: 8px 14px; border-bottom: 1px solid #243024; font-size: 14px; }
+  #where .wh, #editor .wh { color: #8a9; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+  #where .wh span, #editor .wh span { flex: 1; }
+  #where .path { color: #ffd27f; font-size: 13px; word-break: break-all; margin: 2px 0 6px; }
+  #where .pick button, #editor .pick button { margin: 4px 4px 0 0; padding: 6px 10px; font-size: 13px; }
+  #where .pick button.go { background: #3a9a4f; }
+  #editor .info div { margin: 1px 0; }
+  #editor .items button { display: block; width: 100%; text-align: left; margin: 4px 0 0; padding: 6px 10px; font-size: 13px; background: #1b231b; }
+  #editor .items small { display: block; color: #8a9; }
+  #editor .note { color: #8f8; margin-top: 6px; }
+  #editor form { padding: 6px 0 0; border: 0; }
+  #nbwhere { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+  #nbwhere small { flex: 1; color: #9ab; }
+  #nbwhere button { padding: 5px 10px; font-size: 13px; }
 </style>
 <header><b id="botname">Glass</b><small id="status">…</small><button class="alt" id="setbtn" hidden>모델·노력</button><button class="alt" id="pair" hidden>새 기기 연결 코드</button><button class="alt" id="devbtn" hidden>연결된 기기</button><button class="alt" id="stop" hidden>중단</button></header>
 <div id="devices" hidden></div>
 <div id="botdel" hidden></div>
 <div id="nav" hidden></div>
+<div id="botbar" hidden><button id="bb-talk">직접 말하기</button><button class="alt" id="bb-status">작업 현황 정리</button><button class="alt" id="bb-all">전체 보기</button><button class="kill" id="bb-off">봇 끄기</button></div>
+<div id="botpanel" hidden></div>
 <div id="settings" hidden></div>
+<div id="where" hidden></div>
+<div id="editor" hidden></div>
 <div id="log" class="view"></div>
 <div id="sessions" class="view" hidden></div>
-<div id="bots" class="view" hidden><div id="blist"></div>
+<div id="bots" class="view" hidden><div id="blist"></div><div id="edlist"></div>
   <div id="newbot"><b>+ 새 봇</b> <small>자기 폴더·규칙으로 따로 도는 채팅. Glass 의 규칙을 복사해 이름과 할 일을 넣어요.</small>
     <input id="nbname" maxlength="24" placeholder="이름 (예: 리서치)" />
     <textarea id="nbpurpose" rows="2" placeholder="할 일 (예: 논문을 찾아 3줄로 요약)"></textarea>
+    <div id="nbwhere" hidden><small id="nbwl">Orca 봇 (기본)</small><button type="button" class="alt" id="nbwb">에이전트·폴더</button></div>
     <button id="nbmake">+ 새 봇 만들기</button>
   </div>
 </div>
 <div id="banners"></div>
 <div id="session" class="view" hidden><div id="stitle"></div><div id="stext"></div></div>
 <div id="msg"></div>
-<form id="f" hidden><textarea id="text" placeholder="Glass 에게 요청…"></textarea><button id="send">보내기</button><button type="button" class="alt" id="newsess" hidden title="이 일로 Glass 가 새 워커 세션을 시작합니다">새 세션</button><button type="button" id="direct" hidden>직접 지시</button><button type="button" class="alt" id="askglass" hidden>Glass에게 묻기</button></form>
+<form id="f" hidden><textarea id="text" placeholder="Glass 에게 요청…"></textarea><button id="send">보내기</button><button type="button" class="alt" id="newsess" hidden title="이 일로 Glass 가 새 워커 세션을 시작합니다">새 세션</button><button type="button" class="alt" id="wherebtn" hidden title="어떤 에이전트로, 어느 폴더에서 시작할지">어디서?</button><button type="button" id="direct" hidden>직접 지시</button><button type="button" class="alt" id="askglass" hidden>Glass에게 묻기</button></form>
 <script>
 // Same API as the glasses plugin (see bridge/src/server.ts). The token stays in localStorage.
 // 0.7.1: this part is served only with a valid token (GET /chat/app); /chat itself is a lock screen.
@@ -110,7 +137,11 @@ const wantBot = hashParams.get('bot')
 const wantView = hashParams.get('view')
 // #view=devices opens "연결된 기기"; #delete=<bot> opens that bot's delete warning (still two taps).
 const wantDelete = hashParams.get('delete')
-if (wantBot || wantView || wantDelete) history.replaceState(null, '', location.pathname)
+// Scinco integrations: #where=session|bot[&agent=<id>][&path=<dir>] opens the agent / folder picker,
+// #editor=<id>[&ed=problems|files|tasks] an attached editor's panel.
+const wantWhere = hashParams.get('where')
+const wantEditor = hashParams.get('editor')
+if (wantBot || wantView || wantDelete || wantWhere || wantEditor) history.replaceState(null, '', location.pathname)
 let token = localStorage.getItem('glass_token') || ''
 let current = null
 /** The open question (typed text answers it) and the turn to follow after the current one ends. */
@@ -372,10 +403,15 @@ function render() {
   if (level === 'session' && !s) level = 'sessions'
   const group = isGroup()
   if (group && level === 'bot') level = 'sessions'
+  $('botbar').hidden = level !== 'bot' || group
+  if (level !== 'bot' || group) closePanel()
+  $('bb-all').textContent = '전체 보기 · ' + sessionsLabel()
   $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
   // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
   $('f').hidden = level === 'bots' || (group && level !== 'session')
   $('send').hidden = level !== 'bot'; $('newsess').hidden = level !== 'sessions' || group
+  $('wherebtn').hidden = level !== 'sessions' || group || !(agentsCache && agentsCache.length)
+  $('newsess').textContent = sessWhere && sessWhere.agent !== 'orca' ? '새 세션 · ' + sessWhere.label + ' · ' + baseName(sessWhere.cwd) : '새 세션'
   $('direct').hidden = level !== 'session' || !(s && s.dispatchId); $('askglass').hidden = level !== 'session' || group
   $('setbtn').hidden = group
   $('askglass').textContent = botLabel + '에게 묻기'; $('botname').textContent = level === 'bots' ? 'Orca Glass' : botLabel
@@ -498,7 +534,7 @@ function renderBots() {
     const c = document.createElement('button'); c.className = 'card' + (b.id === bot ? ' here' : '')
     const t = document.createElement('div'); t.className = 't'
     const n = document.createElement('b'); n.textContent = (b.group ? '◇' : BI[b.state]) + ' ' + b.name
-    const st = document.createElement('small'); st.textContent = b.group ? groupState(b) : BL[b.state] + (b.live ? ' · 세션 ' + b.live : '')
+    const st = document.createElement('small'); st.textContent = b.group ? groupState(b) : BL[b.state] + (b.live ? ' · 세션 ' + b.live : '') + (b.agent ? ' · ' + agentName(b.agent) : '')
     t.append(n, st)
     const p = document.createElement('div'); p.className = 'p'; p.textContent = b.purpose || ' '
     const l = document.createElement('div'); l.className = 's'; l.textContent = b.last ? '› ' + b.last : '아직 말이 없어요'
@@ -523,6 +559,9 @@ function renderBots() {
     box.appendChild(row)
   }
   $('newbot').hidden = !canCreate
+  renderEditorsList()
+  $('nbwhere').hidden = !(agentsCache && agentsCache.length)
+  $('nbwl').textContent = botWhere ? botWhere.label + ' · ' + baseName(botWhere.cwd) : 'Orca 봇 (기본)'
   $('nbmake').textContent = makeArmed ? '한 번 더 눌러 만들기' : '+ 새 봇 만들기'
 }
 // "봇 삭제" (0.7.1): a warning first (취소 focused), then 삭제, then one more tap. Anything else cancels.
@@ -566,6 +605,7 @@ async function loadBots() {
     const r = await api('GET', '/bots')
     deviceNotice(r)
     bots = r.bots; canCreate = r.canCreate
+    loadAgents(); loadEditors()
     // Another bot starts asking or says something on its own: a banner that names it, with 가기.
     const prev = botsSeen
     botsSeen = new Map(bots.map((b) => [b.id, { state: b.state, notice: b.notice && b.notice.turnId }]))
@@ -590,8 +630,42 @@ function banner(b, what) {
   el.append(t, go2, x); box.appendChild(el)
   setTimeout(() => el.remove(), 60000)
 }
+// 0.7.3 bot screen: 직접 말하기 / 작업 현황 정리 / 전체 보기 / 봇 끄기 (a "확인 필요" confirm first).
+function closePanel() { const p = $('botpanel'); p.hidden = true; p.className = ''; p.replaceChildren() }
+function panel(title, body, cls) {
+  const p = $('botpanel'); p.replaceChildren(); p.className = cls || ''; p.hidden = false
+  const b = document.createElement('b'); b.textContent = title; const d = document.createElement('div'); d.textContent = body
+  p.append(b, d); return p
+}
+$('bb-talk').onclick = () => { closePanel(); $('text').focus() }
+$('bb-all').onclick = () => go('sessions')
+$('bb-status').onclick = async () => {
+  panel(botLabel + ' 작업 현황', '정리하는 중…')
+  try { const r = await api('GET', '/bots/status?bot=' + encodeURIComponent(bot)); panel(botLabel + ' 작업 현황', r.lines.join('\n')) }
+  catch (e) { if (e.message !== '401') panel(botLabel + ' 작업 현황', '정리하지 못했어요: ' + e.message) }
+}
+$('bb-off').onclick = () => {
+  const b = bots.find((x) => x.id === bot) || {}
+  const n = live().filter((s) => s.canStop !== false).length
+  const p = panel('확인 필요: ' + botLabel + ' 를 끌까요?', '지금 하던 답' + (n ? '과 작업 중인 세션 ' + n + '개' : '') + '를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. '
+    + (b.default ? botLabel + ' 는 목록에 남고 다음 말에 다시 일해요.' : '목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), 'confirm')
+  const no = document.createElement('button'); no.className = 'rec'; no.textContent = '1 취소 (추천)'; no.onclick = closePanel
+  const yes = document.createElement('button'); yes.className = 'alt'; yes.textContent = '2 봇 끄기'
+  yes.onclick = async () => {
+    yes.disabled = true
+    try {
+      const r = await api('POST', '/bots/off', { id: bot })
+      closePanel()
+      msg(botLabel + ' 봇을 껐어요' + (r.stopped ? ' · 세션 ' + r.stopped + '개 멈춤' : '') + ' (폴더·대화는 남아요)' + (r.warning ? ' · 경고: ' + r.warning : ''))
+      await loadBots()
+      if (!r.kept) { setBot(bots.find((x) => x.default) || bots[0]); showBots() } else loadSessions()
+    } catch (e) { yes.disabled = false; if (e.message !== '401') msg('봇 끄기 실패: ' + e.message) }
+  }
+  p.append(no, yes)
+}
 function setBot(b) {
   gen++
+  closePanel()
   bot = b.id; botLabel = b.name; localStorage.setItem('glass_bot', b.id)
   current = null; pendingAsk = null; nextTurn = null; knownTurns = null; lastSessions = []
   $('stop').hidden = true; log.replaceChildren(); settingsOpen = false; $('settings').hidden = true
@@ -623,8 +697,8 @@ $('nbmake').onclick = async () => {
   if (!makeArmed) { makeArmed = true; return render() }
   makeArmed = false; $('nbmake').disabled = true; msg(name + ' 봇을 만드는 중…')
   try {
-    const r = await api('POST', '/bots', { name, purpose })
-    $('nbname').value = ''; $('nbpurpose').value = ''
+    const r = await api('POST', '/bots', { name, purpose, ...(botWhere ? { agent: botWhere.agent, folder: botWhere.cwd } : {}) })
+    $('nbname').value = ''; $('nbpurpose').value = ''; botWhere = null
     await loadBots()
     msg(r.bot.name + ' 봇을 만들었어요')
     await openBot(r.bot.id, { fresh: true, turnId: r.turnId, prompt: '새 봇: ' + r.bot.name + ' · ' + r.bot.purpose })
@@ -633,7 +707,16 @@ $('nbmake').onclick = async () => {
 }
 setInterval(loadBots, 10000)
 setInterval(loadSessions, 10000)
-$('newsess').onclick = () => { const t = $('text').value.trim(); if (!t) return $('text').focus(); newSession(t) }
+$('newsess').onclick = () => {
+  const t = $('text').value.trim()
+  // Agents on this PC: choose where first (the bot's own worker stays one tap away).
+  if (!sessWhere && agentsCache && agentsCache.length) return openWhere('session')
+  if (!t) return $('text').focus()
+  if (sessWhere && sessWhere.agent !== 'orca') return startAgentSession(t)
+  newSession(t)
+}
+$('wherebtn').onclick = () => openWhere('session')
+$('nbwb').onclick = () => openWhere('bot')
 $('direct').onclick = () => { const t = $('text').value.trim(); if (!t) return $('text').focus(); sessionSend(t, 'direct') }
 $('askglass').onclick = () => { const t = $('text').value.trim(); if (!t) return $('text').focus(); sessionSend(t, 'ask') }
 // Model / effort of Glass (applied from its next reply).
@@ -687,6 +770,163 @@ async function pollNotices() {
 }
 setInterval(pollNotices, 10000)
 
+// ── Scinco integrations: "+ 새 세션" / "+ 새 봇" on an agent in a folder; attached editors ──
+// Same flow as the glasses' 'where' and 'editor' screens (plugin/src/screens.ts).
+let agentsCache = null
+let allAgents = []
+let sessWhere = null
+let botWhere = null
+let where = null
+const baseName = (p) => (p || '').split('/').filter(Boolean).pop() || p
+const agentName = (id) => ((allAgents.find((a) => a.id === id) || {}).label || id)
+async function loadAgents() {
+  if (agentsCache) return agentsCache
+  try { allAgents = (await api('GET', '/agents')).agents; agentsCache = allAgents.filter((a) => a.installed) } catch (e) { agentsCache = [] }
+  render()
+  return agentsCache
+}
+const myAgent = () => (bots.find((b) => b.id === bot) || {}).agent
+async function openWhere(kind) {
+  await loadAgents()
+  where = { for: kind, agent: null, path: null, data: null }
+  renderWhere()
+}
+function closeWhere() { where = null; renderWhere(); render() }
+function pickBtn(label, fn, cls) { const b = document.createElement('button'); b.textContent = label; b.className = cls || 'alt'; b.onclick = fn; return b }
+async function renderWhere() {
+  const box = $('where'); box.hidden = !where; box.replaceChildren()
+  if (!where) return
+  const w = where
+  const head = document.createElement('div'); head.className = 'wh'
+  const t = document.createElement('span'); t.textContent = (w.for === 'bot' ? '새 봇' : '새 세션') + ' · ' + (w.agent ? agentName(w.agent) + ' · 폴더' : '에이전트')
+  head.append(t, pickBtn('닫기', closeWhere)); box.appendChild(head)
+  const row = document.createElement('div'); row.className = 'pick'; box.appendChild(row)
+  if (!w.agent) {
+    if (w.for === 'session' && !myAgent()) row.appendChild(pickBtn(botLabel + ' 워커 (Orca)', () => { sessWhere = { agent: 'orca' }; closeWhere(); msg('새 세션: ' + botLabel + ' 가 워커를 시작해요') }))
+    if (w.for === 'bot') row.appendChild(pickBtn('Orca 봇 (기본)', () => { botWhere = null; closeWhere() }))
+    for (const a of agentsCache || []) row.appendChild(pickBtn(a.label, () => { w.agent = a.id; folders(null) }, a.id === myAgent() ? 'go' : 'alt'))
+    const missing = allAgents.filter((a) => !a.installed).map((a) => a.label)
+    if (missing.length) { const n = document.createElement('small'); n.textContent = '설치 안 됨: ' + missing.join(', '); box.appendChild(n) }
+    return
+  }
+  const d = w.data
+  if (!d) { row.textContent = '불러오는 중…'; return }
+  const path = document.createElement('div'); path.className = 'path'; path.textContent = d.path || (d.recent.length ? '최근 폴더' : '폴더를 찾아보세요'); box.insertBefore(path, row)
+  const choose = (cwd) => {
+    const c = { agent: w.agent, label: agentName(w.agent), cwd }
+    if (w.for === 'bot') botWhere = c; else sessWhere = c
+    closeWhere()
+    msg(w.for === 'bot' ? '새 봇: ' + c.label + ' · ' + cwd : '새 세션: ' + c.label + ' · ' + cwd + ' — 할 일을 쓰고 "새 세션"')
+    if (w.for === 'bot') render()
+  }
+  if (d.path === null) {
+    for (const r of d.recent) row.appendChild(pickBtn(baseName(r.path), () => choose(r.path)))
+    for (const r of d.roots) row.appendChild(pickBtn(d.roots.length > 1 ? '찾아보기: ' + baseName(r) : '찾아보기…', () => folders(r)))
+  } else {
+    row.appendChild(pickBtn('여기서 시작', () => choose(d.path), 'go'))
+    row.appendChild(pickBtn(d.parent ? '.. 위 폴더' : '.. 최근 폴더', () => folders(d.parent || null)))
+    for (const x of d.dirs) row.appendChild(pickBtn(x.name + '/', () => folders(x.path)))
+  }
+}
+async function folders(path) {
+  if (!where) return
+  where.data = null; renderWhere()
+  try { where.data = await api('GET', '/folders' + (path ? '?path=' + encodeURIComponent(path) : '')) } catch (e) { if (e.message !== '401') msg('폴더를 못 열었어요: ' + e.message); where.data = { path: null, parent: null, dirs: [], recent: [], roots: [] } }
+  renderWhere()
+}
+async function startAgentSession(text) {
+  const c = sessWhere
+  try {
+    const r = await api('POST', '/sessions/start', { agent: c.agent, cwd: c.cwd, text })
+    $('text').value = ''; sessWhere = null
+    msg(c.label + ' 로 ' + baseName(c.cwd) + ' 에서 새 세션을 시작했어요')
+    await loadSessions(); go('session', r.id)
+  } catch (e) { if (e.message !== '401') msg('새 세션 실패: ' + e.message) }
+}
+// Editors (Scinco Link extension): a card per editor on the bot list, its panel at the top.
+let editors = []
+let edOpen = null
+let edView = null
+async function loadEditors() {
+  try { editors = (await api('GET', '/editors')).editors } catch (e) { editors = [] }
+  if (level === 'bots') renderEditorsList()
+  if (edOpen) renderEditor()
+}
+function renderEditorsList() {
+  const box = $('edlist'); box.replaceChildren()
+  if (!editors.length) return
+  const h = document.createElement('p'); h.textContent = '에디터'; h.style.color = '#8a9'; box.appendChild(h)
+  for (const e of editors) {
+    const c = document.createElement('button'); c.className = 'card'
+    const t = document.createElement('div'); t.className = 't'
+    const n = document.createElement('b'); n.textContent = '▣ ' + e.name
+    const st = document.createElement('small'); st.textContent = e.app + (e.connected ? '' : ' · 끊김') + (e.diagnostics ? ' · 오류 ' + e.diagnostics.errors + ' · 경고 ' + e.diagnostics.warnings : '')
+    t.append(n, st)
+    const l = document.createElement('div'); l.className = 's'; l.textContent = e.activeFile ? '› ' + baseName(e.activeFile) : (e.workspace || []).join(', ')
+    c.append(t, l); c.onclick = () => { edOpen = e.id; edView = { mode: 'menu' }; renderEditor() }
+    box.appendChild(c)
+  }
+}
+async function edCmd(action, args) {
+  const r = await api('POST', '/editors/command', { editor: edOpen, action, args: args || {} })
+  if (!r.ok) throw new Error(r.error || '에디터가 거절했어요')
+  return r.result
+}
+async function edList(mode) {
+  edView = { mode, items: null }; renderEditor()
+  try {
+    if (mode === 'problems') edView.items = ((await edCmd('diagnostics')).items || []).map((d) => ({ label: (d.severity === 'error' ? '✕ ' : '! ') + baseName(d.path) + ':' + d.line, detail: d.message, action: 'open', args: { path: d.path, line: d.line } }))
+    if (mode === 'files') edView.items = ((await edCmd('files')).files || []).map((f) => ({ label: (f.active ? '● ' : '') + baseName(f.path), detail: f.path, action: 'open', args: { path: f.path } }))
+    if (mode === 'tasks') edView.items = ((await edCmd('tasks')).tasks || []).map((t) => ({ label: t, action: 'task', args: { name: t } }))
+  } catch (e) { edView.items = []; edView.note = e.message }
+  renderEditor()
+}
+function renderEditor() {
+  const box = $('editor'); const e = editors.find((x) => x.id === edOpen)
+  box.hidden = !e; box.replaceChildren()
+  if (!e) return
+  const head = document.createElement('div'); head.className = 'wh'
+  const t = document.createElement('span'); t.textContent = '▣ ' + e.name + ' · ' + e.app + (e.connected ? '' : ' · 끊김')
+  head.append(t, pickBtn('닫기', () => { edOpen = null; renderEditor() })); box.appendChild(head)
+  const info = document.createElement('div'); info.className = 'info'
+  for (const line of ['폴더 ' + ((e.workspace || []).map(baseName).join(', ') || '-'), '파일 ' + (e.activeFile ? baseName(e.activeFile) : '-'), e.diagnostics ? '오류 ' + e.diagnostics.errors + ' · 경고 ' + e.diagnostics.warnings : '문제 정보 없음']) {
+    const d = document.createElement('div'); d.textContent = line; info.appendChild(d)
+  }
+  box.appendChild(info)
+  const row = document.createElement('div'); row.className = 'pick'
+  const n = e.diagnostics ? e.diagnostics.errors + e.diagnostics.warnings : null
+  row.append(pickBtn(n === null ? '문제 보기' : '문제 ' + n, () => edList('problems'), edView.mode === 'problems' ? 'go' : 'alt'),
+    pickBtn('열린 파일', () => edList('files'), edView.mode === 'files' ? 'go' : 'alt'),
+    pickBtn('작업 실행', () => edList('tasks'), edView.mode === 'tasks' ? 'go' : 'alt'))
+  box.appendChild(row)
+  if (edView.mode !== 'menu') {
+    const items = document.createElement('div'); items.className = 'items'
+    if (!edView.items) items.textContent = '불러오는 중…'
+    else if (!edView.items.length) items.textContent = '없어요'
+    for (const it of edView.items || []) {
+      const b = document.createElement('button'); b.textContent = it.label
+      if (it.detail) { const sm = document.createElement('small'); sm.textContent = it.detail; b.appendChild(sm) }
+      b.onclick = async () => {
+        try { await edCmd(it.action, it.args); edView.note = (it.action === 'open' ? '열었어요: ' : '시작했어요: ') + it.label.replace(/^[✕!●]\s*/, '') } catch (err) { edView.note = err.message }
+        renderEditor()
+      }
+      items.appendChild(b)
+    }
+    box.appendChild(items)
+  }
+  const f = document.createElement('form')
+  const inp = document.createElement('input'); inp.placeholder = '에디터에 띄울 알림'; inp.id = 'ednote'
+  const sb = document.createElement('button'); sb.textContent = '알림 보내기'
+  f.append(inp, sb)
+  f.onsubmit = async (ev) => {
+    ev.preventDefault(); const text = inp.value.trim(); if (!text) return
+    try { await edCmd('notify', { text }); edView.note = '알림을 띄웠어요: ' + text } catch (err) { edView.note = err.message }
+    renderEditor()
+  }
+  box.appendChild(f)
+  if (edView.note) { const nn = document.createElement('div'); nn.className = 'note'; nn.textContent = edView.note; box.appendChild(nn) }
+}
+
 async function start() {
   if (!token) return showLogin()
   try {
@@ -705,6 +945,16 @@ async function start() {
       if (wantView === 'devices') { devOpen = true; renderDevices() }
       const del = wantDelete && bots.find((b) => b.id === wantDelete && !b.default)
       if (del) setTimeout(() => openBotDelete(del), 300)
+      if (wantWhere === 'session' || wantWhere === 'bot') {
+        if (wantWhere === 'session') go('sessions'); else showBots()
+        await openWhere(wantWhere)
+        if (hashParams.get('agent')) { where.agent = hashParams.get('agent'); await folders(hashParams.get('path') || null) }
+      }
+      if (wantEditor) {
+        showBots(); await loadEditors()
+        edOpen = wantEditor; edView = { mode: 'menu' }; renderEditor()
+        const m = hashParams.get('ed'); if (m) edList(m)
+      }
       return
     }
     loadSessions()

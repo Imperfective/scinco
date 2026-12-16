@@ -37,7 +37,38 @@ export interface Session {
   kind?: 'new' | 'closeall'
 }
 
-export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices'
+export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff'
+
+/** An agent this PC can run (bridge GET /agents; Scinco integrations). */
+export interface AgentChoice {
+  id: string
+  label: string
+  installed: boolean
+  note?: string
+}
+
+/**
+ * "어디서 시작할까요" (Scinco integrations): which agent, then which project folder, for "+ 새 세션"
+ * (`for: 'session'`) or "+ 새 봇" (`for: 'bot'`, after the purpose). Recent folders first, then browse.
+ */
+export interface Where {
+  for: 'session' | 'bot'
+  step: 'agent' | 'folder'
+  /** null while loading. */
+  agents: AgentChoice[] | null
+  agent?: string
+  /** null: the recent folders; a path: browsing that folder. */
+  path: string | null
+  parent?: string | null
+  dirs: Array<{ name: string; path: string }>
+  recent: Array<{ path: string; agent?: string }>
+  roots: string[]
+  /** Chosen folder (then the voice screens ask for the task). */
+  cwd?: string
+}
+
+/** Short name of a folder path ("/home/me/projects/app" -> "app"). */
+export const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
 
 /** One paired device (bridge GET /devices, 0.7.1). */
 export interface DeviceInfo {
@@ -67,7 +98,7 @@ export interface BotCard {
   updatedAt?: number
   notice?: { turnId: string; at: number }
   /** Bot-list rows that are not bots: "+ 새 봇", "연결된 기기". */
-  kind?: 'new' | 'devices'
+  kind?: 'new' | 'devices' | 'editors'
   /**
    * 0.7.2: a group of sessions no bot started (one per coordinator elsewhere, e.g. "Even2 (Mac)").
    * No conversation: it opens on its sessions; only 직접 지시 and 세션 끄기/닫기 per session.
@@ -75,13 +106,38 @@ export interface BotCard {
   group?: boolean
   /** Groups: finished sessions on its list. */
   past?: number
+  /** Scinco integrations: the agent the bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
+  agent?: string
 }
 
 /**
  * What the voice screens are for: a message to Glass, a new worker session, a question to Glass
  * about one session ("Glass에게 묻기"), or an instruction straight to that session ("직접 지시").
  */
-export type Intent = 'glass' | 'new' | 'tell' | 'direct' | 'botname' | 'botpurpose'
+export type Intent = 'glass' | 'new' | 'tell' | 'direct' | 'botname' | 'botpurpose' | 'notify'
+
+/** A VS Code-family editor registered with the bridge (GET /editors; Scinco Link extension). */
+export interface EditorInfo {
+  id: string
+  name: string
+  app: string
+  workspace: string[]
+  activeFile?: string
+  diagnostics?: { errors: number; warnings: number }
+  connected: boolean
+  lastSeen: number
+}
+
+/** The editor screen: its menu, or one of its lists (problems, open files, tasks). */
+export interface EditorView {
+  id: string
+  mode: 'menu' | 'problems' | 'files' | 'tasks'
+  /** List rows: label + what a tap sends to the editor. */
+  items?: Array<{ label: string; detail?: string; action: 'open' | 'task'; args: Record<string, unknown> }>
+  /** The last result ("열었어요: a.ts:5"). */
+  note?: string
+  loading?: boolean
+}
 
 /** Model / effort of the Glass conversation (bridge GET /agent-settings). */
 export interface AgentSettings {
@@ -91,6 +147,13 @@ export interface AgentSettings {
   efforts: string[]
   /** The current model with its version ("Opus 5.5"; bridge 0.7.0). */
   modelLabel?: string | null
+}
+
+/** "작업 현황 정리" (bridge GET /bots/status, 0.7.3): ≤6 short lines, waiting on the owner first. */
+export interface BotStatus {
+  lines: string[]
+  counts: { answer: number; working: number; done: number }
+  at: number
 }
 
 /** Connection screens (shown while not connected): no token yet, first try, lost and retrying, gave up. */
@@ -152,9 +215,18 @@ export interface Ui {
   intent?: Intent
   /** "연결된 기기" (0.7.1): the paired devices (null while loading). */
   devices?: DeviceInfo[] | null
+  /** "작업 현황 정리" (0.7.3): the bridge's short status of the open bot (null while loading). */
+  status?: BotStatus | null
+  /** "봇 끄기" confirm (0.7.3): live sessions that would be stopped. */
+  offCount?: number
   /** Model picker (Level 1 "모델·노력"): what Glass runs on, and which list is open. */
   settings?: AgentSettings
   pick?: 'model' | 'effort'
+  /** Agent / folder picker for "+ 새 세션" and "+ 새 봇" (screen 'where'). */
+  where?: Where
+  /** Editors attached to the bridge (Scinco Link), and the open editor screen. */
+  editors?: EditorInfo[]
+  editor?: EditorView
   // Voice.
   levels: number[]
   heard: string
@@ -330,6 +402,26 @@ function botNav(ui: Ui): Button[] {
 
 const SETTINGS_BTN: Button = { label: tr('모델·노력'), action: 'settings' }
 
+/** The bot screen's own buttons (0.7.3), always these four first and in this order. */
+export const BOT_BUTTONS: readonly Button[] = [
+  { label: tr('직접 말하기'), action: 'speak' },
+  { label: tr('작업 현황 정리'), action: 'status', short: tr('작업 현황') },
+  { label: tr('전체 보기'), action: 'sessions' },
+  { label: tr('봇 끄기'), action: 'offask' },
+]
+
+/** "세션 보기": the session the bot's latest words are about. */
+function related(ui: Ui): Button[] {
+  return relatedSession(ui) ? [{ label: tr('세션 보기'), action: 'related' }] : []
+}
+
+/** "대화 넘겨보기 1/3": the latest conversation, paged (the full view), when it does not fit. */
+function readMore(ui: Ui): Button[] {
+  const n = fullPages(ui)
+  const said = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
+  return said.trim() ? [{ label: tr('대화 넘겨보기{0}', n > 1 ? tr(' ({0}쪽)', n) : ''), short: n > 1 ? tr('대화 {0}쪽 보기', n) : tr('대화 보기'), action: 'full' }] : []
+}
+
 /** The open entry is a group of other sessions (0.7.2), not a bot. */
 export function isGroup(ui: Pick<Ui, 'bot'>): boolean {
   return !!ui.bot?.group
@@ -367,8 +459,20 @@ export function botItems(ui: Ui): BotCard[] {
   return [
     ...ui.bots,
     ...(ui.canCreate === false ? [] : [{ id: '+newbot', kind: 'new' as const, name: tr('새 봇'), purpose: '', state: 'idle' as const, live: 0, last: tr('이름과 할 일을 말하면 봇을 만들어요') }]),
+    ...(ui.editors?.length ? [{ id: '+editors', kind: 'editors' as const, name: tr('에디터'), purpose: '', state: 'idle' as const, live: 0, last: editorsLine(ui.editors) }] : []),
     { id: '+devices', kind: 'devices' as const, name: tr('연결된 기기'), purpose: '', state: 'idle' as const, live: 0, last: tr('이 Orca 에 연결된 폰·브라우저, 연결 끊기') },
   ]
+}
+
+function editorsLine(list: EditorInfo[]): string {
+  const on = list.filter((e) => e.connected)
+  const errors = on.reduce((n, e) => n + (e.diagnostics?.errors ?? 0), 0)
+  return `${on.length ? on.map((e) => e.name).join(', ') : tr('연결 끊김')}${errors ? tr(' · 오류 {0}', errors) : ''}`
+}
+
+/** The editor the editor screen shows. */
+export function currentEditor(ui: Ui): EditorInfo | undefined {
+  return ui.editors?.find((e) => e.id === ui.editor?.id) ?? ui.editors?.find((e) => e.connected) ?? ui.editors?.[0]
 }
 
 /** "MM/DD HH:MM" (device list). */
@@ -381,6 +485,11 @@ export function shortTime(t: number): string {
 /** The "봇 삭제" warning (glasses, phone page and /chat say the same). */
 export function deleteWarning(name: string): string {
   return tr('봇 삭제: {0}. 대화, 규칙, 메모 폴더가 모두 지워지고 되돌릴 수 없어요.', name)
+}
+
+/** The open bot runs on an agent (Claude Code, Codex, ACP), not on Orca. */
+export function agentBot(ui: Ui): string | undefined {
+  return ui.bots?.find((b) => b.id === ui.bot?.id)?.agent
 }
 
 export function buttons(ui: Ui): Button[] {
@@ -405,24 +514,37 @@ export function buttons(ui: Ui): Button[] {
           { label: tr('말로 답하기'), action: 'speak' },
         ]
       }
+      // 0.7.3: the bot screen while the bot works: the four bot buttons, then stop and the rest.
       return [
-        { label: tr('말하기'), action: 'speak' },
-        ...botNav(ui),
+        ...BOT_BUTTONS,
         ...(ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
-        { label: tr('전체 보기'), action: 'full' },
+        ...readMore(ui),
+        ...related(ui),
       ]
     }
     case 'result':
+      // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
+      // first), in this order; then the rest further down the column.
       return [
+        ...BOT_BUTTONS,
+        ...readMore(ui),
         ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
-        { label: tr('말하기'), action: 'speak' },
-        ...botNav(ui),
-        ...(ui.done?.text ? [{ label: tr('전체 보기'), action: 'full' }] : []),
+        ...related(ui),
         SETTINGS_BTN,
-        // 0.7.0: a bot made with "+ 새 봇" can be turned off (second tap); Glass cannot.
-        ...(ui.bot && !ui.bot.default && ui.bots.length > 1 ? [{ label: ui.armed ? tr('한 번 더 누름') : tr('봇 끄기'), action: 'botoff', arm: true }] : []),
         // 0.7.1: delete for good (a warning screen first); never Glass.
         ...(ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
+      ]
+    case 'status':
+      return [
+        { label: tr('직접 말하기'), action: 'speak' },
+        { label: tr('전체 보기'), action: 'sessions' },
+        { label: tr('돌아가기'), action: 'back' },
+      ]
+    case 'botoff':
+      // The "확인 필요" pattern: numbered options, the safe one first (focused, recommended).
+      return [
+        { label: tr('취소'), action: 'offcancel', n: 1, rec: true },
+        { label: tr('봇 끄기'), action: 'botoff', n: 2 },
       ]
     case 'botdel':
       // 취소 is first (focused); 삭제 runs only on a second tap.
@@ -445,6 +567,46 @@ export function buttons(ui: Ui): Button[] {
         ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
         ...(s && (!live || s.canStop) ? [{ label: ui.armed ? tr('한 번 더 누름') : live ? tr('세션 끄기') : tr('세션 닫기'), action: 'kill', arm: true }] : []),
         { label: tr('전체 보기'), action: 'full' },
+      ]
+    }
+    case 'editor': {
+      const ed = ui.editor
+      const e = currentEditor(ui)
+      if (!ed || !e) return [{ label: tr('닫기'), action: 'ed:close' }]
+      if (ed.mode !== 'menu') {
+        if (ed.loading) return [{ label: tr('뒤로'), action: 'ed:menu' }]
+        return [...(ed.items ?? []).map((it, i) => ({ label: it.label, action: `ed:item:${i}` })), { label: tr('뒤로'), action: 'ed:menu' }]
+      }
+      const d = e.diagnostics
+      return [
+        { label: d ? tr('문제 {0}', d.errors + d.warnings) : tr('문제 보기'), action: 'ed:problems' },
+        { label: tr('열린 파일'), action: 'ed:files' },
+        { label: tr('작업 실행'), action: 'ed:tasks' },
+        { label: tr('알림 보내기'), action: 'ed:notify' },
+        ...((ui.editors?.length ?? 0) > 1 ? [{ label: tr('다음 에디터'), action: 'ed:next' }] : []),
+      ]
+    }
+    case 'where': {
+      const w = ui.where
+      if (!w || (w.step === 'agent' && !w.agents)) return [{ label: tr('닫기'), action: 'where:close' }]
+      if (w.step === 'agent') {
+        return [
+          // The bot's own way first: Glass starts an Orca worker / the bot is an Orca chat.
+          ...(w.for === 'session' && !agentBot(ui) ? [{ label: tr('{0} 워커', botName(ui)), action: 'where:orca' }] : []),
+          ...(w.for === 'bot' ? [{ label: tr('Orca 봇 (기본)'), short: tr('Orca 봇'), action: 'where:orca' }] : []),
+          ...w.agents!.filter((a) => a.installed).map((a) => ({ label: a.label, action: `where:agent:${a.id}` })),
+        ]
+      }
+      if (w.path === null) {
+        return [
+          ...w.recent.map((r) => ({ label: folderName(r.path), action: `where:pick:${r.path}` })),
+          ...w.roots.map((r, i) => ({ label: w.roots.length > 1 ? tr('찾아보기: {0}', folderName(r)) : tr('찾아보기…'), action: `where:browse:${r}`, ...(i ? {} : {}) })),
+        ]
+      }
+      return [
+        { label: tr('여기서 시작'), action: `where:pick:${w.path}` },
+        ...(w.parent ? [{ label: tr('.. 위 폴더'), action: `where:browse:${w.parent}` }] : [{ label: tr('.. 최근 폴더'), action: 'where:recent' }]),
+        ...w.dirs.map((d) => ({ label: `${d.name}/`, action: `where:browse:${d.path}` })),
       ]
     }
     case 'model': {
@@ -491,9 +653,9 @@ export function buttons(ui: Ui): Button[] {
 }
 
 /** Buttons that need a second tap (dangerous). Any other gesture cancels the armed state. */
-export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botoff', 'botdelete'])
+export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botdelete'])
 
-const newRow = (ui: Ui): Session => ({ id: '+new', kind: 'new', name: tr('새 세션'), state: 'done', summary: tr('할 일을 말하면 {0} 가 워커를 시작해요', botName(ui)) })
+const newRow = (ui: Ui): Session => ({ id: '+new', kind: 'new', name: tr('새 세션'), state: 'done', summary: agentBot(ui) ? tr('에이전트와 폴더를 고르고 할 일을 말해요') : tr('할 일을 말하면 {0} 가 워커를 시작해요', botName(ui)) })
 
 /**
  * Level 2 rows (the sessions of the bot): "+ 새 세션", the live sessions (needs-answer, working;
@@ -773,7 +935,7 @@ export function render(ui: Ui): Page {
       head = header(tr('Orca Glass  봇 {0}{1}', ui.bots.length - groups, groups ? tr(' · 다른 곳 {0}', groups) : ''), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : ''].filter(Boolean).join('  '))
       const at = list[ui.botFocus]
       const pos = list.length > BOT_CARDS ? ` ${ui.botFocus + 1}/${list.length}` : ''
-      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
+      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : at?.kind === 'editors' ? tr('● 에디터 열기  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
       // Keep the card above the cursor in view when there is one (like the session list).
       const top = Math.max(0, Math.min(ui.botFocus - 1, list.length - BOT_CARDS))
       list.slice(top, top + BOT_CARDS).forEach((b, i) => {
@@ -782,6 +944,7 @@ export function render(ui: Ui): Page {
         let lines: string[]
         if (b.kind === 'new') lines = [fit(tr('{0}+ 새 봇', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
         else if (b.kind === 'devices') lines = [fit(tr('{0}⚿ 연결된 기기', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
+        else if (b.kind === 'editors') lines = [fit(tr('{0}▣ 에디터', mark), BOT_CARD_TEXT_W), fit(clean(b.last), BOT_CARD_TEXT_W), '']
         else {
           const right = botCardState(b)
           const here = b.id === ui.bot?.id ? ' ◀' : ''
@@ -885,6 +1048,56 @@ export function render(ui: Ui): Page {
       hint = ui.armed ? tr('● 한 번 더: 연결 끊기   다른 동작: 취소') : tr('▲▼ 이동  ● 연결 끊기  ●● 봇 목록')
       break
     }
+    case 'editor': {
+      // An attached editor (Scinco Link): what it has open, its problems, and a few actions.
+      const e = currentEditor(ui)
+      const ed = ui.editor
+      const title = ed?.mode === 'problems' ? tr('문제') : ed?.mode === 'files' ? tr('열린 파일') : ed?.mode === 'tasks' ? tr('작업') : ''
+      head = header(`◁ ${e ? clean(e.name) : tr('에디터')}${title ? `  ${title}` : ''}`, e ? `${e.app}${e.connected ? '' : tr(' · 끊김')}` : '')
+      const list = buttons(ui)
+      const at = ed?.items?.[ui.focus]
+      const lines = !e ? [tr('연결된 에디터가 없어요')]
+        : ed?.loading ? [tr('불러오는 중…')]
+        : ed && ed.mode !== 'menu' ? [
+            ...(at ? [...wrap(at.label, LEFT_TEXT_W).slice(0, 2), ...(at.detail ? wrap(clean(at.detail), LEFT_TEXT_W).slice(0, 4) : [])] : [ed.items?.length ? '' : tr('없어요')]),
+          ]
+        : [
+            fit(tr('폴더 {0}', e.workspace.map((w) => folderName(w)).join(', ') || '-'), LEFT_TEXT_W),
+            fit(tr('파일 {0}', e.activeFile ? folderName(e.activeFile) : '-'), LEFT_TEXT_W),
+            fit(e.diagnostics ? tr('오류 {0} · 경고 {1}', e.diagnostics.errors, e.diagnostics.warnings) : tr('문제 정보 없음'), LEFT_TEXT_W),
+          ]
+      addLeft([...lines, ...(ed?.note ? ['', ...wrap(ed.note, LEFT_TEXT_W).slice(0, 2)] : [])].slice(0, 7), 38)
+      addButtons()
+      hint = list.length > 1 ? tr('▲▼ 이동  ● 고르기  ●● 뒤로') : tr('●● 뒤로')
+      break
+    }
+    case 'where': {
+      // Scinco integrations: which agent, then which folder ("+ 새 세션" / "+ 새 봇").
+      const w = ui.where
+      const what = w?.for === 'bot' ? tr('새 봇 {0}', clean(ui.newBot?.name ?? '')).trim() : tr('새 세션')
+      const agent = w?.agent ? w.agents?.find((a) => a.id === w.agent)?.label ?? w.agent : ''
+      head = header(`◁ ${w?.for === 'bot' ? tr('봇 목록') : name}  ${what}`, w?.step === 'folder' ? agent : tr('에이전트'))
+      const list = buttons(ui)
+      const at = list[ui.focus]
+      let note: string[]
+      if (!w || (w.step === 'agent' && !w.agents)) note = [tr('불러오는 중…')]
+      else if (w.step === 'agent') {
+        const missing = w.agents!.filter((a) => !a.installed).map((a) => a.label)
+        note = [...wrap(tr('어떤 에이전트로 시작할까요?'), LEFT_TEXT_W), '',
+          ...(missing.length ? wrap(tr('설치 안 됨: {0}', missing.join(', ')), LEFT_TEXT_W).slice(0, 3) : [])]
+      } else if (w.path === null) {
+        note = [...wrap(w.recent.length ? tr('최근 폴더에서 고르거나 찾아보세요.') : tr('프로젝트 폴더를 찾아보세요.'), LEFT_TEXT_W), '',
+          ...(at?.action.startsWith('where:pick:') ? wrap(at.action.slice(11), LEFT_TEXT_W).slice(-3) : [])]
+      } else {
+        note = [...wrap(w.path, LEFT_TEXT_W).slice(-3), '',
+          ...wrap(w.dirs.length ? tr('하위 폴더 {0}개. ● 들어가기', w.dirs.length) : tr('하위 폴더가 없어요'), LEFT_TEXT_W),
+          ...wrap(tr('"여기서 시작"을 누르면 할 일을 말해요'), LEFT_TEXT_W)]
+      }
+      addLeft(note, 38)
+      addButtons()
+      hint = tr('▲▼ 이동  ● 고르기  ●● 뒤로')
+      break
+    }
     case 'model': {
       // Model / effort of the Glass conversation (Level 1 "모델·노력").
       const st = ui.settings
@@ -939,7 +1152,7 @@ export function render(ui: Ui): Page {
       // Level 1 while Glass is idle: its latest answer (or how to start), paged by 전체 보기.
       if (!ui.done) {
         head = header(tr('■ {0}  봇', name), ui.settings ? modelText(ui.settings) : '')
-        addLeft([...wrap(tr('{0} 와 이야기하는 곳이에요. 길게 눌러 말하면 {1} 가 답하고, 필요하면 세션을 띄워요.', bot, bot), LEFT_TEXT_W), '', fit(tr('세션은 오른쪽 "세션" 에서 봐요'), LEFT_TEXT_W)], 38, DIM)
+        addLeft([...wrap(tr('{0} 에게 직접 말하세요. {1} 가 답하거나, 세션을 이어 맡기거나 새로 띄워요.', bot, bot), LEFT_TEXT_W), '', ...wrap(tr('세션은 "전체 보기", 요약은 "작업 현황 정리"'), LEFT_TEXT_W)], 38, DIM)
         addButtons()
         hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
         break
@@ -953,7 +1166,34 @@ export function render(ui: Ui): Page {
       addLeft(resultLines(d, Math.floor((258 - y) / 27)), y)
       hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
       addButtons()
-      if (ui.armed) hint = tr('● 한 번 더: 봇 끄기   다른 동작: 취소')
+      break
+    }
+    case 'status': {
+      // "작업 현황 정리" (0.7.3): the bridge's short status (≤6 lines), waiting-on-the-owner first.
+      const st = ui.status
+      const icon = !st ? '○' : st.counts.answer ? '●' : st.counts.working ? '○' : '■'
+      head = header(tr('{0} {1}  작업 현황', icon, bot), st ? [st.counts.answer ? `● ${st.counts.answer}` : '', st.counts.working ? `○ ${st.counts.working}` : '', st.counts.done ? `■ ${st.counts.done}` : ''].filter(Boolean).join('  ') : '')
+      addLeft(st ? st.lines.slice(0, 6).map((l) => fit(clean(l), LEFT_TEXT_W)) : [tr('정리하는 중…')], 38, st ? BRIGHT : DIM)
+      addButtons()
+      hint = tr('▲▼ 이동  ● 선택  ●● 뒤로  길게: 말하기')
+      break
+    }
+    case 'botoff': {
+      // "봇 끄기" confirm (0.7.3), in the "확인 필요" pattern: question, what happens, 1 / 2.
+      head = tr('● {0}  확인 필요', clean(bot))
+      const n = ui.offCount ?? 0
+      addLeft(wrap(tr('{0} 를 끌까요?', bot), LEFT_TEXT_W).slice(0, 2), 38)
+      boxes.at(-1)!.h = 60
+      add({
+        id: 7, name: 'note', x: LEFT_X, y: 104, w: LEFT_W, h: 150, color: DIM,
+        text: [
+          ...wrap(tr('지금 하던 답{0}를 멈춰요.', n ? tr('과 작업 중인 세션 {0}개', n) : ''), LEFT_TEXT_W),
+          ...wrap(tr('폴더·대화·끝난 세션은 그대로예요.'), LEFT_TEXT_W),
+          ...wrap(ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'), LEFT_TEXT_W),
+        ].slice(0, 5).join('\n'),
+      })
+      addButtons()
+      hint = tr('▲▼ 이동  ● 선택  ●● 취소')
       break
     }
     case 'stop': {
@@ -981,9 +1221,9 @@ export function render(ui: Ui): Page {
       break
     }
     case 'speak': {
-      head = ui.intent === 'new' ? tr('● 새 세션  듣는 중') : ui.intent === 'tell' ? tr('● {0}  {1}에게 묻기', name, bot) : ui.intent === 'direct' ? tr('● {0}  직접 지시 듣는 중', name)
+      head = ui.intent === 'notify' ? tr('● 에디터  알림 듣는 중') : ui.intent === 'new' ? tr('● 새 세션  듣는 중') : ui.intent === 'tell' ? tr('● {0}  {1}에게 묻기', name, bot) : ui.intent === 'direct' ? tr('● {0}  직접 지시 듣는 중', name)
         : ui.intent === 'botname' ? tr('● 새 봇  이름 듣는 중') : ui.intent === 'botpurpose' ? tr('● 새 봇 {0}  할 일 듣는 중', clean(ui.newBot?.name ?? '')) : ui.fresh ? tr('● 새 요청  듣는 중') : tr('● {0}  듣는 중', name)
-      const say = ui.intent === 'new' ? tr('새 세션에서 할 일을 말하세요') : ui.intent === 'tell' ? tr('이 세션에 대해 {0} 에게 물어보세요', bot) : ui.intent === 'direct' ? tr('세션에 바로 보낼 지시를 말하세요')
+      const say = ui.intent === 'notify' ? tr('에디터에 띄울 알림을 말하세요') : ui.intent === 'new' ? tr('새 세션에서 할 일을 말하세요') : ui.intent === 'tell' ? tr('이 세션에 대해 {0} 에게 물어보세요', bot) : ui.intent === 'direct' ? tr('세션에 바로 보낼 지시를 말하세요')
         : ui.intent === 'botname' ? tr('새 봇의 이름을 말하세요 (예: 리서치)') : ui.intent === 'botpurpose' ? tr('이 봇이 할 일을 한 문장으로 말하세요') : ui.fresh ? tr('할 일을 말하세요') : tr('편하게 말하세요')
       addLeft([levelBar(ui.levels), fit(ui.voiceNote ?? say, LEFT_TEXT_W)], 38)
       boxes.at(-1)!.h = 60
@@ -993,9 +1233,12 @@ export function render(ui: Ui): Page {
       break
     }
     case 'heard': {
-      head = ui.intent === 'new' ? tr('● 새 세션  시작 전 확인') : ui.intent === 'botname' ? tr('● 새 봇  이름 확인') : ui.intent === 'botpurpose' ? tr('● 새 봇  만들기 전 확인')
+      head = ui.intent === 'notify' ? tr('● 에디터  알림 확인') : ui.intent === 'new' ? tr('● 새 세션  시작 전 확인') : ui.intent === 'botname' ? tr('● 새 봇  이름 확인') : ui.intent === 'botpurpose' ? tr('● 새 봇  만들기 전 확인')
         : ui.fresh ? tr('● 새 요청  보내기 전 확인') : tr('● {0}  보내기 전 확인', name)
-      const note = ui.intent === 'new' ? tr('이 일로 새 세션을 시작할까요? {0} 가 워커를 띄워요.', bot)
+      const agentLabel = ui.where?.agent ? ui.where.agents?.find((a) => a.id === ui.where!.agent)?.label ?? ui.where.agent : ''
+      const note = ui.intent === 'notify' ? tr('에디터에 이 알림을 띄울까요?')
+        : ui.intent === 'new' && ui.where?.cwd ? tr('{0} 로 {1} 에서 새 세션을 시작할까요?', agentLabel, folderName(ui.where.cwd))
+        : ui.intent === 'new' ? tr('이 일로 새 세션을 시작할까요? {0} 가 워커를 띄워요.', bot)
         : ui.intent === 'tell' ? tr('{0} 에게 {1} 에 대해 물을까요?', bot, name)
         : ui.intent === 'direct' ? tr('{0} 에 바로 보낼까요? {1} 를 거치지 않아요.', name, bot)
         : ui.intent === 'botname' ? tr('이 이름으로 할까요? 다음에 할 일을 말해요.')
@@ -1018,7 +1261,7 @@ export function render(ui: Ui): Page {
   const footer = ui.toast ? fit(clean(ui.toast), FOOTER.w - 4) : fit(hint, FOOTER.w - 4)
   // Another session needs the owner: a bright bordered banner over the footer (not on the list,
   // which already sorts that session to the top, and not while speaking).
-  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model'].includes(ui.screen) ? ui.banner : undefined
+  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model', 'where', 'botoff'].includes(ui.screen) ? ui.banner : undefined
   boxes.unshift(
     { id: 1, name: 'header', ...HEADER, text: header(head), color: BRIGHT, capture: true },
     banner
