@@ -19,10 +19,16 @@ description are set with `evenhub update`; the rest is done in the portal (below
 | Website | https://scinco.dev · docs https://docs.scinco.dev · code https://github.com/Imperfective/scinco |
 | Developer, contact | Imperfective, hello@scinco.dev |
 
-The Even Hub docs give no pixel size for screenshots, only "capture them via the simulator's screenshot function".
-Ours are the simulator's captures at the display's own 576×288, with made-up content. Take them again when the screens
-or the version change: `PY=python-with-Pillow scripts/store-shots.sh`
-(01 to 05). 06 is the PC list of the same app: English from the demo PC, Korean from `scripts/pcs-shots.sh` (pcs-2-list).
+**Screenshots must be the glasses simulator's original captures: PNG, 576×288, RGBA, green UI on a transparent
+background.** Even Hub rejected 0.8.10 for pictures on black ("Black-background screenshots are not acceptable").
+Never flatten, resize or re-save them; the ones on black in `website/screens` are for the homepage and docs only.
+
+They must also show what the submitted build draws, with made-up content. Take them from a checkout of that version's
+tag (here `v0.8.10`), in a separate folder with `npm ci` done in its `plugin/`:
+`APP_DIR=/path/to/that/checkout scripts/store-shots.sh` (all six, both languages; only the store's files are written).
+
+Check before every upload; it fails on an opaque, wrong-size, missing or not green file:
+`node scripts/check-store-shots.mjs`
 
 ## Permissions
 
@@ -67,7 +73,7 @@ In hub.evenrealities.com → **Scinco** → **Edit listing**:
 
 1. **Requires the user's own backend**: change to **Yes**.
 2. **Privacy policy** https://scinco.dev/en/privacy and **Terms** https://scinco.dev/en/terms.
-3. **Screenshots**: upload `screenshots/en/01…06.png` (and `ko/` if the portal takes a second language).
+3. **Screenshots**: run `node scripts/check-store-shots.mjs`, then upload `screenshots/en/01…06.png` (and `ko/` if the portal takes a second language).
 4. **Permissions**, account, API key and domain answers: from the tables above.
 5. **Developer, contact**: Imperfective, hello@scinco.dev, https://scinco.dev.
 6. **Note to the reviewer**: the text above with the values of `deploy/demo/demo.sh note`.
