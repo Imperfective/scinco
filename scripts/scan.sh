@@ -38,6 +38,8 @@ hit = False
 for d, dirs, files in os.walk(root):
     dirs[:] = [x for x in dirs if x not in ('node_modules', '.git', 'dist', 'dist-public')]
     for f in files:
+        if f == '.git':
+            continue  # a git worktree's pointer file (its own path), never pushed
         p = os.path.join(d, f)
         try:
             t = open(p, encoding='utf-8').read()
