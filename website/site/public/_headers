@@ -1,0 +1,10 @@
+# Cloudflare Pages headers for scinco.dev. One same-origin script (site.js); nothing from other origins.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/screens/*
+  Cache-Control: public, max-age=604800

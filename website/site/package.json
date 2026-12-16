@@ -1,0 +1,10 @@
+{
+  "name": "scinco-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "images": "node tools/render-images.mjs",
+    "preview": "node build.mjs && python3 -m http.server 8930 --bind 127.0.0.1 --directory dist"
+  }
+}

@@ -1,0 +1,33 @@
+---
+title: Scinco docs
+description: Work with the AI coding agents on your own PC by voice, from Even Realities G2 glasses.
+template: splash
+hero:
+  tagline: Your IDE. Beyond the screen. Check, approve and instruct the AI coding agents on your PC from smart glasses. Free and open source.
+  actions:
+    - text: Get started
+      link: /en/start/requirements/
+      icon: right-arrow
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+<img class="screen" src="/screens/chat.png" width="576" height="288" alt="Glasses screen: an answer saying all 66 tests passed, with Speak, Sessions, Full view and Model & effort buttons" />
+
+<CardGrid>
+  <Card title="1. Install the bridge" icon="laptop">One command. Agents run on your PC with your own AI account.</Card>
+  <Card title="2. Pair with a 6-digit code" icon="phone">Enter the code your PC shows in the Even app.</Card>
+  <Card title="3. Talk" icon="comment">Press and hold, or say “%WAKE%”, and speak.</Card>
+  <Card title="Your stuff stays on your PC" icon="approve-check">A token per device, only hashes stored, lockouts. No conversations or code stored.</Card>
+</CardGrid>
+
+<CardGrid>
+  <LinkCard title="Requirements" href="/en/start/requirements/" />
+  <LinkCard title="Gestures" href="/en/glasses/gestures/" />
+  <LinkCard title="Bots and sessions" href="/en/bots-sessions/" />
+  <LinkCard title="Security model" href="/en/security/" />
+  <LinkCard title="Integrations" href="/en/integrations/" />
+  <LinkCard title="Troubleshooting" href="/en/troubleshooting/" />
+  <LinkCard title="Contributing" href="/en/contributing/" />
+  <LinkCard title="Changelog" href="/en/changelog/" />
+</CardGrid>

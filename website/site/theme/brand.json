@@ -1,0 +1,13 @@
+{
+  "_comment": "Site settings for scinco.dev and docs.scinco.dev. The brand itself (name, taglines, wake phrase, colours, fonts, logos, icons, OG image, glasses screens) comes from the brand kit in `kit` (brand/tokens.json and its files): update the kit, run site/tools/subset-fonts.sh if the copy changed, then website/deploy-pages.sh. Only site-specific values live here.",
+  "kit": "../../brand",
+  "urls": {
+    "site": "https://scinco.dev",
+    "docs": "https://docs.scinco.dev",
+    "install": "https://scinco.dev/install.sh",
+    "github": "https://github.com/Imperfective/scinco"
+  },
+  "contact": "hello@scinco.dev",
+  "security": "security@scinco.dev",
+  "_urls_note": "Empty values are not live yet: the pages show “곧 공개 / coming soon” instead of a link (github: the public repository; install: the install script URL; contact / security: mailboxes, which also enable /.well-known/security.txt). SCINCO_SITE_URL and SCINCO_DOCS_URL override urls.site / urls.docs at build time (website/deploy-pages.sh sets them to the *.pages.dev addresses for previews)."
+}

@@ -1,0 +1,20 @@
+---
+title: Changelog
+description: What changed in each Scinco version.
+---
+
+## Preview (December 2026)
+
+The first public preview of %NAME%, grown out of Orca Glass (a personal prototype).
+
+- **Orca integration** (supported). VS Code, Claude Code and OpenAI Codex are next.
+- Talk to a bot and get answers on your glasses; long answers page through
+- Live speech-to-text, confirm before sending
+- Numbered choice buttons; risky choices take two taps
+- Bot → sessions → content, direct instructions to a session
+- Several bots: create, turn off, delete (7-day trash)
+- Model and effort picker
+- A token per device, pairing codes, lockouts, paired-device management
+- Wake word “%WAKE_EN%” / “%WAKE_KO%” (off by default)
+- English and Korean
+- macOS and Linux installer; Windows in progress

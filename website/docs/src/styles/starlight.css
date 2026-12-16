@@ -1,0 +1,44 @@
+/* Starlight's colours and fonts from the brand kit variables in brand.css (generated from brand/tokens.json).
+   brand.css switches its variables on Starlight's data-theme, so one mapping serves both themes. The selectors
+   match Starlight's own so this file (loaded later) wins. */
+:root, :root[data-theme='light'], :root[data-theme='dark'] {
+  --sl-font: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+  --sl-color-white: var(--text);
+  --sl-color-black: var(--bg);
+  --sl-color-gray-1: color-mix(in srgb, var(--text) 88%, var(--bg));
+  --sl-color-gray-2: color-mix(in srgb, var(--text) 75%, var(--bg));
+  --sl-color-gray-3: var(--muted);
+  --sl-color-gray-4: color-mix(in srgb, var(--text) 45%, var(--bg));
+  --sl-color-gray-5: color-mix(in srgb, var(--text) 22%, var(--bg));
+  --sl-color-gray-6: var(--surface);
+  --sl-color-gray-7: color-mix(in srgb, var(--surface) 50%, var(--bg));
+  --sl-color-bg-nav: var(--surface);
+  --sl-color-bg-sidebar: var(--bg);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-shade: var(--line);
+}
+:root, :root[data-theme='dark'] {
+  --sl-color-accent-low: var(--surface-2);
+  --sl-color-accent: var(--tail);
+  --sl-color-accent-high: var(--mint);
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: var(--mint);
+  --sl-color-accent: var(--tail-deep);
+  --sl-color-accent-high: var(--ink);
+}
+:root { word-break: keep-all; }
+
+/* Galmuri11 for the page title and section headings, like the homepage. */
+.content-panel h1#_top, .sl-markdown-content h2, .hero h1 { font-family: var(--font-display); font-weight: 700; letter-spacing: 0; }
+.site-title img { height: 32px; width: auto; image-rendering: pixelated; }
+header.header { border-bottom: 2px solid var(--border); }
+
+/* Cards and buttons get the kit's ink outline and pixel shadow. */
+.sl-link-button.primary { border: 2px solid var(--ink); border-radius: var(--radius-sm); box-shadow: var(--shadow); background: var(--tail); color: var(--ink); }
+:root[data-theme='light'] .sl-link-button.primary { color: var(--ink); }
+.card, .sl-link-card { border: 2px solid var(--border) !important; border-radius: var(--radius) !important; box-shadow: var(--shadow); background: var(--surface); }
+
+/* The app's glasses screens over a black lens. */
+.sl-markdown-content img.screen { display: block; background: #000; border: 2px solid var(--ink); border-radius: var(--radius-lg); padding: 12px; max-width: 576px; width: 100%; box-shadow: var(--shadow); }

@@ -1,0 +1,13 @@
+dist/
+.astro/
+node_modules/
+# Generated from the brand kit by astro.config.mjs
+src/styles/brand.css
+src/assets/
+public/favicon.svg
+public/favicon-32.png
+public/apple-touch-icon.png
+public/og-image.png
+public/mark.svg
+public/screens/
+public/fonts/

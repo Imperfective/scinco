@@ -1,0 +1,33 @@
+---
+title: Scinco 문서
+description: Even Realities G2 안경에서 내 PC의 AI 코딩 에이전트와 말로 일하는 방법.
+template: splash
+hero:
+  tagline: 내 IDE, 화면 너머로. 스마트 안경으로 내 PC의 AI 코딩 에이전트를 보고, 승인하고, 지시하세요. 무료, 오픈 소스.
+  actions:
+    - text: 시작하기
+      link: /start/requirements/
+      icon: right-arrow
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+<img class="screen" src="/screens/chat.png" width="576" height="288" alt="안경 화면: 테스트 66개 모두 통과했다는 답과 말하기, 세션, 전체 보기, 모델·노력 버튼" />
+
+<CardGrid>
+  <Card title="1. PC에 브리지 설치" icon="laptop">명령 한 줄. 에이전트는 내 PC에서 내 AI 계정으로 돌아요.</Card>
+  <Card title="2. 6자리 코드로 연결" icon="phone">PC에 뜬 코드를 Even 앱에 입력하면 끝.</Card>
+  <Card title="3. 말하기" icon="comment">길게 누르거나 “%WAKE%”라고 부르고 말하세요.</Card>
+  <Card title="내 것은 내 PC에" icon="approve-check">기기마다 토큰, 해시만 저장, 잠금. 대화·코드는 저장하지 않아요.</Card>
+</CardGrid>
+
+<CardGrid>
+  <LinkCard title="필요한 것" href="/start/requirements/" />
+  <LinkCard title="안경 조작" href="/glasses/gestures/" />
+  <LinkCard title="봇과 세션" href="/bots-sessions/" />
+  <LinkCard title="보안 모델" href="/security/" />
+  <LinkCard title="연동 도구" href="/integrations/" />
+  <LinkCard title="문제 해결" href="/troubleshooting/" />
+  <LinkCard title="기여하기" href="/contributing/" />
+  <LinkCard title="변경 기록" href="/changelog/" />
+</CardGrid>
