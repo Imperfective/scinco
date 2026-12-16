@@ -29,7 +29,7 @@ const until = async (ok: () => Promise<boolean> | boolean) => {
 
 test('the PowerShell scripts are plain ASCII (5.1 reads them in the old code page) and share one guard', () => {
   for (const f of ['install.ps1', 'scripts/add-pc.ps1']) assert.doesNotMatch(read(f), /[^\x00-\x7f]/, f)
-  const code = (s: string) => s.slice(s.indexOf("var shell = new ActiveXObject('WScript.Shell')")).split('\n').slice(0, 7).join('\n')
+  const code = (s: string) => s.slice(s.indexOf("var shell = new ActiveXObject('WScript.Shell')")).split('\n').slice(0, 13).join('\n')
   assert.match(code(read('cli/win-hidden.js')), /WScript\.Sleep/)
   assert.equal(code(read('scripts/add-pc.ps1')), code(read('cli/win-hidden.js')))
 })

@@ -61,17 +61,19 @@ opened on the router, nothing new is public, and no extra account is needed:
 
 `PC 127.0.0.1:<Orca port>  ←ssh -R←  hub 127.0.0.1:<port>`
 
-`scripts/add-pc.sh` does the whole thing once, on the PC.
+`scripts/add-pc.sh` (macOS, Linux) or `scripts/add-pc.ps1` (Windows) does the whole thing once, on the PC. `scinco add-pc` on the
+hub prints the line to paste for each system, with the hub's address filled in and no secret in it.
 
 ## What the owner does once per PC
 
-1. Orca is installed and running on the PC, and `ssh <user>@<hub>` works with a key.
-2. Run `scripts/add-pc.sh <user>@<hub> "<name>"` (macOS, Linux). It keeps the tunnel running (launchd or systemd), asks Orca
+1. Orca is installed and running on the PC, and `ssh <user>@<hub>` works with a key. On Windows `add-pc.ps1` makes a key if there is
+   none (`~/.ssh/scinco_hub`) and asks for the hub's password once.
+2. Paste the line from `scinco add-pc`. It keeps the tunnel running (launchd, systemd or a Windows sign-in task), asks Orca
    for a pairing link, and saves it on the hub over SSH.
 3. The PC is on the glasses within half a minute.
 
-To remove a PC: `orca environment rm --environment "<name>"` on the hub and `add-pc.sh --remove` on the
-PC. To cut off a PC you no longer hold, run `orca environment rm` on the hub.
+To remove a PC: `orca environment rm --environment "<name>"` on the hub and the same line with `--remove`
+on the PC. To cut off a PC you no longer hold, run `orca environment rm` on the hub.
 
 ## What works when something is off
 

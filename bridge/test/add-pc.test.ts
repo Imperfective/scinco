@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createWeb } from 'node:http'
 import { connect, createServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -69,6 +69,10 @@ async function setup(kind: 'sh' | 'ps1') {
   }
   const node = slash(process.execPath)
   script(join(dirs.hub, 'bin', 'orca'), `FAKE_ORCA_STATE="$HOME/state.json" exec "${node}" "${slash(FAKE_ORCA)}" "$@"`)
+  // Windows: the hub's sh cannot see Windows processes (fixtures/fake-ssh.mjs), so these two look them up.
+  const look = (js: string) => `exec "$FAKE_NODE" -e '${js}' -- "$@"`
+  script(join(dirs.hub, 'bin', 'hubkill'), look('const a = process.argv.slice(1); try { a[0] === "-0" ? process.kill(+a[1], 0) : process.kill(+a[0]) } catch { process.exit(1) }'))
+  if (WIN) script(join(dirs.hub, 'bin', 'ps'), look('const r = require("child_process").spawnSync("powershell.exe", ["-NoProfile", "-Command", "(Get-Process -Id " + process.argv.at(-1) + ").StartTime.Ticks"], { encoding: "utf8" }); process.stdout.write(r.stdout)'))
   script(join(dirs.bin, 'orca'), `FAKE_ORCA_STATE="${slash(join(t, 'pc.json'))}" exec "${node}" "${slash(FAKE_ORCA)}" "$@"`)
   script(join(dirs.bin, 'ssh'), `exec "${node}" "${slash(FAKE_SSH)}" "$@"`)
   writeFileSync(join(dirs.bin, 'orca.cmd'), `@set "FAKE_ORCA_STATE=%~dp0..\\pc.json" & "${process.execPath}" "${FAKE_ORCA}" %*\r\n`)
@@ -100,13 +104,18 @@ async function setup(kind: 'sh' | 'ps1') {
     })
   }
   const add = (extra: string) => paste((l) => (kind === 'sh' ? `${l} ${extra}` : l.replace(/"$/, ` ${extra}"`)))
+  const readLog = (): any[] => readFileSync(join(dirs.hub, 'ssh.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   return {
     t, dirs, port, add,
     remove: () => paste((l) => l.replace(/me@hub\.test '집 PC'/, '--remove')),
     conf: () => Object.fromEntries(readFileSync(join(t, 'conf', 'hub-tunnel'), 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])),
     hubState: () => JSON.parse(readFileSync(join(dirs.hub, 'state.json'), 'utf8')),
     pcState: () => JSON.parse(readFileSync(join(t, 'pc.json'), 'utf8')),
-    log: () => readFileSync(join(dirs.hub, 'ssh.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)),
+    log: readLog,
+    /** Ends the tunnel's ssh on this PC (its session on the hub is another process), and starts it again as launchd,
+     * systemd or the sign-in task's script do. */
+    cut: () => process.kill(readLog().findLast((l) => l.forward && /while kill/.test(l.command)).pid),
+    restart: () => void (kind === 'sh' && spawnSync(bash!, ['-c', 'nohup bash "$SCINCO_CONFIG/hub-tunnel.sh" </dev/null >/dev/null 2>&1 & echo $! >"$SCINCO_CONFIG/hub-tunnel.pid"'], { env, stdio: 'ignore' })),
     close: () => { orca.close(); web.close(); rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) },
   }
 }
@@ -115,6 +124,56 @@ async function setup(kind: 'sh' | 'ps1') {
 const through = (port: number) => new Promise<string>((r) => {
   const s = connect(port, '127.0.0.1')
   s.on('data', (d) => { r(String(d)); s.destroy() }).on('error', () => r('closed')).on('close', () => r('closed'))
+})
+
+const started = (pid: number) => { try { return process.kill(pid, 0) } catch { return false } }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+test('both scripts use the same words for the hub', () => {
+  const read = (f: string) => readFileSync(file(`../../scripts/${f}`), 'utf8').replaceAll('\r\n', '\n')
+  const [sh, ps] = [read('add-pc.sh'), read('add-pc.ps1')]
+  for (const name of ['started', 'hold', 'close']) {
+    const a = new RegExp(`^${name}='(.*)'$`, 'm').exec(sh)![1].replace(`'"$started"'`, '<started>')
+    const b = new RegExp(`^  \\$${name} = '(.*)'$`, 'm').exec(ps)![1].replace(`' + $started + '`, '<started>')
+    assert.equal(a, b, name)
+    assert.doesNotMatch(a, /['"]/, 'no quotes')
+  }
+})
+
+test('closing a dead session ends exactly the recorded one', { skip: !shell('sh') && 'no sh' }, async () => {
+  // The real commands in the real sh: the outer sh stands for sshd.
+  const t = mkdtempSync(join(tmpdir(), 'scinco-hold 한-'))
+  const src = readFileSync(file('../../scripts/add-pc.sh'), 'utf8')
+  const line = (name: string): string => new RegExp(`^${name}='(.*)'\\r?$`, 'm').exec(src)![1]
+  const [hold, close] = ['hold', 'close'].map((n) => `exec sh -c '${line(n).replace(`'"$started"'`, line('started')).replaceAll('PORT', '47601')}'`)
+  const sh = shell('sh')!
+  const env = { ...process.env, HOME: t.replaceAll('\\', '/'), PATH: WIN ? `${join(sh, '..')};${process.env.PATH}` : process.env.PATH, HOLD: hold }
+  const pidFile = join(t, '.config', 'scinco', 'tunnel-47601.pid')
+  const run = () => spawnSync(sh, ['-c', close], { env, encoding: 'utf8', windowsHide: true })
+  const sshd = () => {
+    const p = spawn(sh, ['-c', 'sh -c "$HOLD" & wait; :'], { env, stdio: 'ignore', windowsHide: true })
+    return { p, ended: new Promise<string>((r) => p.on('exit', () => r('ended'))) }
+  }
+  const one = sshd()
+  try {
+    for (let i = 0; i < 50 && !(existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim()); i++) await sleep(100)
+    const record = readFileSync(pidFile, 'utf8')
+    assert.match(record, /^\d+ \w+\n$/)
+    // The same process id with another start time is another program: left alone.
+    writeFileSync(pidFile, record.replace(/ \w+/, ' 12345'))
+    assert.equal(run().status, 0)
+    assert.ok(!existsSync(pidFile))
+    assert.equal(await Promise.race([one.ended, sleep(500)]), undefined, 'not the recorded one')
+    writeFileSync(pidFile, record)
+    assert.equal(run().status, 0)
+    assert.equal(await Promise.race([one.ended, sleep(5000)]), 'ended')
+    const none = run()
+    assert.equal(none.status, 0)
+    assert.equal(none.stderr, '', 'nothing to close is fine')
+  } finally {
+    one.p.kill()
+    rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  }
 })
 
 for (const kind of ['sh', 'ps1'] as const) {
@@ -138,6 +197,20 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.match(saved.code, /desktop=false$/, 'desktop control is never granted')
       assert.deepEqual(pc.pcState().devices, [c.device])
       assert.equal(await through(Number(c.hport)), 'hi', 'the hub reaches the Orca here')
+
+      // The network drops: the PC's ssh ends, the hub keeps the dead session and its port. The next try gets through.
+      const record = () => readFileSync(join(pc.dirs.hub, '.config', 'scinco', `tunnel-${c.hport}.pid`), 'utf8')
+      const before = record()
+      writeFileSync(join(pc.dirs.hub, 'cut'), '')
+      pc.cut()
+      await sleep(1500)
+      assert.ok(started(Number(before.split(' ')[0])), 'the dead session is still there')
+      rmSync(join(pc.dirs.hub, 'cut'))
+      pc.restart()
+      for (let i = 0; i < 60 && (!existsSync(join(pc.dirs.hub, '.config', 'scinco', `tunnel-${c.hport}.pid`)) || record() === before || !record().trim()); i++) await sleep(500)
+      assert.notEqual(record(), before, 'a new session on the same port')
+      assert.ok(!started(Number(before.split(' ')[0])), 'the dead one is closed')
+      assert.equal(await through(Number(c.hport)), 'hi')
       assert.ok(pc.log().slice(-3).every((x) => x.opts.includes('port 2222')))
       assert.ok(!pc.log().some((x) => /s3cret/.test(x.command)) , 'the pairing link is not on a command line')
       if (kind === 'ps1') {
@@ -155,7 +228,8 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.equal(gone.code, 0, gone.out)
       assert.deepEqual(pc.hubState().envs, {})
       assert.deepEqual(pc.pcState().devices, [])
-      assert.ok(!existsSync(join(pc.t, 'conf', 'hub-tunnel')))
+      assert.deepEqual(readdirSync(join(pc.t, 'conf')), [])
+      assert.ok(!existsSync(join(pc.dirs.hub, '.config', 'scinco', `tunnel-${c.hport}.pid`)))
       for (let i = 0; i < 20 && (await through(Number(c.hport))) !== 'closed'; i++) await new Promise((d) => setTimeout(d, 200))
       assert.equal(await through(Number(c.hport)), 'closed')
       if (kind === 'ps1') {

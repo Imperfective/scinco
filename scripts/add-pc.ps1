@@ -93,6 +93,15 @@ function Add-ScincoPc {
     Invoke-Program $ssh ($Options + @($Hub, 'sh -s')) "$path`n$Script`n"
   }
 
+  # After a network drop the hub keeps the dead SSH session for many minutes, and with it the tunnel's port, so every
+  # new tunnel fails with "Address already in use". So the tunnel's session writes down itself (its sshd process and when
+  # that started) and the next try closes exactly that one first. add-pc.sh has the same lines (a test compares them).
+  # No quotes in here: they go through the hub's login shell as exec sh -c '...'. /proc is Linux, ps is for macOS.
+  $started = 'st() { if [ -r /proc/$1/stat ]; then cut -d\  -f22 /proc/$1/stat; else LC_ALL=C ps -o lstart= -p $1; fi | tr -cd 0-9A-Za-z; }'
+  $hold = 'cd; umask 077; mkdir -p .config/scinco; ' + $started + '; echo $PPID $(st $PPID) > .config/scinco/tunnel-PORT.pid; while kill -0 $PPID 2>/dev/null; do sleep 20; done; exit 1'
+  $close = 'cd; ' + $started + '; f=.config/scinco/tunnel-PORT.pid; if read p s < $f && [ x$s != x ] && [ x$(st $p) = x$s ]; then kill $p; sleep 1; fi 2>/dev/null; rm -f $f'
+  function Get-HubCommand([string]$Script, [string]$P) { "exec sh -c '" + $Script.Replace('PORT', $P) + "'" }
+
   # Ends the task (or the hidden process) and the ssh it started: exactly the tunnel in the conf file, no other ssh.
   function Stop-Tunnel {
     $t = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
@@ -112,6 +121,8 @@ function Add-ScincoPc {
     if (-not (Test-Path -LiteralPath $confFile)) { Stop-Here "this computer is not on a hub (no $confFile)" }
     $hub = Read-Conf 'hub'; $envId = Read-Conf 'env'; $device = Read-Conf 'device'; $key = Read-Conf 'key'; $mark = Read-Conf 'keymark'
     $o = Get-SshOptions $key (Read-Conf 'sshport')
+    Stop-Tunnel # first, or it would come back
+    [void](Invoke-Program $ssh ($o + @($hub, (Get-HubCommand $close (Read-Conf 'hport')))))
     $clean = if ($envId) { "rc=0; orca environment rm --environment '$envId' >/dev/null || rc=1" } else { 'rc=0' }
     if ($mark) {
       # The last sign-in with this key takes the key's own line out of the hub's list.
@@ -125,7 +136,6 @@ function Add-ScincoPc {
     if ($device) {
       if ($orca -and (Invoke-Program $orca @('pair', 'revoke', $device)).Code -eq 0) { Say '+ pairing revoked here' } else { Say '! could not revoke the pairing: run: orca pair devices' }
     }
-    Stop-Tunnel
     if ($mark) { Remove-Item -LiteralPath $key, "$key.pub" -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $confFile -Force
     Say '+ tunnel removed'
@@ -204,6 +214,7 @@ function Add-ScincoPc {
 
   # 3. A free port on the hub's loopback for this computer: ask ssh itself, it fails when the port is taken.
   function Test-HubPort([string]$P) { (Invoke-Program $ssh ($o + @('-o', 'ExitOnForwardFailure=yes', '-R', "127.0.0.1:${P}:127.0.0.1:$port", $hub, 'true'))).Code -eq 0 }
+  if ($hport) { [void](Invoke-Program $ssh ($o + @($hub, (Get-HubCommand $close $hport)))) }
   if (-not $hport -or -not (Test-HubPort $hport)) {
     $hport = ''
     $sum = 0; foreach ($b in $utf8.GetBytes($name)) { $sum = ($sum * 31 + $b) % 300 }
@@ -217,16 +228,23 @@ function Add-ScincoPc {
   [IO.File]::WriteAllText($confFile, $conf, $utf8)
   # The same code as cli/win-hidden.js (a test compares them).
   [IO.File]::WriteAllText($guard, @'
-var shell = new ActiveXObject('WScript.Shell'), env = shell.Environment('PROCESS'), line = [], i, m;
+var shell = new ActiveXObject('WScript.Shell'), env = shell.Environment('PROCESS'), first = [], line = [], i, a, m;
 for (i = 1; i < WScript.Arguments.length; i++) {
-  m = line.length ? null : /^([A-Z_]+)=([\s\S]*)$/.exec(WScript.Arguments(i));
+  a = WScript.Arguments(i);
+  m = first.length || line.length ? null : /^([A-Z_]+)=([\s\S]*)$/.exec(a);
   if (m) env(m[1]) = m[2];
-  else line.push('"' + WScript.Arguments(i) + '"');
+  else if (a === '--then') { first.push(line.join(' ')); line = []; }
+  else line.push('"' + a + '"');
 }
-while (shell.Run(line.join(' '), 0, true) !== 0) WScript.Sleep(1000 * WScript.Arguments(0));
+for (;;) {
+  for (i = 0; i < first.length; i++) shell.Run(first[i], 0, true);
+  if (shell.Run(line.join(' '), 0, true) === 0) break;
+  WScript.Sleep(1000 * WScript.Arguments(0));
+}
 '@, $utf8)
-  $tunnel = @($ssh, '-N', '-T') + $o + @('-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-R', "127.0.0.1:${hport}:127.0.0.1:$port", $hub)
-  $line = (@('//B', '//Nologo', '//E:JScript', $guard, '15') + $tunnel | ForEach-Object { "`"$_`"" }) -join ' '
+  $o2 = @('-n', '-T') + $o + @('-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3')
+  $tunnel = @($ssh) + $o2 + @('-o', 'ExitOnForwardFailure=yes', '-R', "127.0.0.1:${hport}:127.0.0.1:$port", $hub, (Get-HubCommand $hold $hport))
+  $line = (@('//B', '//Nologo', '//E:JScript', $guard, '15', $ssh) + $o2 + @($hub, (Get-HubCommand $close $hport), '--then') + $tunnel | ForEach-Object { "`"$_`"" }) -join ' '
   $wscript = "$env:SystemRoot\System32\wscript.exe"
   try {
     if ($env:SCINCO_NO_SERVICE) { throw 'SCINCO_NO_SERVICE' }
@@ -245,7 +263,7 @@ while (shell.Run(line.join(' '), 0, true) !== 0) WScript.Sleep(1000 * WScript.Ar
     if ((Invoke-Hub $hub $o "bash -c '(exec 3<>/dev/tcp/127.0.0.1/$hport) 2>/dev/null'").Code -eq 0) { $up = $true; break }
     Start-Sleep 1
   }
-  if (-not $up) { Stop-Here "the tunnel did not come up. Try: $($tunnel -join ' ')" }
+  if (-not $up) { Stop-Here "the tunnel did not come up. Try: ssh $(($tunnel | Select-Object -Skip 1 | Select-Object -SkipLast 1) -join ' ')" }
   Say "+ tunnel: $hub 127.0.0.1:$hport -> here 127.0.0.1:$port"
 
   # 5. A pairing link from the Orca here, saved in the hub's Orca. Desktop control stays off.
