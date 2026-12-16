@@ -1,6 +1,6 @@
 ---
 title: 安装桥接程序
-description: 在 macOS 或 Linux 上安装 Scinco 桥接程序。
+description: 用一行命令在 macOS、Linux 或 Windows 上安装 Scinco 桥接程序。
 sidebar:
   order: 2
 ---
@@ -31,7 +31,38 @@ curl -fsSL %INSTALL_URL% | sh
 运行一次 `sudo loginctl enable-linger $USER` 即可。
 :::
 
-目前还不支持 Windows。
+## Windows
+
+已在 Windows 11 上验证，无需管理员权限。请按你打开的窗口选择一行粘贴。
+
+**PowerShell**（每行以 `PS C:\>` 开头的窗口）
+
+```powershell
+irm %INSTALL_PS1_URL% | iex
+```
+
+**命令提示符（cmd）**（每行以 `C:\>` 开头的窗口）。这一行在 PowerShell 里也能用。
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
+```
+
+不需要语音输入的话，在 PowerShell 中运行：
+
+```powershell
+& ([scriptblock]::Create((irm %INSTALL_PS1_URL%))) --no-voice
+```
+
+- `scinco` 命令位于 `%USERPROFILE%\.local\bin`，并会加入你的 PATH。如果是在 cmd 里安装的，请从**新打开的窗口**开始使用。
+- 桥接程序和隧道登记在任务计划程序中，登录 Windows 后会在后台自动启动，不显示窗口。
+- 语音输入需要 [Python 3](https://python.org)。没有时只关闭语音，其余照常安装。以后要开启，请安装 Python，再在新窗口中运行 `scinco setup`。
+
+:::note[Windows 上暂不支持]
+- 登录之前不会启动，注销后会停止。
+- Windows 电脑还不能作为汇集其他电脑的[中心电脑](/zh/multi-pc/)，但可以登记到中心电脑，也可以在手机上直接添加。
+- 如果公司策略禁止 PowerShell 脚本或 Windows Script Host，则无法运行。
+- Windows 10、ARM 电脑和 WSL 尚未验证。
+:::
 
 ## 命令
 
@@ -44,6 +75,8 @@ curl -fsSL %INSTALL_URL% | sh
 | `scinco logs` | 最近的日志 |
 | `scinco start` / `stop` / `restart` | 启动 / 停止 / 重启服务 |
 | `scinco setup` | 重新设置（保留已配对设备） |
+| `scinco update` | 安装新版本（保留设置） |
+| `scinco add-pc` | 在中心电脑上：显示要粘贴到其他电脑的一行命令 |
 
 ## 卸载
 

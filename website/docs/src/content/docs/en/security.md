@@ -30,7 +30,7 @@ description: Tokens, pairing codes, lockouts, and where your data goes.
 
 ## Master token
 
-Your PC's master token only works on the PC's local admin socket (`~/.config/scinco/admin.sock`, 600), never through the tunnel.
+Your PC's master token only works on the PC's local admin socket (`~/.config/scinco/admin.sock`, 600; on Windows a pipe with a random name made at setup), never through the tunnel.
 
 ## Managing devices
 

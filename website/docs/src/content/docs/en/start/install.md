@@ -1,6 +1,6 @@
 ---
 title: Install the bridge
-description: Install the Scinco bridge on macOS or Linux; Windows status.
+description: Install the Scinco bridge on macOS, Linux or Windows with one line.
 sidebar:
   order: 2
 ---
@@ -33,7 +33,38 @@ Run `sudo loginctl enable-linger $USER` once and the services start after a rebo
 
 ## Windows
 
-Not supported yet. The [changelog](/en/changelog/) will say when it is.
+Tested on Windows 11. No administrator needed. Pick the line for the window you have open.
+
+**PowerShell**: the window whose lines start with `PS C:\>`
+
+```powershell
+irm %INSTALL_PS1_URL% | iex
+```
+
+**Command Prompt (cmd)**: the window whose lines start with `C:\>`. This line also works in PowerShell.
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
+```
+
+Without voice input, in PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm %INSTALL_PS1_URL%))) --no-voice
+```
+
+It does the same as on macOS and Linux, with these differences:
+
+- The app goes to `%USERPROFILE%\.local\share\scinco` and the command to `%USERPROFILE%\.local\bin`, which is added to your PATH. If you installed from cmd, `scinco` works from the **next window** you open.
+- The bridge and the tunnel are the Task Scheduler tasks `Scinco bridge` and `Scinco tunnel`. They start without a window when you sign in to Windows, and start again if they stop.
+- Voice input needs [Python 3](https://python.org). Without it, everything but voice is installed. To turn voice on later, install Python and run `scinco setup` in a new window.
+
+:::note[Not on Windows yet]
+- Nothing starts before you sign in, and it stops when you sign out.
+- A Windows PC cannot be the [hub](/en/multi-pc/) for other PCs. It can join a hub, or be added on the phone.
+- It does not run where a company policy blocks PowerShell scripts or Windows Script Host.
+- Windows 10, ARM PCs and WSL are not tested yet.
+:::
 
 ## Commands
 
@@ -47,6 +78,8 @@ Not supported yet. The [changelog](/en/changelog/) will say when it is.
 | `scinco start` / `stop` / `restart` | services |
 | `scinco run` | run in the foreground without a service manager (containers) |
 | `scinco setup` | set up again (token and devices are kept) |
+| `scinco update` | install the newest version (settings are kept) |
+| `scinco add-pc` | on a hub: show the line to paste on another PC |
 
 ## Uninstall
 
@@ -54,6 +87,8 @@ Not supported yet. The [changelog](/en/changelog/) will say when it is.
 scinco uninstall          # services, app, cloudflared, voice model (settings and devices are kept)
 scinco uninstall --purge  # settings and paired devices too
 ```
+
+The same commands work on Windows. They also remove the Task Scheduler tasks and the folder added to your PATH.
 
 Bot folders are kept: hide them in Orca or delete them yourself.
 

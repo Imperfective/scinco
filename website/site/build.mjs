@@ -40,7 +40,20 @@ function page(t) {
   const scripts = Object.fromEntries(order.map((k) => [k, demo[k]]))
   const first = scripts[order[0]].at(-1)
   const soon = `<span class="tag-soon">${esc(t.soon)}</span>`
-  const install = `curl -fsSL ${b.urls.install} | sh`
+  // Where to paste what: one command per system, each with the start of the line that window shows.
+  const commands = [
+    ['posix', '$', `curl -fsSL ${b.urls.install} | sh`],
+    ['powershell', 'PS>', `irm ${b.urls.installWindows} | iex`],
+    ['cmd', 'C:\\>', `powershell -ExecutionPolicy Bypass -Command "irm ${b.urls.installWindows} | iex"`],
+  ]
+  // Without the script all three are shown, one below the other; site.js makes them tabs and picks the visitor's system.
+  const install = (id) => `<div class="os" data-os-box>
+      <div class="os-tabs" role="tablist" aria-label="${esc(t.os.pick)}">${commands.map(([os], i) => `<button type="button" role="tab" class="tab" id="${id}-${os}" aria-controls="${id}-${os}-panel" data-os="${os}" aria-selected="${i === 0}">${esc(t.os.tabs[i])}</button>`).join('')}</div>
+      ${commands.map(([os, prompt, command], i) => `<div class="os-panel" role="tabpanel" id="${id}-${os}-panel" aria-labelledby="${id}-${os}" data-os="${os}">
+        <div class="install"><code data-prompt="${esc(prompt)}" tabindex="0">${esc(command)}</code><button type="button" data-copy="${esc(command)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
+        <p class="os-where">${esc(t.os.where[i])}</p>
+      </div>`).join('\n      ')}
+    </div>`
   const screen = (key, alt) => `<img src="/screens/${t.ui}/${key}.png" width="${SCREEN.w}" height="${SCREEN.h}" alt="${esc(alt)}" loading="lazy" decoding="async">`
   const logo = `<img class="scinco-pixel" src="/logo-on-dark.svg" alt="${esc(b.name)}" width="132" height="32">`
   const ext = (href, label) => `<li><a href="${href}">${esc(label)}</a></li>`
@@ -107,7 +120,7 @@ ${alternates((l) => l.path)}
     <p class="pill rise">${esc(t.hero.pill)}</p>
     <h1 class="rise">${title(t.hero.title, t.code)}</h1>
     <p class="lead rise">${esc(t.hero.lead)}</p>
-    <div class="install rise"><code>${esc(install)}</code><button type="button" data-copy="${esc(install)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
+    <div class="rise" id="install">${install('top')}</div>
     <p class="hero-links rise"><a class="btn btn-primary" href="${start}">${esc(t.start)}</a><a class="btn btn-ghost" href="${docs}">${esc(t.hero.docs)}</a></p>
   </div>
 
@@ -154,8 +167,8 @@ ${alternates((l) => l.path)}
       <div class="head reveal"><h2>${title(t.how.title, t.code)}</h2></div>
       <ol class="steps">${t.how.steps.map(([h, body]) => `<li class="reveal"><h3>${esc(h)}</h3><p>${esc(body)}</p></li>`).join('')}</ol>
     </div>
-    <div class="term reveal" aria-hidden="true"><pre><code><span class="c-p">$</span> ${esc(install)}
-<span class="c-p">$</span> scinco pair
+    <div class="term reveal" aria-hidden="true"><pre><code>${commands.map(([os, prompt, command]) => `<span data-os="${os}"><span class="c-p">${esc(prompt)}</span> ${esc(command)}
+<span class="c-p">${esc(prompt)}</span> scinco pair</span>`).join('')}
 
 <span class="c-dim">${esc(t.how.term[0])}</span>  abcd-efgh-jkmn
 <span class="c-dim">${esc(t.how.term[1])}</span>  <b class="c-code">482 913</b> <span class="c-dim">(${esc(t.how.term[2])})</span>
@@ -184,7 +197,7 @@ ${alternates((l) => l.path)}
     ${sprite('big bob')}
     <h2 class="reveal">${title(t.final.title, t.code)}</h2>
     <p class="reveal">${esc(t.final.lead)}</p>
-    <div class="install reveal"><code>${esc(install)}</code><button type="button" data-copy="${esc(install)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
+    <div class="reveal">${install('end')}</div>
   </div>
 </section>
 </main>

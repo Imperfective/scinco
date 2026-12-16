@@ -20,6 +20,11 @@ export default {
     tabs: { pcs: 'Pick a PC', talk: 'Say it', choose: 'Pick a number' },
     uiNote: '',
   },
+  os: {
+    pick: 'Choose your system',
+    tabs: ['macOS · Linux', 'Windows PowerShell', 'Windows Command Prompt'],
+    where: ['Paste it into a terminal.', 'For the window whose lines start with PS: open PowerShell from the Start menu and paste.', 'For the window whose lines start with C:\\>: open cmd from the Start menu and paste.'],
+  },
   pcs: {
     title: 'Many PCs,\none place to look',
     lead: 'From PC to bot to session. Wherever the work runs, you reach it the same way.',
@@ -51,7 +56,7 @@ export default {
   how: {
     title: 'Three steps\nto your first words',
     steps: [
-      ['Install on your PC', 'Paste one line into a terminal on macOS or Linux.'],
+      ['Install on your PC', 'Paste one line into a terminal on macOS, Linux or Windows.'],
       ['Pair with a code', 'Type the 6-digit code into the Scinco app on your phone.'],
       ['Start talking', 'Hold the touchpad and speak.'],
     ],
@@ -71,7 +76,9 @@ export default {
   faq: {
     title: 'Questions',
     items: [
-      ['What do I need?', 'Even Realities G2, the Even app on your phone, and a macOS or Linux PC with Orca. Windows is in progress.'],
+      ['What do I need?', 'Even Realities G2, the Even app on your phone, and a macOS, Linux or Windows PC with Orca.'],
+      ['Does it work on Windows?', 'Yes. Paste one line into PowerShell or the Command Prompt. It needs no administrator and starts when you sign in. Tested on Windows 11. A hub that gathers other PCs still has to be macOS or Linux.'],
+      ['How do I add another PC?', 'Run scinco add-pc on the hub. It prints one line for each system: paste it into a terminal on the PC you want to add.'],
       ['Is it really free?', 'Yes. Scinco has nothing to pay for. AI usage counts against the account you already have, such as a Claude subscription.'],
       ['What if my PC is off?', 'New work needs a PC that is on. With Continuity turned on, you can still read past conversations.'],
       ['Is it always listening?', 'No. “Hey Scinco” is off by default. When on, it is recognized on your phone, and only what you say after it goes to your PC.'],

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Scinco installer (macOS, Linux):
+# Scinco installer (macOS, Linux; Windows: install.ps1):
 #   curl -fsSL https://scinco.dev/install.sh | sh
 #   (the same file: https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh)
 # Options are passed to `scinco setup`, e.g. `| sh -s -- --no-voice`.
@@ -16,7 +16,9 @@ fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
 case "$(uname -s)" in
   Linux|Darwin) ;;
-  *) fail "Scinco supports macOS and Linux for now (Windows: not yet supported)." ;;
+  MINGW*|MSYS*|CYGWIN*) fail 'This is the installer for macOS and Linux. On Windows, paste this into PowerShell or the Command Prompt:
+  powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"' ;;
+  *) fail "Scinco supports macOS, Linux and Windows." ;;
 esac
 
 # Node 22.18+ runs the bridge's TypeScript directly. Orca ships its own Node: use it if the system has none.

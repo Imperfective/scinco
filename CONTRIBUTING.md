@@ -21,7 +21,11 @@ node relay/test.mjs                     # relay
 - `bridge/` — the PC side: talks to Orca, the HTTP API the app uses, pairing and devices.
 - `plugin/` — the Even Hub app (glasses + phone page). `scripts/pack.sh` builds the `.ehpk`.
 - `relay/` — the Cloudflare Worker that gives a PC a fixed address.
-- `cli/`, `install.sh`, `templates/` — setup and the bots' rules.
+- `cli/`, `install.sh`, `install.ps1`, `templates/` — setup and the bots' rules. `scripts/add-pc.sh` / `.ps1` connect a PC to a hub.
+
+The bridge tests also run on Windows (Node 22.18+; Git for Windows gives the `sh` the fake hub needs). Rules that keep it
+working there: start programs through `bridge/src/platform.ts` (npm's `.cmd` files are not programs), replace files with its
+`replaceFile`, compare paths with `samePath`, and keep the `.ps1` files plain ASCII (Windows PowerShell 5.1).
 
 Run the bridge against a fake backend without Orca: `cd bridge && BRIDGE_TOKEN=dev npm run demo`.
 

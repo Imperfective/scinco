@@ -20,6 +20,11 @@ export default {
     tabs: { pcs: '选电脑', talk: '开口派活', choose: '选编号回答' },
     uiNote: '应用界面目前为英语和韩语。',
   },
+  os: {
+    pick: '选择系统',
+    tabs: ['macOS · Linux', 'Windows PowerShell', 'Windows 命令提示符（cmd）'],
+    where: ['粘贴到终端里运行。', '每行以 PS 开头的窗口：从开始菜单打开 PowerShell，然后粘贴。', '每行以 C:\\> 开头的窗口：从开始菜单打开 cmd，然后粘贴。'],
+  },
   pcs: {
     title: '电脑再多，\n只看一处',
     lead: '从电脑到机器人，再到会话。任务跑在哪里，进入的方式都一样。',
@@ -51,7 +56,7 @@ export default {
   how: {
     title: '三步，\n说出第一句话',
     steps: [
-      ['在电脑上安装', '在 macOS 或 Linux 的终端里粘贴一行命令。'],
+      ['在电脑上安装', '在 macOS、Linux 或 Windows 的终端里粘贴一行命令。'],
       ['用配对码连接', '把电脑上显示的 6 位配对码输入手机上的 Scinco 应用。'],
       ['开口说话', '长按眼镜触控板，直接说。'],
     ],
@@ -71,7 +76,9 @@ export default {
   faq: {
     title: '常见问题',
     items: [
-      ['需要准备什么？', 'Even Realities G2、手机上的 Even 应用，以及一台装有 Orca 的 macOS 或 Linux 电脑。Windows 版正在准备中。'],
+      ['需要准备什么？', 'Even Realities G2、手机上的 Even 应用，以及一台装有 Orca 的 macOS、Linux 或 Windows 电脑。'],
+      ['可以在 Windows 上使用吗？', '可以。在 PowerShell 或命令提示符（cmd）里粘贴一行命令即可，无需管理员权限，登录后自动启动。已在 Windows 11 上验证。汇集其他电脑的中心电脑目前仍需是 macOS 或 Linux。'],
+      ['怎样添加另一台电脑？', '在中心电脑上运行 scinco add-pc，会按系统各显示一行命令。把它粘贴到要添加的电脑的终端里。'],
       ['真的免费吗？', '是的，Scinco 没有任何付费项目。AI 用量计入你现有的账号，例如 Claude 订阅。'],
       ['电脑关机了怎么办？', '派新任务需要电脑开机。如果开启了记录延续功能，关机时仍可阅读过去的对话。'],
       ['它会一直监听吗？', '不会。“Hey Scinco”默认关闭。开启后也只在手机上识别，只有唤醒之后说的话才会发到你的电脑。'],

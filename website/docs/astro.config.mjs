@@ -8,6 +8,7 @@ import starlight from '@astrojs/starlight'
 import { unified } from '@astrojs/markdown-remark'
 import { writeFileSync, copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { brandCss } from '../site/theme/brand-css.mjs'
 import { loadBrand } from '../site/theme/load-brand.mjs'
 import { remarkBrandTokens } from './src/remark-brand-tokens.mjs'
@@ -33,8 +34,8 @@ for (const lang of ['ja', 'zh']) {
   for (const f of readdirSync(new URL('en/', root), { recursive: true }).map(String).filter((x) => /\.mdx?$/.test(x))) {
     const to = new URL(`${lang}/${f}`, root)
     if (existsSync(to) && !readFileSync(to, 'utf8').includes(MARK)) continue
-    mkdirSync(dirname(to.pathname), { recursive: true })
-    const [, head, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(new URL(`en/${f}`, root), 'utf8'))
+    mkdirSync(dirname(fileURLToPath(to)), { recursive: true })
+    const [, head, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(new URL(`en/${f}`, root), 'utf8').replaceAll('\r\n', '\n'))
     writeFileSync(to, `---\n${MARK}\n${head}\n---\n\n:::note\n${NOTE[lang]}\n:::\n${body}`)
   }
 }

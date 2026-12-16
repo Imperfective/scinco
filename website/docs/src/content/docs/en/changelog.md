@@ -18,4 +18,6 @@ The first public preview of %NAME%, grown out of Orca Glass (a personal prototyp
 - A token per device, pairing codes, lockouts, paired-device management
 - Wake word “%WAKE_EN%” / “%WAKE_KO%” (off by default)
 - English and Korean
-- macOS and Linux installer; Windows in progress
+- Installers for macOS, Linux and Windows. [Install on Windows](/en/start/install/#windows)
+- `scinco add-pc` on a hub: one line to paste on another PC (macOS, Linux, Windows)
+- `scinco update`: install the newest version

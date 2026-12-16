@@ -59,7 +59,7 @@ and the content of your conversations, code and voice.
   that lets someone without a paired device reach a bot or the PC.
 - The relay (`relay/`): forwarding to the wrong PC, reading or keeping data that passes through it, taking over a bridge id.
 - The glasses app (`plugin/`): sending a token to a PC it was not paired with, leaking tokens or voice.
-- The installer and CLI (`install.sh`, `cli/`): file permissions, secrets in logs or output.
+- The installers and CLI (`install.sh`, `install.ps1`, `scripts/add-pc.*`, `cli/`): file permissions, secrets in logs or output.
 - The editor extension (`vscode/`): running commands or reading files without the user's confirmation.
 
 Out of scope: what a bot or agent does with the permissions you give it (that is Orca's and the agent's own

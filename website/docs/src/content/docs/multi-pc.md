@@ -9,16 +9,31 @@ description: 서버, 맥북, 집 PC의 Orca를 안경에서 쓰고, PC가 바뀌
 
 늘 켜 두는 PC 한 대(허브)에만 브리지를 [설치](/start/install/)해요. 다른 PC에는 Orca만 있으면 돼요.
 
-1. 넣을 PC에서 `ssh <사용자>@<허브>`가 비밀번호 없이 되는지 확인해요. 안 되면 `ssh-copy-id <사용자>@<허브>`를 한 번 실행해요.
-2. 넣을 PC에서 아래를 한 번 실행해요. macOS와 Linux에서 돼요.
-
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh) <사용자>@<허브> "집 PC"
-```
-
+1. 허브에서 `scinco add-pc`를 실행해요. 허브 주소가 채워진 한 줄이 운영체제별로 나와요. 비밀 값은 들어 있지 않아요.
+2. 넣을 PC에서 Orca를 켜 두고, 그 줄을 터미널에 붙여 넣어요.
 3. 30초 안에 안경의 PC 목록에 나와요.
 
-빼려면 같은 명령을 `--remove`로 실행해요. 공유기 포트를 열 필요가 없어요. PC가 허브로 SSH 터널을 열고, 터널은 허브 안에서만 보여요.
+나오는 줄은 이렇게 생겼어요. 주소를 알면 직접 채워 써도 돼요.
+
+**macOS · Linux**
+
+```sh
+curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <사용자>@<허브> '집 PC'
+```
+
+`ssh <사용자>@<허브>`가 비밀번호 없이 돼야 해요. 안 되면 먼저 `ssh-copy-id <사용자>@<허브>`를 한 번 실행하세요.
+
+**Windows** (PowerShell과 명령 프롬프트 모두)
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <사용자>@<허브> '집 PC'"
+```
+
+허브에 들어갈 SSH 키가 없으면 새로 만들고 허브의 비밀번호를 한 번 물어요. 터널은 Windows에 로그인하면 창 없이 시작해요.
+
+허브는 macOS나 Linux PC여야 해요. Windows PC는 허브에 붙을 수만 있어요.
+
+빼려면 같은 줄에서 `<사용자>@<허브> '집 PC'` 자리에 `--remove`를 넣어 실행해요. 공유기 포트를 열 필요가 없어요. PC가 허브로 SSH 터널을 열고, 터널은 허브 안에서만 보여요.
 
 ## 폰에 PC 추가하기
 

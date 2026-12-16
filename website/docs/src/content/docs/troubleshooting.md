@@ -5,6 +5,16 @@ description: 연결, 음성, 봇 응답 문제를 해결해요.
 
 먼저 PC에서 `scinco status` (서비스·터널·릴레이·봇·기기)와 `scinco logs` 를 보세요.
 
+## Windows: “'irm'은(는) 내부 또는 외부 명령 … 이 아닙니다”
+
+PowerShell용 한 줄을 명령 프롬프트(cmd)에 붙여 넣은 거예요. 줄이 `C:\>`로 시작하는 창에서는 이 줄을 쓰세요. `curl … | sh`도 Windows에서는 되지 않아요.
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
+```
+
+`scinco`를 찾을 수 없다고 나오면 **새 창**을 열어 보세요. 이미 열려 있던 창은 바뀐 PATH를 몰라요.
+
 ## “Orca 런타임에 연결할 수 없어요”
 
 Orca 앱을 열어 두거나 `orca serve`. `orca status` 로 확인하세요.
@@ -27,9 +37,14 @@ Orca 앱을 열어 두거나 `orca serve`. `orca status` 로 확인하세요.
 
 `sudo loginctl enable-linger $USER` 를 한 번 실행하세요. 로그인하지 않아도 user 서비스가 떠요.
 
+## 재부팅 뒤 안 떠요 (Windows)
+
+Windows에 **로그인한 뒤** 시작해요. 로그인했는데도 안 뜨면 `scinco status`를 보고 `scinco start`. 그래도 안 되면 `scinco setup`을 다시 실행하세요.
+
 ## 음성이 안 돼요
 
-- `python3 -m venv` 가 되는지 확인하세요 (Debian/Ubuntu: `sudo apt install python3-venv`), 그다음 `scinco setup`.
+- Windows: [python.org](https://python.org)에서 Python 3을 설치하고 새 창에서 `scinco setup`.
+- macOS·Linux: `python3 -m venv` 가 되는지 확인하세요 (Debian/Ubuntu: `sudo apt install python3-venv`), 그다음 `scinco setup`.
 - 첫 인식은 모델(약 500MB)을 받느라 오래 걸려요.
 - “못 알아들었어요”가 계속 뜨면 조용한 곳에서 조금 더 크게, 또렷하게 말해 보세요.
 

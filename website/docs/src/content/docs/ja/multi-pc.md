@@ -9,16 +9,31 @@ description: サーバー、MacBook、自宅のPCにあるOrcaをメガネから
 
 [ブリッジをインストール](/ja/start/install/)するのは、常に起動しておくPC1台（ハブ）だけです。ほかのPCにはOrcaがあれば足ります。
 
-1. 追加するPCで、`ssh <ユーザー>@<ハブ>` がパスワードなしで通ることを確認します。通らなければ `ssh-copy-id <ユーザー>@<ハブ>` を一度実行します。
-2. 追加するPCで、次のコマンドを一度実行します。macOSとLinuxで使えます。
-
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh) <ユーザー>@<ハブ> "自宅のPC"
-```
-
+1. ハブで `scinco add-pc` を実行します。ハブのアドレスが入った1行が、OSごとに表示されます。秘密の値は含まれません。
+2. 追加するPCでOrcaを起動したまま、その行をターミナルに貼り付けます。
 3. 30秒以内に、メガネのPC一覧に表示されます。
 
-外すときは、同じコマンドを `--remove` を付けて実行します。ルーターのポート開放は不要です。PCがハブへSSHトンネルを張り、トンネルはハブの中からしか見えません。
+表示される行は次のとおりです。アドレスがわかっていれば、自分で書き換えて使うこともできます。
+
+**macOS・Linux**
+
+```sh
+curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <ユーザー>@<ハブ> '自宅のPC'
+```
+
+`ssh <ユーザー>@<ハブ>` がパスワードなしで通る必要があります。通らなければ、先に `ssh-copy-id <ユーザー>@<ハブ>` を一度実行します。
+
+**Windows**（PowerShellとコマンド プロンプトの両方）
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <ユーザー>@<ハブ> '自宅のPC'"
+```
+
+ハブ用のSSHキーがなければ新しく作り、ハブのパスワードを一度だけ尋ねます。トンネルは、Windowsにサインインするとウィンドウなしで起動します。
+
+ハブになれるのはmacOSかLinuxのPCです。WindowsのPCは、ハブに登録することだけができます。
+
+外すときは、同じ行の `<ユーザー>@<ハブ> '自宅のPC'` を `--remove` に置き換えて実行します。ルーターのポート開放は不要です。PCがハブへSSHトンネルを張り、トンネルはハブの中からしか見えません。
 
 ## スマホでPCを追加する
 

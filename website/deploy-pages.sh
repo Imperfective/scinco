@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Build and deploy the homepage and the docs to Cloudflare Pages, from this repository.
-#   website/site/  static homepage (+ /privacy, /terms, /install.sh) → Pages project scinco-site → scinco.dev
+#   website/site/  static homepage (+ /privacy, /terms, the install scripts) → Pages project scinco-site → scinco.dev
 #   website/docs/  Astro Starlight                                   → Pages project scinco-docs → docs.scinco.dev
 #
 # usage: website/deploy-pages.sh [--dry-run] [--production] [--with-install|--no-install] [site|docs|all]
 #   (default)       preview: https://preview.<project>.pages.dev (a Pages branch deploy), where the pages link to
 #                   each other and carry noindex. The live domains are not touched.
 #   --production    build for scinco.dev / docs.scinco.dev (indexable, links to the real domains), deploy, and
-#                   attach the custom domains if missing. Serves install.sh unless --no-install.
+#                   attach the custom domains if missing. Serves the install scripts unless --no-install.
 #   --dry-run       build only and say what would be deployed (no Cloudflare calls)
-#   --with-install  serve the installer as <site>/install.sh (text/plain, 5 minutes cache). Source:
-#                   $SCINCO_INSTALL_SH, else install.sh of this checkout (deploy from an up-to-date main).
+#   --with-install  serve install.sh, install.ps1 (Windows), add-pc.sh and add-pc.ps1 (connect a PC to a hub) at
+#                   <site>/<name> (text/plain, 5 minutes cache). Source: this checkout (deploy from an up-to-date
+#                   main), or another repository folder in $SCINCO_INSTALL_FROM.
 #
 # Credentials stay out of the repository: CLOUDFLARE_API_TOKEN (Pages edit, Workers edit, the site's zone) in
 # ~/.config/scinco/cloudflare.env, mode 600, or $SCINCO_CLOUDFLARE_ENV. The account id is looked up with the token,
@@ -30,7 +31,7 @@ for a in "$@"; do
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
-[ "$with_install" = auto ] && with_install=$prod  # a live site without install.sh breaks the install command
+[ "$with_install" = auto ] && with_install=$prod  # a live site without them breaks the install commands
 
 SITE_PROJECT=scinco-site; SITE_DOMAIN=scinco.dev
 DOCS_PROJECT=scinco-docs; DOCS_DOMAIN=docs.scinco.dev
@@ -39,14 +40,22 @@ build_site() { (cd "$root/site" && node build.mjs); }
 build_docs() {
   (cd "$root/docs" && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && ASTRO_TELEMETRY_DISABLED=1 npx astro build)
 }
-add_install() {  # put install.sh into site/dist (the build starts from an empty dist)
-  local dist="$root/site/dist" src="${SCINCO_INSTALL_SH:-$root/../install.sh}"
+INSTALL_FILES=(install.sh install.ps1 scripts/add-pc.sh scripts/add-pc.ps1)
+add_install() {  # put the install scripts into site/dist (the build starts from an empty dist)
+  local dist="$root/site/dist" from="${SCINCO_INSTALL_FROM:-$root/..}" f src name
   [ "$with_install" = 1 ] || return 0
-  [ -f "$src" ] || { echo "no installer at $src (set SCINCO_INSTALL_SH=/path/to/install.sh)" >&2; exit 1; }
-  sh -n "$src" || { echo "the installer does not parse" >&2; exit 1; }
-  cp "$src" "$dist/install.sh"
-  printf '\n/install.sh\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n' >> "$dist/_headers"
-  echo "install.sh: $src → site/dist/install.sh"
+  for f in "${INSTALL_FILES[@]}"; do
+    src="$from/$f"; name="${f##*/}"
+    [ -f "$src" ] || { echo "no $f in $from" >&2; exit 1; }
+    case "$name" in
+      *.sh) bash -n "$src" || { echo "$f does not parse" >&2; exit 1; } ;;
+      # Windows PowerShell 5.1 reads them in the PC's old code page.
+      *.ps1) ! LC_ALL=C grep -q '[^ -~[:space:]]' "$src" || { echo "$f must be plain ASCII" >&2; exit 1; } ;;
+    esac
+    tr -d '\r' < "$src" > "$dist/$name"  # LF also from a Windows checkout
+    printf '\n/%s\n  Content-Type: text/plain; charset=utf-8\n  Cache-Control: public, max-age=300\n' "$name" >> "$dist/_headers"
+    echo "$name: $src → site/dist/$name"
+  done
 }
 build() {
   [ "$what" = docs ] || { build_site; add_install; }
@@ -58,7 +67,7 @@ if [ "$dry" = 1 ]; then
   [ "$what" = docs ] || echo "dry run: would deploy site/dist to Pages project $SITE_PROJECT"
   [ "$what" = site ] || echo "dry run: would deploy docs/dist to Pages project $DOCS_PROJECT"
   [ "$prod" = 1 ] && echo "dry run: would attach $SITE_DOMAIN and $DOCS_DOMAIN"
-  [ "$with_install" = 1 ] && [ "$what" != docs ] && echo "dry run: would serve install.sh at the site's /install.sh"
+  [ "$with_install" = 1 ] && [ "$what" != docs ] && echo "dry run: would serve at the site's root: ${INSTALL_FILES[*]##*/}"
   exit 0
 fi
 

@@ -9,16 +9,31 @@ description: 用眼镜操作服务器、MacBook 和家里电脑上的 Orca，换
 
 只需在一台常开的电脑（中心电脑）上[安装桥接程序](/zh/start/install/)，其他电脑有 Orca 就够了。
 
-1. 在要添加的电脑上，确认 `ssh <用户>@<中心电脑>` 无需密码即可登录。如果不行，先运行一次 `ssh-copy-id <用户>@<中心电脑>`。
-2. 在要添加的电脑上运行一次下面的命令，支持 macOS 和 Linux。
-
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh) <用户>@<中心电脑> "家里的电脑"
-```
-
+1. 在中心电脑上运行 `scinco add-pc`。它会按系统各显示一行命令，中心电脑的地址已经填好，其中不含任何机密。
+2. 在要添加的电脑上保持 Orca 运行，把那一行粘贴到终端。
 3. 30 秒内，它就会出现在眼镜的电脑列表里。
 
-要移除时，用 `--remove` 运行同一命令。无需在路由器上开放端口：电脑会主动向中心电脑建立 SSH 隧道，隧道只在中心电脑内部可见。
+显示的命令如下。知道地址的话，也可以自己填写。
+
+**macOS 和 Linux**
+
+```sh
+curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <用户>@<中心电脑> '家里的电脑'
+```
+
+需要 `ssh <用户>@<中心电脑>` 无需密码即可登录。如果不行，先运行一次 `ssh-copy-id <用户>@<中心电脑>`。
+
+**Windows**（PowerShell 和命令提示符均可）
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <用户>@<中心电脑> '家里的电脑'"
+```
+
+如果这台电脑没有登录中心电脑的 SSH 密钥，它会新建一个，并询问一次中心电脑的密码。登录 Windows 后，隧道会在后台自动启动。
+
+中心电脑必须是 macOS 或 Linux。Windows 电脑只能登记到中心电脑。
+
+要移除时，把同一行中的 `<用户>@<中心电脑> '家里的电脑'` 换成 `--remove` 再运行。无需在路由器上开放端口：电脑会主动向中心电脑建立 SSH 隧道，隧道只在中心电脑内部可见。
 
 ## 在手机上添加电脑
 

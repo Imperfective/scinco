@@ -1,6 +1,6 @@
 ---
 title: ブリッジのインストール
-description: macOSとLinuxにScincoのブリッジを入れます。
+description: macOS、Linux、Windowsに1行でScincoのブリッジを入れます。
 sidebar:
   order: 2
 ---
@@ -31,7 +31,38 @@ curl -fsSL %INSTALL_URL% | sh
 `sudo loginctl enable-linger $USER` を一度だけ実行してください。
 :::
 
-Windowsにはまだ対応していません。
+## Windows
+
+Windows 11で確認しました。管理者権限は不要です。開いているウィンドウに合わせて、どちらか1行を貼り付けてください。
+
+**PowerShell**（行が `PS C:\>` で始まるウィンドウ）
+
+```powershell
+irm %INSTALL_PS1_URL% | iex
+```
+
+**コマンド プロンプト（cmd）**（行が `C:\>` で始まるウィンドウ）。この行はPowerShellでも使えます。
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
+```
+
+音声入力が不要なら、PowerShellで次を実行します。
+
+```powershell
+& ([scriptblock]::Create((irm %INSTALL_PS1_URL%))) --no-voice
+```
+
+- `scinco` コマンドの場所は `%USERPROFILE%\.local\bin` で、PATHにも追加されます。cmdからインストールした場合は、**新しいウィンドウ**から使えます。
+- ブリッジとトンネルはタスク スケジューラに登録され、Windowsにサインインするとウィンドウなしで起動します。
+- 音声入力には [Python 3](https://python.org) が必要です。なければ音声だけをオフにしてインストールします。あとで使うには、Pythonを入れてから新しいウィンドウで `scinco setup` を実行します。
+
+:::note[Windowsでまだできないこと]
+- サインインする前は起動せず、サインアウトすると止まります。
+- WindowsのPCは、ほかのPCをまとめる[ハブ](/ja/multi-pc/)にはなれません。ハブに登録することと、スマホに追加することはできます。
+- 会社のポリシーでPowerShellスクリプトやWindows Script Hostが止められているPCでは動きません。
+- Windows 10、ARM搭載PC、WSLは未確認です。
+:::
 
 ## コマンド
 
@@ -44,6 +75,8 @@ Windowsにはまだ対応していません。
 | `scinco logs` | 最近のログ |
 | `scinco start` / `stop` / `restart` | サービスの起動 / 停止 / 再起動 |
 | `scinco setup` | 設定をやり直す（デバイスは残ります） |
+| `scinco update` | 新しいバージョンを入れる（設定は残ります） |
+| `scinco add-pc` | ハブで実行：別のPCに貼り付ける1行を表示 |
 
 ## アンインストール
 

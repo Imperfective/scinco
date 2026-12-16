@@ -5,9 +5,10 @@
     "site": "https://scinco.dev",
     "docs": "https://docs.scinco.dev",
     "install": "https://scinco.dev/install.sh",
+    "installWindows": "https://scinco.dev/install.ps1",
     "github": "https://github.com/Imperfective/scinco"
   },
   "contact": "hello@scinco.dev",
   "security": "security@scinco.dev",
-  "_urls_note": "Empty values are not live yet: the pages show “곧 공개 / coming soon” instead of a link (github: the public repository; install: the install script URL; contact / security: mailboxes, which also enable /.well-known/security.txt). SCINCO_SITE_URL and SCINCO_DOCS_URL override urls.site / urls.docs at build time (website/deploy-pages.sh sets them to the *.pages.dev addresses for previews)."
+  "_urls_note": "Empty values are not live yet: the pages show “곧 공개 / coming soon” instead of a link (github: the public repository; install, installWindows: the install script URLs; contact / security: mailboxes, which also enable /.well-known/security.txt). SCINCO_SITE_URL and SCINCO_DOCS_URL override urls.site / urls.docs at build time (website/deploy-pages.sh sets them to the *.pages.dev addresses for previews)."
 }

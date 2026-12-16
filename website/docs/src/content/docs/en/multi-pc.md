@@ -9,16 +9,31 @@ Every PC is in one list, and you go **PC → bot → session**. A PC that waits 
 
 [Install the bridge](/en/start/install/) only on one PC that stays on, the hub. The others only need Orca.
 
-1. On the PC to add, check that `ssh <user>@<hub>` works without a password. If not, run `ssh-copy-id <user>@<hub>` once.
-2. On the PC to add, run this once. It works on macOS and Linux.
-
-```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/scripts/add-pc.sh) <user>@<hub> "Home PC"
-```
-
+1. On the hub, run `scinco add-pc`. It prints one line for each system with the hub's address filled in. There is no secret in it.
+2. On the PC to add, keep Orca open and paste that line into a terminal.
 3. The PC is on the glasses within half a minute.
 
-To take it off, run the same command with `--remove`. No router port is opened: the PC opens an SSH tunnel to the hub, and the tunnel is only visible on the hub itself.
+The lines look like this. If you know the address, you can fill it in yourself.
+
+**macOS · Linux**
+
+```sh
+curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <user>@<hub> 'Home PC'
+```
+
+`ssh <user>@<hub>` has to work without a password. If it does not, run `ssh-copy-id <user>@<hub>` once first.
+
+**Windows** (PowerShell and the Command Prompt)
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <user>@<hub> 'Home PC'"
+```
+
+If this PC has no SSH key for the hub, it makes one and asks for the hub's password once. The tunnel starts without a window when you sign in to Windows.
+
+The hub has to be a macOS or Linux PC. A Windows PC can only join one.
+
+To take it off, run the same line with `--remove` in place of `<user>@<hub> 'Home PC'`. No router port is opened: the PC opens an SSH tunnel to the hub, and the tunnel is only visible on the hub itself.
 
 ## Add it on the phone
 

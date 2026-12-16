@@ -50,10 +50,17 @@ p { text-wrap: pretty; }
 .btn-ghost { background: var(--surface-2); } .btn-ghost:hover { background: var(--border); }
 .install { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; background: #0e0b1a; border-radius: 14px; padding: 7px 7px 7px 20px; }
 .install code { font-family: var(--font-mono); font-size: clamp(.74rem, 2.6vw, .95rem); color: var(--cream); overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
-.install code::before { content: "$ "; color: var(--peach); }
+.install code::before { content: attr(data-prompt) " "; color: var(--peach); }
+.install code:focus-visible { outline-offset: 0; }
 .install button { flex: none; font: inherit; font-size: .9rem; font-weight: 700; color: var(--text); background: var(--surface-2); border: 0; border-radius: 9px; min-height: 40px; padding: 0 16px; cursor: pointer; }
 .install button:hover { background: var(--border); }
 .no-js .install button { display: none; } .no-js .install { padding-right: 20px; }
+.hero-in > div { max-width: 100%; } .os { max-width: 100%; } .os-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 12px; }
+.no-js .os-tabs { display: none; } .no-js .term [data-os]:not(:first-child) { display: none; } .no-js .os-panel + .os-panel { margin-top: 22px; }
+.os-where { color: var(--muted); font-size: .95rem; margin-top: 10px; }
+.final .os .tab { color: #45405e; } .final .os .tab:hover { color: var(--ink); } .final .os .tab[aria-selected="true"] { background: var(--ink); color: var(--cream); }
+.final p.os-where { color: #45405e; font-size: .95rem; margin: 10px 0 0; }
+[hidden] { display: none !important; }
 
 /* Hero: the headline, then four PCs wired into one pair of glasses */
 .hero { padding: 76px 0 96px; overflow: hidden; background: radial-gradient(ellipse 60% 46% at 62% 74%, color-mix(in srgb, var(--tail-deep) 46%, transparent), transparent 72%); }

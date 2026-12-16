@@ -24,10 +24,19 @@ Your bots run in **Orca** on your own PC with your own Claude account. The glass
 
 *Real glasses screens (576x288), rendered by the app in the Even Hub simulator with made-up content.*
 
+Install on your PC, then run `scinco pair`:
+
 ```sh
-curl -fsSL https://scinco.dev/install.sh | sh     # on your PC, then: scinco pair
+curl -fsSL https://scinco.dev/install.sh | sh     # macOS, Linux
+```
+```powershell
+irm https://scinco.dev/install.ps1 | iex          # Windows, in PowerShell (lines start with PS C:\>)
+```
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"
 ```
 
+*The last line is for the Windows Command Prompt, cmd (lines start with `C:\>`).*
 
 > Maintained by [Imperfective](https://github.com/Imperfective) · releases: [GitHub Releases](../../releases) · history: [docs/history.md](docs/history.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -62,8 +71,8 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 
 - **PC → 봇 → 세션** (0.8.9): 모든 PC를 한 목록에 모으고, 답을 기다리는 PC를 먼저 보여 줍니다. 꺼진 PC는 **꺼짐**과 마지막
   상태로 남습니다. PC를 넣는 방법은 두 가지이고 함께 써도 됩니다.
-  - **허브에 등록**: 늘 켜 두는 PC(허브)에만 Scinco 를 설치하고, 다른 PC에서는 `scripts/add-pc.sh <사용자>@<허브> "집 PC"` 를
-    한 번 실행합니다. 그 PC에는 Orca 만 있으면 됩니다.
+  - **허브에 등록**: 늘 켜 두는 PC(허브)에만 Scinco 를 설치하고, 허브에서 `scinco add-pc` 가 보여 주는 한 줄을
+    다른 PC의 터미널에 붙여 넣습니다. 그 PC에는 Orca 만 있으면 됩니다. ([아래](#다른-pc-붙이기-한-줄))
   - **폰에 추가**: 그 PC에도 Scinco 를 설치하고, 폰의 PC 목록 아래 "PC 추가"에 주소와 6자리 코드를 넣습니다. 허브가 꺼져도 됩니다.
 - **PC가 꺼지거나 초기화돼도 이어지는 기록**: 봇과 세션, 대화를 암호화해 내 GitHub 비공개 저장소에 보관합니다
   (`scinco memory connect`). 새 PC에서는 `scinco restore` 로 되살립니다.
@@ -102,29 +111,71 @@ CLI 를 브리지가 실행할 뿐이고, Scinco 는 AI 계정 정보를 보관�
 ### 필요한 것
 
 - Even Realities G2 안경과 Even 앱 (iPhone 또는 Android)
-- PC: macOS 또는 Linux (Windows 는 아직 지원 안 함)
+- PC: macOS, Linux 또는 Windows (Windows 11 에서 확인. Windows 10·ARM·WSL 은 시험 안 함)
 - PC 에 [Orca](https://orca.dev) 설치, 로그인, Orca 에 Claude Code 설치 후 **내 Claude 계정(구독)으로 로그인**.
   봇은 내 Claude 사용량으로 돕니다.
-- Node.js 22.18 이상 (없으면 Orca 에 들어 있는 Node 를 씁니다), 음성 입력에는 python3 (venv)
+- Node.js 22.18 이상 (없으면 Orca 에 들어 있는 Node 를 씁니다), 음성 입력에는 python3 (venv).
+  Windows 는 [python.org](https://python.org) 의 Python 3. 없으면 음성만 꺼 두고 설치합니다
 
 ### 설치 (PC)
+
+**macOS · Linux** — 터미널에서:
 
 ```sh
 curl -fsSL https://scinco.dev/install.sh | sh
 ```
 
-같은 파일이 저장소에도 있습니다: `curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh`.
-스크립트를 먼저 읽어 보고 싶으면 내려받아 열어 본 뒤 `sh install.sh` 로 실행하세요.
+**Windows, PowerShell** — 줄이 `PS C:\>` 로 시작하는 창에서:
 
-설치 프로그램이 하는 일 (sudo 없음):
+```powershell
+irm https://scinco.dev/install.ps1 | iex
+```
+
+**Windows, 명령 프롬프트(cmd)** — 줄이 `C:\>` 로 시작하는 창에서 (PowerShell 에서도 됩니다):
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"
+```
+
+`'irm'은(는) 내부 또는 외부 명령 … 이 아닙니다` 가 나오면 PowerShell 용 줄을 cmd 에 붙여 넣은 것입니다. 위의 cmd 용 줄을 쓰세요.
+
+같은 파일이 저장소에도 있습니다: [install.sh](install.sh), [install.ps1](install.ps1)
+(`https://raw.githubusercontent.com/Imperfective/scinco/main/…`). 먼저 읽어 보고 실행해도 됩니다.
+
+설치 프로그램이 하는 일 (sudo·관리자 권한 없음):
 
 1. Orca 가 설치·실행·로그인되어 있는지, Claude 에이전트가 있는지 확인
-2. 앱을 `~/.local/share/scinco` 에, 명령 `scinco` 을 `~/.local/bin` 에
+2. 앱을 `~/.local/share/scinco` 에, 명령 `scinco` 을 `~/.local/bin` 에 (Windows 는 `%USERPROFILE%` 아래 같은 자리, 내 PATH 에도 추가)
 3. cloudflared 를 받아 무료 Cloudflare 빠른 터널(계정 필요 없음)을 엽니다
-4. 음성 인식: faster-whisper 를 자기 venv 에 설치 (모델은 처음 쓸 때 받음). 끄려면 `| sh -s -- --no-voice`
+4. 음성 인식: faster-whisper 를 자기 venv 에 설치 (모델은 처음 쓸 때 받음). 끄려면 `| sh -s -- --no-voice`,
+   Windows PowerShell 에서는 `& ([scriptblock]::Create((irm https://scinco.dev/install.ps1))) --no-voice`
 5. 기본 봇 "Scinco" 을 `~/Scinco/Scinco` 에 만들고 Orca 에 등록
-6. user 서비스로 등록 (Linux: systemd `--user`, macOS: launchd) — 재부팅 후에도 다시 뜹니다
+6. user 서비스로 등록 (Linux: systemd `--user`, macOS: launchd, Windows: 작업 스케줄러) — 재부팅 후에도 다시 뜹니다.
+   Windows 는 로그인한 뒤 창 없이 시작합니다
 7. **PC 주소**와 **6자리 연결 코드**를 보여 줍니다 (휴대폰 브라우저 채팅용 QR 도)
+
+### 다른 PC 붙이기 (한 줄)
+
+늘 켜 두는 PC(허브, macOS 또는 Linux)에 Scinco 를 설치했다면, 허브에서 `scinco add-pc` 를 실행하세요. 허브 주소가 채워진
+한 줄이 운영체제별로 나옵니다. 붙일 PC 에서 Orca 를 켜 두고 그 줄을 터미널에 붙여 넣으면 끝입니다. 줄에 비밀 값은 없습니다.
+
+```sh
+curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <사용자>@<허브> '집 PC'
+```
+```bat
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <사용자>@<허브> '집 PC'"
+```
+
+위는 macOS·Linux, 아래는 Windows(PowerShell 과 cmd 모두)입니다. 그 PC 가 허브로 SSH 터널을 열고(공유기 포트 안 엶), Orca 의
+연결 링크를 그 SSH 로만 보냅니다. 화면 원격 조작 권한은 주지 않습니다. macOS·Linux 는 허브에 키로 들어가져야 하고
+(`ssh-copy-id`), Windows 는 키가 없으면 만들고 허브 비밀번호를 한 번 묻습니다.
+빼려면 같은 줄의 `<사용자>@<허브> '집 PC'` 자리에 `--remove` 를 넣으세요.
+
+### Windows 에서 안 되는 것
+
+- 로그인하기 전에는 시작하지 않고, 로그아웃하면 멈춥니다.
+- Windows PC 는 허브가 될 수 없습니다. 허브에 붙거나, Scinco 를 설치해 폰에 바로 추가하는 것은 됩니다.
+- Windows Script Host 나 PowerShell 을 막은 회사 PC 에서는 돌지 않습니다.
 
 ### 연결 (폰)
 
@@ -174,7 +225,8 @@ Even Hub 에 Scinco 가 아직 공개 등록되지 않았다면(베타 기간) �
 - **개발자 서버가 내 대화를 보나요?** 아니요. 대화·코드·음성은 폰 ⇄ (릴레이) ⇄ 내 PC 로만 갑니다. 릴레이는 PC 주소를
   고정해 줄 뿐 지나가는 요청을 기록·저장하지 않습니다 (아래 "보안 모델"). 원하면 릴레이 없이 쓰거나 직접 띄울 수 있습니다.
 - **PC 를 끄면?** 봇도 멈춥니다. 봇은 내 PC 에서 돌기 때문입니다. 다시 켜면 서비스가 스스로 다시 뜨고, 릴레이를 쓰면 폰에서 할 일은 없습니다.
-- **Windows 는요?** 아직입니다. macOS 와 Linux (WSL2 는 시험 안 함).
+- **Windows 는요?** 됩니다. PowerShell 이나 cmd 에 [한 줄](#설치-pc)을 붙여 넣으세요. 관리자 권한은 필요 없습니다.
+  Windows 11 에서 확인했고, [안 되는 것](#windows-에서-안-되는-것)도 있습니다. WSL2 는 시험 안 함.
 - **G2 말고 다른 안경이나 폰·워치는?** 지금은 G2 와 폰/브라우저 웹 채팅(`/chat`)입니다. 다른 기기는 계획 중입니다.
 - **폰을 잃어버렸어요.** PC 에서 `scinco devices` 로 보고 `scinco revoke <id>` 로 끊으세요. 그 토큰은 바로 막힙니다.
 - **봇이 위험한 일을 마음대로 하나요?** 봇 규칙은 push·배포·삭제 전에 묻게 되어 있고, 안경에서는 두 번 눌러야 합니다.
@@ -193,6 +245,8 @@ Even Hub 에 Scinco 가 아직 공개 등록되지 않았다면(베타 기간) �
 | `scinco start` / `stop` / `restart` | 서비스 |
 | `scinco run` | 서비스 관리자 없이 앞에서 실행 (컨테이너 등) |
 | `scinco setup` | 다시 설정 (토큰·기기는 유지) |
+| `scinco update` | 새 버전 설치 (설정은 유지). 설치 줄을 다시 붙여 넣어도 같습니다 |
+| `scinco add-pc` | 허브에서: 다른 PC 에 붙여 넣을 한 줄 |
 
 ### 지우기
 
@@ -201,6 +255,7 @@ scinco uninstall          # 서비스, 앱, cloudflared, 음성 모델 삭제 (�
 scinco uninstall --purge  # 설정과 연결된 기기 목록까지
 ```
 
+Windows 에서도 같은 명령이고, 작업 스케줄러의 작업과 PATH 에 넣은 폴더까지 지웁니다.
 봇 폴더(`~/Scinco`)는 지우지 않습니다. Orca 에서 숨기거나 직접 지우세요. 폰에서는 Even 앱에서 Scinco 을 지우면 됩니다.
 
 ### 문제 해결
@@ -209,7 +264,9 @@ scinco uninstall --purge  # 설정과 연결된 기기 목록까지
 - **폰이 "PC 에 연결할 수 없어요"**: `scinco status` 로 서비스·터널 확인, `scinco logs`. 터널 주소가 바뀌었으면 (릴레이 없이 쓸 때) `scinco url` 의 새 주소를 폰에 넣기.
 - **"이 주소는 연결했던 PC 가 아니에요"**: 다른 PC 의 주소입니다. 그 PC 에서 `scinco pair` 로 새 코드.
 - **재부팅 후 안 뜸 (Linux)**: `sudo loginctl enable-linger $USER` (로그인 없이 user 서비스 시작).
-- **음성이 안 됨**: `python3 -m venv` 가 되는지 (Debian/Ubuntu: `sudo apt install python3-venv`), 그다음 `scinco setup`.
+- **재부팅 후 안 뜸 (Windows)**: 로그인한 뒤 시작합니다. `scinco status`, `scinco start`, 그래도 안 되면 `scinco setup`.
+- **`scinco` 를 찾을 수 없음 (Windows)**: 새 창을 여세요. 이미 열려 있던 창은 바뀐 PATH 를 모릅니다.
+- **음성이 안 됨**: `python3 -m venv` 가 되는지 (Debian/Ubuntu: `sudo apt install python3-venv`, Windows: python.org 의 Python 3), 그다음 새 창에서 `scinco setup`.
   첫 음성 인식은 모델(약 500MB)을 받느라 오래 걸립니다.
 - **봇이 답을 안 함**: Orca 앱에서 그 봇의 채팅을 열어 Claude 로그인·사용량을 확인.
 
@@ -245,7 +302,7 @@ them from one pair of glasses.
 
 - **PC → bot → session** (0.8.9): one list of every PC, with the one that needs you on top. A PC that is off shows
   **off** and its last known state.
-- **Two ways to add a PC**: `scripts/add-pc.sh`, run once on that PC, puts it on a hub (that PC only needs Orca); or
+- **Two ways to add a PC**: [one line](#connect-another-pc-one-line), pasted on that PC, puts it on a hub (that PC only needs Orca); or
   install the bridge there too and add it on the phone with its address and 6-digit code.
 - **History that outlives the PC**: bots, sessions and conversations are encrypted and kept in a private repository on
   your own GitHub (`scinco memory connect`). On a new PC, `scinco restore` brings them back.
@@ -287,29 +344,72 @@ CLIs, signed in with your own accounts; Scinco never holds AI credentials.
 ### Requirements
 
 - Even Realities G2 glasses and the Even app (iPhone or Android)
-- A PC with macOS or Linux (Windows: not supported yet)
+- A PC with macOS, Linux or Windows (tested on Windows 11; Windows 10, ARM and WSL untested)
 - [Orca](https://orca.dev) installed and signed in on that PC, with Claude Code installed in Orca and **signed in
   with your own Claude account/subscription**. Your bots run on your Claude usage.
-- Node.js 22.18+ (Orca's bundled Node is used if you have none); python3 with venv for voice input
+- Node.js 22.18+ (Orca's bundled Node is used if you have none); python3 with venv for voice input.
+  On Windows: Python 3 from [python.org](https://python.org); without it, everything but voice is installed
 
 ### Install (PC)
+
+**macOS · Linux**, in a terminal:
 
 ```sh
 curl -fsSL https://scinco.dev/install.sh | sh
 ```
 
-The same file is in this repository: `curl -fsSL https://raw.githubusercontent.com/Imperfective/scinco/main/install.sh | sh`.
-To read it first, download it, look, then run `sh install.sh`.
+**Windows, PowerShell**, the window whose lines start with `PS C:\>`:
 
-What it does (no sudo):
+```powershell
+irm https://scinco.dev/install.ps1 | iex
+```
+
+**Windows, Command Prompt (cmd)**, the window whose lines start with `C:\>` (also works in PowerShell):
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"
+```
+
+`'irm' is not recognized …` means the PowerShell line was pasted into cmd: use the cmd line above.
+
+The same files are in this repository: [install.sh](install.sh), [install.ps1](install.ps1)
+(`https://raw.githubusercontent.com/Imperfective/scinco/main/…`). Read them first if you like.
+
+What it does (no sudo, no administrator):
 
 1. Checks that Orca is installed, running and signed in, and has the Claude agent
-2. Installs the app in `~/.local/share/scinco` and the `scinco` command in `~/.local/bin`
+2. Installs the app in `~/.local/share/scinco` and the `scinco` command in `~/.local/bin` (on Windows the same places
+   under `%USERPROFILE%`, and your PATH gets the second one)
 3. Downloads cloudflared and opens a free Cloudflare quick tunnel (no account needed)
-4. Speech-to-text: faster-whisper in its own venv (the model downloads on first use). Skip with `| sh -s -- --no-voice`
+4. Speech-to-text: faster-whisper in its own venv (the model downloads on first use). Skip with `| sh -s -- --no-voice`,
+   in PowerShell with `& ([scriptblock]::Create((irm https://scinco.dev/install.ps1))) --no-voice`
 5. Makes the default bot "Scinco" in `~/Scinco/Scinco` and registers it in Orca
-6. Installs user services (Linux: systemd `--user`, macOS: launchd), so it comes back after a reboot
+6. Installs user services (Linux: systemd `--user`, macOS: launchd, Windows: Task Scheduler), so it comes back after a
+   reboot. On Windows it starts, without a window, when you sign in
 7. Prints the **PC address** and a **6-digit pairing code** (and a QR for the phone browser chat)
+
+### Connect another PC (one line)
+
+With Scinco on a PC that stays on (the hub, macOS or Linux), run `scinco add-pc` there. It prints one line for each system
+with the hub's address filled in. On the PC to add, keep Orca open and paste that line into a terminal. It holds no secret.
+
+```sh
+curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <user>@<hub> 'Home PC'
+```
+```bat
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <user>@<hub> 'Home PC'"
+```
+
+The first is for macOS and Linux, the second for Windows (PowerShell and cmd). The PC opens an SSH tunnel to the hub (no router
+port is opened) and sends Orca's pairing link only over that SSH connection. Desktop control is never granted. On macOS and
+Linux you need key access to the hub (`ssh-copy-id`); on Windows a key is made if there is none and the hub's password is
+asked once. To undo it, put `--remove` in place of `<user>@<hub> 'Home PC'`.
+
+### Not on Windows yet
+
+- It does not start before you sign in, and stops when you sign out.
+- A Windows PC cannot be the hub. It can join one, or have Scinco installed and be added on the phone.
+- It does not run where a company policy blocks Windows Script Host or PowerShell.
 
 ### Pairing (phone)
 
@@ -364,7 +464,8 @@ A free quick tunnel gets a new URL whenever cloudflared restarts (reboot, crash)
   relay only gives your PC a fixed address and logs or stores none of what passes through (see "Security model").
   You can skip the relay or run your own.
 - **What if my PC is off?** Your bots stop too: they run on your PC. When it is back, the services start by themselves; with the relay there is nothing to redo on the phone.
-- **Windows?** Not yet. macOS and Linux (WSL2 untested).
+- **Windows?** Yes. Paste [one line](#install-pc) into PowerShell or cmd; no administrator needed. Tested on Windows 11, with
+  [a few limits](#not-on-windows-yet). WSL2 is untested.
 - **Other glasses, phones, watches?** For now G2 and the phone/browser web chat (`/chat`). Other devices are planned.
 - **I lost my phone.** On the PC, `scinco devices`, then `scinco revoke <id>`. Its token stops working at once.
 - **Can a bot do risky things on its own?** Bot rules make it ask before push, deploy, delete; on the glasses risky
@@ -383,6 +484,8 @@ A free quick tunnel gets a new URL whenever cloudflared restarts (reboot, crash)
 | `scinco start` / `stop` / `restart` | services |
 | `scinco run` | run in the foreground without a service manager (containers) |
 | `scinco setup` | set up again (token and devices are kept) |
+| `scinco update` | install the newest version (settings are kept). Pasting the install line again does the same |
+| `scinco add-pc` | on a hub: the line to paste on another PC |
 
 ### Uninstall
 
@@ -391,6 +494,7 @@ scinco uninstall          # services, app, cloudflared, voice model (settings an
 scinco uninstall --purge  # settings and paired devices too
 ```
 
+The same commands work on Windows; they also remove the Task Scheduler tasks and the folder added to your PATH.
 Bot folders (`~/Scinco`) are kept: hide them in Orca or delete them yourself. On the phone, remove Scinco in the Even app.
 
 ### Troubleshooting
@@ -399,7 +503,9 @@ Bot folders (`~/Scinco`) are kept: hide them in Orca or delete them yourself. On
 - **Phone: "Cannot reach your PC"**: `scinco status` (services, tunnel), `scinco logs`. Without the relay, if the tunnel URL changed, enter the new `scinco url` address on the phone.
 - **"This address is not the PC you paired with"**: that is another PC's address. Run `scinco pair` on your PC for a new code.
 - **Not starting after a reboot (Linux)**: `sudo loginctl enable-linger $USER`.
-- **No voice**: check `python3 -m venv` works (Debian/Ubuntu: `sudo apt install python3-venv`), then `scinco setup`. The first recognition downloads the model (about 500 MB).
+- **Not starting after a reboot (Windows)**: it starts after you sign in. `scinco status`, `scinco start`, then `scinco setup`.
+- **`scinco` is not found (Windows)**: open a new window; the ones already open do not know the new PATH.
+- **No voice**: check `python3 -m venv` works (Debian/Ubuntu: `sudo apt install python3-venv`; Windows: Python 3 from python.org), then `scinco setup` in a new window. The first recognition downloads the model (about 500 MB).
 - **A bot does not answer**: open its chat in the Orca app and check your Claude sign-in and usage.
 
 ### Free and open source
@@ -413,7 +519,7 @@ your own PC. Feedback and contributions: [issues](../../issues), [CONTRIBUTING.m
 - `bridge/` — the PC bridge (Node 22, TypeScript, no runtime dependencies), `bridge/stt/` speech-to-text worker
 - `plugin/` — the glasses app (Even Hub SDK); `scripts/pack.sh` builds the `.ehpk`
 - `relay/` — the relay (Cloudflare Worker): `relay/deploy.sh`
-- `cli/scinco.mjs`, `install.sh` — setup and the `scinco` command; `templates/` — the bots' rules
+- `cli/`, `install.sh`, `install.ps1` — setup and the `scinco` command; `scripts/add-pc.*` — connect a PC to a hub; `templates/` — the bots' rules
 
 Tests: `cd bridge && npm i && npm test`, `cd plugin && npm i && npm test`, `node relay/test.mjs`.
 

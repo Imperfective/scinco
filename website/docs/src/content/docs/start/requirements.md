@@ -16,12 +16,12 @@ sidebar:
 |---|---|
 | macOS | 지원 |
 | Linux | 지원 (systemd user 서비스) |
-| Windows | 준비 중 (WSL 안의 Linux도 아직 확인 전) |
+| Windows | 지원 (Windows 11에서 확인. WSL은 아직 확인 전) |
 
 - **[Orca](https://orca.dev)** 를 설치하고 로그인해 두세요. %NAME%의 봇은 Orca에서 돌아요. 다른 도구는 [연동](/integrations/)을 보세요.
 - Orca 안의 Claude Code를 **내 Claude 계정(구독)** 으로 로그인. 에이전트는 내 AI 사용량으로 돌아요.
 - **Node.js 22.18 이상** (없으면 Orca에 들어 있는 Node를 써요)
-- 음성 입력: **python3** (venv). 음성 인식 모델은 처음 쓸 때 받아요 (약 500MB).
+- 음성 입력: **python3** (venv), Windows는 [python.org](https://python.org)의 **Python 3**. 음성 인식 모델은 처음 쓸 때 받아요 (약 500MB).
 - PC는 켜져 있고 인터넷에 연결돼 있어야 해요. 공유기 포트를 열 필요는 없어요 (Cloudflare 터널을 씁니다).
 
 ## 무료예요

@@ -8,6 +8,6 @@ Scinco puts the AI coding agents on your own PC on your Even Realities G2 glasse
 - Several bots: each has its own folder and rules.
 
 YOU NEED YOUR OWN PC
-Scinco does nothing by itself. You need a Mac or Linux PC that stays on, with Orca (orca.dev) and an AI account of your own, such as a Claude subscription. Run one command on the PC (scinco.dev), then enter the PC address and 6-digit code in the app.
+Scinco does nothing by itself. You need a Mac, Linux or Windows PC that stays on, with Orca (orca.dev) and an AI account of your own, such as a Claude subscription. Run one command on the PC (scinco.dev), then enter the PC address and 6-digit code in the app.
 
 Free and open source (MIT). No Scinco account, no ads, no tracking. An independent app, not affiliated with Even Realities or Orca.

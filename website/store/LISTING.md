@@ -43,15 +43,15 @@ Check before every upload; it fails on an opaque, wrong-size, missing or not gre
 |---|---|
 | Does the app need an account? | No Scinco account. The user pairs the app with their own PC by a one-time 6-digit code (5 minutes). The agents on that PC use the user's own AI account, signed in on the PC, never in the app. |
 | Does it need an API key? Are keys in the package? | No. The app asks for no API key and the `.ehpk` contains none. The only credential is a token the user's PC gives to each paired phone; the PC stores its hash and can revoke it. |
-| Does it need a backend? | Yes, the user's own: the open-source Scinco bridge on their Mac or Linux PC, with Orca (https://orca.dev). Install: `curl -fsSL https://scinco.dev/install.sh \| sh`. Without a paired PC the glasses show what to do. |
+| Does it need a backend? | Yes, the user's own: the open-source Scinco bridge on their Mac, Linux or Windows PC, with Orca (https://orca.dev). Install: `curl -fsSL https://scinco.dev/install.sh \| sh`, on Windows `irm https://scinco.dev/install.ps1 \| iex` in PowerShell. Without a paired PC the glasses show what to do. |
 | Which domains, and whose? | `relay.scinco.dev`: ours, a Cloudflare Worker (source in `relay/`) that forwards requests to the user's PC and stores no content. `*.trycloudflare.com`: the free Cloudflare quick tunnel the user's own PC opens; its host name is random, so a wildcard is needed. |
 | What is stored on our side? | Per PC, in the relay only: bridge id, current tunnel address, hash of the registration secret, relay key, last registration time. Deleted after 60 days without a registration. |
 | Payments? | None. Free, open source (MIT). |
 
 ## Changelog for the first public version (≤ 500 each)
 
-- English: `See your PC's AI coding agents on your glasses: talk to them, answer with numbered buttons, and follow every session. Needs your own Mac or Linux PC with Orca.`
-- Korean: `내 PC의 AI 코딩 에이전트를 안경에서: 말로 지시하고, 번호 버튼으로 답하고, 모든 세션을 봅니다. Orca가 설치된 내 Mac 또는 Linux PC가 필요합니다.`
+- English: `See your PC's AI coding agents on your glasses: talk to them, answer with numbered buttons, and follow every session. Needs your own Mac, Linux or Windows PC with Orca.`
+- Korean: `내 PC의 AI 코딩 에이전트를 안경에서: 말로 지시하고, 번호 버튼으로 답하고, 모든 세션을 봅니다. Orca가 설치된 내 Mac, Linux 또는 Windows PC가 필요합니다.`
 
 ## Note to the reviewer
 

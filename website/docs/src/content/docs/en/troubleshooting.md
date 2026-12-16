@@ -5,6 +5,16 @@ description: Fix connection, voice and bot problems.
 
 Start on your PC with `scinco status` (services, tunnel, relay, bots, devices) and `scinco logs`.
 
+## Windows: “'irm' is not recognized as an internal or external command”
+
+That is the PowerShell line pasted into the Command Prompt (cmd). In a window whose lines start with `C:\>`, use this one. `curl … | sh` does not work on Windows either.
+
+```bat
+powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
+```
+
+If `scinco` is not found, open a **new window**: the ones that were already open do not know the new PATH.
+
 ## “Cannot reach the Orca runtime”
 
 Keep the Orca app open or run `orca serve`; check with `orca status`.
@@ -27,9 +37,14 @@ That is another PC's address. Run `scinco pair` on the PC you want for a new cod
 
 Run `sudo loginctl enable-linger $USER` once so user services start without logging in.
 
+## Not starting after a reboot (Windows)
+
+It starts **after you sign in** to Windows. If it does not, look at `scinco status` and run `scinco start`. If that fails, run `scinco setup` again.
+
 ## No voice
 
-- Check that `python3 -m venv` works (Debian/Ubuntu: `sudo apt install python3-venv`), then `scinco setup`.
+- Windows: install Python 3 from [python.org](https://python.org), then run `scinco setup` in a new window.
+- macOS, Linux: check that `python3 -m venv` works (Debian/Ubuntu: `sudo apt install python3-venv`), then `scinco setup`.
 - The first recognition downloads the model (about 500 MB).
 - If you keep getting “Didn't catch that”, try a quieter place and speak a little louder and clearer.
 
