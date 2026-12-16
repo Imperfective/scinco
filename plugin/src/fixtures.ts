@@ -1,6 +1,6 @@
 // Fixture states for the extra screens (tests, and `?fixture=<name>` in the simulator for the
 // design mockups under design/extra/). Not used on the phone.
-import { sortSessions, type BotCard, type DeviceInfo, type Ui } from './screens.ts'
+import { buttons, replyPages, sortSessions, type BotCard, type DeviceInfo, type Ui } from './screens.ts'
 
 const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
 const sessions = sortSessions([
@@ -294,4 +294,26 @@ export const itemScreens: Record<string, Ui> = {
   'items-3-session-options': { ...orch, settings, version: '0.8.2', screen: 'session', session: w1, focus: 0 },
   'items-4-group': { ...v074Screens['v4-2-group-blocked'], version: '0.8.2' },
 }
+// 0.8.3: a long Korean reply on the bot screen is paged, never cut ("…" was a regression).
+const longReply = {
+  prompt: 'CLAUDE.md 정리 상태 알려줘', status: 'completed' as const,
+  text: [
+    'CLAUDE.md 를 다시 읽고 정리했어요. 지금은 세 부분으로 나뉘어 있어요: 프로젝트 소개, 작업 규칙, 배포 절차.',
+    '작업 규칙에는 커밋 메시지 형식, 테스트를 먼저 돌리는 순서, 비밀값을 절대 출력하지 않는다는 규칙이 들어 있어요.',
+    '배포 절차는 GitHub 프리릴리스로 바꾼 내용을 반영했고, 예전 다운로드 폴더 이야기는 지웠어요.',
+    '중복이던 "안경 화면 디자인" 절은 하나로 합쳤고, 오래된 0.6 시절 메모는 history.md 로 옮겼어요.',
+    '빠진 것: 연속성(Continuity) 복구 코드를 어디에 두는지에 대한 안내. 이건 주인님이 정할 일이라 비워 뒀어요.',
+    '마지막 줄까지 보이면 페이지가 제대로 넘어간 거예요. 끝.',
+  ].join('\n'),
+}
+const longView: Ui = { ...orch, settings, version: '0.8.3', done: longReply, sessions: orchSessions }
+const pageAt = (u: Ui, k: number) => buttons(u).findIndex((b) => b.action === `page:${k}`)
+const longPages = replyPages(longView).pages
+Object.assign(itemScreens, {
+  'items-5-long-p1': { ...longView, focus: 0 },
+  'items-5b-long-p2': { ...longView, focus: pageAt(longView, 2) },
+  'items-5c-long-last': { ...longView, focus: pageAt(longView, longPages) },
+  'items-5d-long-full': { ...longView, screen: 'full', page: 0 },
+  'items-5e-long-full-last': { ...longView, screen: 'full', page: 99 },
+})
 Object.assign(extraScreens, itemScreens)

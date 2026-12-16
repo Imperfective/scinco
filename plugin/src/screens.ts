@@ -650,6 +650,8 @@ export function buttons(ui: Ui): Button[] {
       return [
         ...BOT_BUTTONS,
         ...asksButton(ui),
+        // 0.8.3: the rest of the reply (pages 2..n), then the numbered items.
+        ...pageButtons(ui),
         ...itemButtons(ui),
         ...readMore(ui),
         ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
@@ -817,6 +819,39 @@ export function isEmptyList(ui: Ui): boolean {
 }
 
 const DONE_TITLE: Record<NonNullable<Done['status']>, string> = { completed: tr('완료'), failed: tr('실패'), cancelled: tr('중단됨') }
+
+/** The whole result for the bot screen's pages (0.8.3): every reply line, then what changed. */
+export function resultAll(d: Done): string[] {
+  const facts: string[] = []
+  const files = d.changedFiles ?? []
+  if (files.length) facts.push(fit(tr('· 파일 {0}개: {1}', files.length, files.map((f) => f.split('/').pop()).join(', ')), LEFT_TEXT_W))
+  if (d.tests) facts.push(fit(tr('· 테스트 {0} 통과{1}', d.tests.passed, d.tests.failed ? tr(' · {0} 실패', d.tests.failed) : ''), LEFT_TEXT_W))
+  const lead = d.status === 'failed' ? tr('실패했어요. ') : d.status === 'cancelled' ? tr('작업을 멈췄어요. ') : ''
+  const said = d.status === 'cancelled' ? d.text.replace(/^\s*중단됨\s*:?\s*/, '') : d.text
+  const body = saidLines(lead + (said || (d.status ? '' : tr('(응답 없음)'))), LEFT_TEXT_W)
+  while (body.length && body.at(-1) === '') body.pop()
+  return [...body, ...(facts.length ? ['', ...facts] : [])]
+}
+
+/** The bot's own message on a bot screen without a bubble ("(Glass 알림)" is not mine). */
+const hasBubble = (text?: string) => !!text && !/^\(.*\)$/.test(text.trim())
+
+/**
+ * 0.8.3: the bot screen's reply, paged so nothing is cut ("…" was a regression): the lines, the
+ * lines per page (below the bubble when there is one) and the page count.
+ */
+export function replyPages(ui: Ui): { lines: string[]; room: number; pages: number } {
+  if (ui.screen !== 'result' || isGroup(ui) || !ui.done) return { lines: [], room: 1, pages: 0 }
+  const lines = resultAll(ui.done)
+  const room = Math.floor((258 - (hasBubble(ui.done.prompt) ? 82 : 38)) / 27)
+  return { lines, room, pages: Math.max(1, Math.ceil(lines.length / room)) }
+}
+
+/** Pages 2..n of the reply as focus stops of the left column ("쪽 2/3"): ▼ past the bot buttons reads on. */
+function pageButtons(ui: Ui): Button[] {
+  const { pages } = replyPages(ui)
+  return Array.from({ length: Math.max(0, pages - 1) }, (_, i) => ({ label: tr('{0}/{1}쪽', i + 2, pages), action: `page:${i + 2}`, left: true }))
+}
 
 /** Result screen body: the reply's first lines, then what changed (files, tests). */
 export function resultLines(d: Done, room: number): string[] {
@@ -1066,7 +1101,7 @@ export function render(ui: Ui): Page {
   /** 0.8.2: the numbered work items under `top` lines, scrolled so the focused one shows (▶). */
   const addItems = (top: string[], y = 38): boolean => {
     const all = buttons(ui)
-    const items = all.map((b, i) => ({ b, i })).filter((x) => x.b.left)
+    const items = all.map((b, i) => ({ b, i })).filter((x) => x.b.action.startsWith('item:'))
     if (!items.length) return false
     const room = Math.floor((258 - y) / 27) - top.length
     const k = items.findIndex((x) => x.i === ui.focus)
@@ -1380,11 +1415,25 @@ export function render(ui: Ui): Page {
       head = header(`${st === 'failed' ? '●' : '■'} ${name}  ${DONE_TITLE[st]}`, headRight(ui))
       const bubble = addBubble(d.prompt)
       const y = bubble ? 82 : 38
-      // 0.8.2: with work items, the latest answer gets two lines ("대화 넘겨보기" pages it), the numbered list below.
-      if (workItems(ui).length && addItems(resultLines({ ...d, changedFiles: undefined, tests: undefined }, 2), y)) break
-      addLeft(resultLines(d, Math.floor((258 - y) / 27)), y)
-      hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
+      // 0.8.3: the whole reply, paged (▼ past the bot buttons: 2/3쪽, 3/3쪽), then the numbered items.
+      const doc = replyPages(ui)
+      const at = buttons(ui)[ui.focus]
+      if (at?.action.startsWith('item:') && addItems([], y)) break
+      const k = at?.action.startsWith('page:') ? Number(at.action.slice(5)) : 1
+      const shown = doc.lines.slice((k - 1) * doc.room, k * doc.room)
+      // The last page: the numbered items below the reply when there is room.
+      const items = k === doc.pages ? workItems(ui).map((s, i) => itemText(ui, s, i)) : []
+      const free = doc.room - shown.length - 1
+      if (items.length && free >= 1) {
+        const list = items.length <= free ? items : [...items.slice(0, free - 1), tr('  ▼ {0}개 더', items.length - free + 1)]
+        shown.push('', ...list.map((l) => fit(l, LEFT_TEXT_W)))
+      }
+      addLeft(shown, y)
       addButtons()
+      const more = doc.pages > 1 ? tr('{0}/{1}쪽  ', k, doc.pages) : ''
+      hint = k > 1 ? tr('{0}▲▼ 쪽 넘김  ● 크게 보기  ●● 봇 목록', more)
+        : doc.pages > 1 ? tr('{0}▼ 버튼 아래로 다음 쪽  ●● 봇 목록', more)
+        : tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
       break
     }
     case 'asks': {

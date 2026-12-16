@@ -7,9 +7,9 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, askItems, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { ARMED_ACTIONS, NOT_HEARD, agentBot, askItems, replyPages, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
-import { META } from './view'
+import { BODY_LINES, META } from './view'
 import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
 import { checkBridge, setupPublic, showSetup, wakeAudio } from './public.ts'
@@ -1542,6 +1542,13 @@ async function act(action: string): Promise<void> {
   }
   if (action.startsWith('hist:')) return history(action.slice(5))
   if (action.startsWith('item:')) return openItem(action.slice(5))
+  if (action.startsWith('page:')) {
+    // 0.8.3: a reply page of the bot screen: tap = the full-width view, near the same place.
+    const { room } = replyPages(ui)
+    ui.page = Math.min(fullPages(ui) - 1, Math.floor(((Number(action.slice(5)) - 1) * room * 0.63) / BODY_LINES))
+    ui.screen = 'full'
+    return draw()
+  }
   if (action.startsWith('sopt:')) {
     // 0.8.2: a numbered option of a worker's question, sent to it as a direct instruction.
     const s = ui.session
