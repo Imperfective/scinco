@@ -1581,7 +1581,7 @@ async function cancelSpeak(): Promise<void> {
     return toBots()
   }
   if (back === 'list') return toList()
-  if (back === 'session' && about && !about.main) {
+  if ((back === 'session' || back === 'readmenu') && about && !about.main) {
     ui.session = ui.sessions.find((s) => s.id === about.id) ?? about
     ui.screen = 'session'
     return draw()
@@ -1724,6 +1724,11 @@ async function act(action: string): Promise<void> {
         await refreshSessions()
         if (r.action === 'stopped') {
           ui.session = ui.sessions.find((x) => x.id === s.id) ?? s
+          // 0.8.7: from 설정, back on the session screen (now finished).
+          if (ui.screen === 'botset') {
+            ui.screen = 'session'
+            ui.focus = 0
+          }
           return draw()
         }
         toList()
@@ -1778,6 +1783,19 @@ async function act(action: string): Promise<void> {
     case 'resume-read':
       // The reader's menu: back to where the owner was reading.
       ui.screen = 'full'
+      ui.armed = false
+      return draw()
+    case 'more':
+      // 0.8.6 "더 보기": the menu with every action; ●● comes back to this screen.
+      return openMenu('origin')
+    case 'menu-back':
+    case 'setback':
+      return menuOrigin()
+    case 'botset':
+      // 0.8.7 "설정": 모델·노력 / 봇 끄기 / 봇 삭제 (a session: its 모델·노력).
+      ui.screen = 'botset'
+      ui.focus = 0
+      ui.armed = false
       return draw()
     case 'later':
       return answer(a?.options?.at(-1), 'deny')
@@ -1937,28 +1955,16 @@ async function onGesture(g: Gesture): Promise<void> {
       // 0.8.5 reader: ▲▼ scroll a few lines; ● / ●● open the menu (an open question: ● answers it).
       if (g === 'up') ui.page = Math.max(0, Math.min(ui.page, readerLast(ui)) - 1)
       if (g === 'down') ui.page = Math.min(readerLast(ui), ui.page + 1)
-      if (g === 'tap' || g === 'double') {
-        if (onMain() && ui.approval && g === 'tap') {
-          ui.screen = 'convo'
-          ui.focus = 0
-          return draw()
-        }
-        if (!onMain() && ui.session) {
-          // A session's menu is its own screen (직접 지시, 묻기, 끄기·닫기).
-          ui.screen = 'session'
-          ui.focus = 0
-          return draw()
-        }
+      // 0.8.6: ● back to the screen it came from (an open question: ● answers it); ●● the menu.
+      if (g === 'tap') {
         if (onMain() && ui.approval) {
           ui.screen = 'convo'
           ui.focus = 0
           return draw()
         }
-        ui.screen = 'readmenu'
-        ui.focus = 0
-        ui.armed = false
-        return draw()
+        return menuOrigin()
       }
+      if (g === 'double') return openMenu('full')
       return draw()
     }
     case 'botdel':
@@ -2002,6 +2008,7 @@ async function onGesture(g: Gesture): Promise<void> {
     case 'status':
     case 'asks':
     case 'readmenu':
+    case 'botset':
     case 'botoff':
     case 'stop':
     case 'session':
@@ -2014,7 +2021,9 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'double') {
         if (ui.screen === 'stop') return act('resume')
         if (ui.screen === 'botoff') return act('offcancel')
-        if (ui.screen === 'status' || ui.screen === 'asks' || ui.screen === 'readmenu') return toBot()
+        if (ui.screen === 'botset') return menuOrigin()
+        if (ui.screen === 'readmenu') return ui.menuBack === 'origin' ? menuOrigin() : act('resume-read')
+        if (ui.screen === 'status' || ui.screen === 'asks') return toBot()
         if (ui.screen === 'session') return toList(ui.session?.id)
         if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
         // Level 1: double tap goes up to the bot list, or to what the banner points at (another
@@ -2027,6 +2036,26 @@ async function onGesture(g: Gesture): Promise<void> {
       return draw()
     }
   }
+}
+
+/** 0.8.6: the menu (screen 'readmenu') of the bot screen or of the open session; `back` = where ●● goes. */
+function openMenu(back: 'full' | 'origin'): void {
+  ui.menuBack = back
+  ui.screen = 'readmenu'
+  ui.focus = 0
+  ui.armed = false
+  draw()
+}
+
+/** Back to the screen the reader or the menu belongs to: the session, or the bot screen. */
+function menuOrigin(): void {
+  if (!onMain() && ui.session) {
+    ui.screen = 'session'
+    ui.focus = 0
+    ui.armed = false
+    return draw()
+  }
+  toBot()
 }
 
 /** Root-page double tap: the system exit confirmation (mode 1), as Even Hub review requires. */
@@ -2124,7 +2153,7 @@ async function connect(): Promise<void> {
     void loadSettings()
     void refreshMemory(true)
     if (ui.screen === 'bots') draw()
-    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff'].includes(ui.screen)) ui.screen = 'result'
+    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff', 'botset', 'readmenu'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
       ui.session = mainSession()
       ui.screen = ui.approval || ui.active ? 'convo' : 'result'

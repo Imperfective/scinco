@@ -312,16 +312,35 @@ const longReply = {
     '작업 규칙에는 커밋 메시지 형식, 테스트를 먼저 돌리는 순서, 비밀값을 절대 출력하지 않는다는 규칙이 들어 있어요.',
     '배포 절차는 GitHub 프리릴리스로 바꾼 내용을 반영했고, 예전 다운로드 폴더 이야기는 지웠어요.',
     '중복이던 "안경 화면 디자인" 절은 하나로 합쳤고, 오래된 0.6 시절 메모는 history.md 로 옮겼어요.',
+    '',
+    '바뀐 곳을 차례로 적으면 이래요.',
+    '1. 맨 위 소개는 세 줄로 줄였어요. 무엇을 하는 저장소인지, 누가 쓰는지, 어디서 도는지만 남겼어요.',
+    '2. 작업 규칙의 테스트 순서는 플러그인 먼저, 브리지 다음, 마지막에 시뮬레이터 화면 확인이에요.',
+    '3. 배포는 태그를 올리고 GitHub 프리릴리스에 .ehpk 와 .sha256 을 붙이는 것으로 끝나요.',
+    '4. Even Hub 업로드와 베타 올리기는 주인님이 직접 하는 일로 따로 적었어요.',
+    '',
     '빠진 것: 연속성(Continuity) 복구 코드를 어디에 두는지에 대한 안내. 이건 주인님이 정할 일이라 비워 뒀어요.',
-    '마지막 줄까지 보이면 페이지가 제대로 넘어간 거예요. 끝.',
+    '마지막 줄까지 보이면 스크롤이 끝까지 내려간 거예요. 끝.',
   ].join('\n'),
 }
-const longView: Ui = { ...orch, settings, version: '0.8.5', done: longReply, sessions: orchSessions }
+const longView: Ui = { ...orch, settings, version: '0.8.7', done: longReply, sessions: orchSessions }
 Object.assign(itemScreens, {
   'items-5-long-bot': { ...longView, focus: 0 },
   'items-5b-long-read-top': { ...longView, screen: 'full', page: 0 },
   'items-5c-long-read-end': { ...longView, screen: 'full', page: readerLast({ ...longView, screen: 'full' }) },
   'items-5d-long-menu': { ...longView, screen: 'readmenu', page: 2, focus: 0 },
   'items-5e-long-bot-item': { ...longView, focus: buttons(longView).findIndex((b) => b.action === 'item:w1') },
+})
+// 0.8.7: the owner's numbered order (1 글보기 … 6 설정), 확인 필요 (0) dim, the 설정 level, a session's 설정.
+const calm = orchSessions.map((x) => (x.state === 'answer' ? { ...x, state: 'working' as const } : x))
+const wSet = { ...w1, settings: 'chat' as const }
+const sessView: Ui = { ...orch, settings, version: '0.8.7', screen: 'session', session: wSet, sessions: orchSessions.map((x) => (x.id === 'w1' ? wSet : x)), sessionSettings: { ...settings, model: 'sonnet', modelLabel: 'Sonnet 5.5', effort: 'high', id: 'w1' } }
+Object.assign(itemScreens, {
+  'v087-1-bot': { ...longView, focus: 0 },
+  'v087-1b-bot-asks0': { ...longView, sessions: calm, focus: 2 },
+  'v087-2-botset': { ...longView, screen: 'botset', focus: 0 },
+  'v087-3-session': { ...sessView, focus: 6 },
+  'v087-4-session-set': { ...sessView, screen: 'botset', focus: 0 },
+  'v087-4b-session-set-armed': { ...sessView, screen: 'botset', focus: 1, armed: true },
 })
 Object.assign(extraScreens, itemScreens)

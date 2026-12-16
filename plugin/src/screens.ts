@@ -42,7 +42,7 @@ export interface Session {
   settings?: 'chat' | 'terminal'
 }
 
-export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'readmenu'
+export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'readmenu' | 'botset'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -195,6 +195,8 @@ export interface Ui {
   focus: number
   /** Full-view page (0-based). */
   page: number
+  /** 0.8.6: where ●● in the menu ('readmenu') goes: back to the reader, or to the screen ("더 보기"). */
+  menuBack?: 'full' | 'origin'
   /** Second confirm: the dangerous button was tapped once. */
   armed: boolean
   // The Glass conversation (main session).
@@ -282,6 +284,8 @@ export interface Button {
   short?: string
   /** 0.8.2: a work item ("#1 …") drawn in the left list of the bot screen, not in the right column. */
   left?: boolean
+  /** 0.8.7: drawn dimmer (확인 필요 (0): nothing waits, but it keeps its place). */
+  dim?: boolean
 }
 
 // Geometry.
@@ -319,7 +323,7 @@ const OPT_TEXT_W = OPT.w - 2 * (1 + OPT_PAD) - 6
 const optH = (lines: number) => lines * 27 + 2 * (1 + OPT_PAD)
 
 /** Border/padding of bordered boxes, by container role (glasses.ts). */
-export const PADDING: Record<string, number> = { bubble: 4, btn: 10, card: 7, bot: 7, box: 6, banner: 0, opt: OPT_PAD, menu: 2 }
+export const PADDING: Record<string, number> = { col: 2, bubble: 4, btn: 10, card: 7, bot: 7, box: 6, banner: 0, opt: OPT_PAD, menu: 2 }
 
 // 0.8.5: a fixed right column. Up to 4 buttons keep the owner's 50 px buttons; more become one
 // bordered menu box (the firmware draws at most 8 containers) with one line per button, so ▲▼
@@ -480,6 +484,69 @@ export const BOT_BUTTONS: readonly Button[] = [
 
 /** 0.8.5 "글보기": the reader (the latest reply, scrolled to the end); always the first button. */
 export const READ_BUTTON: Button = { label: tr('글보기'), action: 'full' }
+
+/** 0.8.6: the most lines of the fixed column before "더 보기" (the menu with every action) takes the last. */
+export const COLUMN_LINES = 7
+const MORE_BUTTON: Button = { label: tr('더 보기'), action: 'more' }
+const column = (list: Button[]): Button[] => list.length <= COLUMN_LINES ? list : [...list.slice(0, COLUMN_LINES - 1), MORE_BUTTON]
+
+/** 0.8.7 "설정": the second level of the bot screen (모델·노력, 봇 끄기, 봇 삭제) and of a session (모델·노력). */
+export const SET_BUTTON: Button = { label: tr('설정'), action: 'botset' }
+
+/**
+ * 0.8.7 (owner): the bot screen's fixed order, numbered: 1 글보기, 2 확인 필요 (n) (always there,
+ * dim at 0, so nothing shifts), 3 직접 말하기, 4 작업 현황, 5 전체 세션 보기, 6 설정; then 7 작업 멈추기
+ * while it works or 7 다시 시도 after a failure. `first` replaces 1 (the menu: 계속 읽기); a group has no 1.
+ */
+export function botColumn(ui: Ui, first: Button | null): Button[] {
+  const n = askItems(ui).length
+  const list: Button[] = [
+    ...(first ? [first] : []),
+    { label: tr('확인 필요 ({0})', n), action: 'asks', ...(n ? {} : { dim: true }) },
+    ...BOT_BUTTONS.filter((b) => b.action !== 'offask'),
+    SET_BUTTON,
+    ...(!isGroup(ui) && ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
+    ...(!isGroup(ui) && !ui.active && ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
+  ]
+  const from = first ? 1 : 2
+  return list.map((b, i) => ({ ...b, n: from + i }))
+}
+
+/** What "설정" holds: the bot's 모델·노력 / 봇 끄기 / 봇 삭제 (never Glass), or the open session's 모델·노력. */
+export function setButtons(ui: Ui): Button[] {
+  const session = !!ui.session && !ui.session.main && !ui.session.test
+  const s = ui.session
+  const live = s && s.state !== 'done'
+  const list: Button[] = session ? [
+        ...(s?.settings ? [SESSION_SETTINGS_BTN] : []),
+        // Its two-step confirm: the first tap arms, the second closes.
+        ...(s && (!live || s.canStop) ? [{ label: ui.armed ? tr('한 번 더 누름') : live ? tr('세션 끄기') : tr('세션 닫기'), action: 'kill', arm: true }] : []),
+      ]
+    : [
+        ...(isGroup(ui) ? [] : [SETTINGS_BTN]),
+        { label: tr('봇 끄기'), action: 'offask' },
+        // 0.7.1: delete for good (a warning screen first); never Glass.
+        ...(!isGroup(ui) && ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
+      ]
+  return [...list.map((b, i) => ({ ...b, n: i + 1 })), { label: tr('돌아가기'), action: 'setback' }]
+}
+
+/** One session's actions: the numbered options of its question, 직접 지시, 묻기, 끄기·닫기 (second tap). */
+function sessionActions(ui: Ui): Button[] {
+  const s = ui.session
+  const live = s && s.state !== 'done'
+  // 0.8.2: a worker's question with numbered options gets the numbered choice buttons first.
+  const c = sessionChoices(s)
+  const a = s ? { summary: s.summary, options: c.options } as Approval : undefined
+  return [
+    ...c.options.map((o, i) => ({ label: o, action: `sopt:${i}`, n: i + 1, rec: i === c.recommended, arm: riskyOption(a!, o) })),
+    ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
+    // A group has no bot to ask.
+    ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
+    // 0.8.7: the last is 설정 (this session's 모델·노력 and 세션 끄기·닫기), like the bot's.
+    ...(s && (s.settings || !live || s.canStop) ? [SET_BUTTON] : []),
+  ]
+}
 
 // ── Work items (0.8.2): the bot's sessions as a numbered list "#1 …", like the status summary ──
 
@@ -692,38 +759,29 @@ export function buttons(ui: Ui): Button[] {
       }
       // 0.7.3: the bot screen while the bot works: the four bot buttons, then stop and the rest.
       // 0.8.5: 글보기 first, the bot buttons, then stop; a fixed column (no paging entries).
-      return [
-        READ_BUTTON,
-        ...BOT_BUTTONS,
-        ...asksButton(ui),
-        ...(ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
-      ]
+      // 0.8.7: the owner's numbered order (botColumn).
+      return botColumn(ui, READ_BUTTON)
     }
     case 'result':
       // 0.7.4: a group (a bot elsewhere, e.g. on the Mac) gets the same four buttons; nothing else.
       // 0.8.2: then "확인 필요 (n)" and the numbered work items (the left list, ▼ past the buttons).
-      if (isGroup(ui)) return [...BOT_BUTTONS, ...asksButton(ui), ...itemButtons(ui)]
+      if (isGroup(ui)) return [...botColumn(ui, null), ...itemButtons(ui)]
       // 0.8.5: 글보기 first, then the actions (a fixed column), then the numbered items on the left.
       // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
       // first), in this order; 0.8.2: "확인 필요 (n)", the work items; then the rest further down.
-      return [
-        ...(ui.done ? [READ_BUTTON] : []),
-        ...BOT_BUTTONS,
-        ...asksButton(ui),
-        SETTINGS_BTN,
-        ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
-        // 0.7.1: delete for good (a warning screen first); never Glass.
-        ...(ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
-        ...itemButtons(ui),
-      ]
-    case 'readmenu':
-      // 0.8.5: the reader's menu (●● while reading): back to reading first, then the bot's actions.
-      return [
-        { label: tr('계속 읽기'), action: 'resume-read' },
-        ...BOT_BUTTONS,
-        ...asksButton(ui),
-        SETTINGS_BTN,
-      ]
+      // 0.8.6: past 7 lines the last one is "더 보기" (확인 필요 stays in the first six).
+      // 0.8.7: the owner's numbered order, 글보기 always first (the order never shifts).
+      return [...botColumn(ui, READ_BUTTON), ...itemButtons(ui)]
+    case 'readmenu': {
+      // 0.8.5: the reader's menu (●● while reading): back to reading first, then the actions.
+      // 0.8.6: also "더 보기" (menuBack 'origin'); a session's menu has the session's actions.
+      const session = !!ui.session && !ui.session.main && !ui.session.test
+      const back: Button = ui.menuBack === 'origin' ? { label: tr('돌아가기'), action: 'menu-back' } : { label: tr('계속 읽기'), action: 'resume-read' }
+      // 0.8.7: the bot's menu in the bot screen's numbered order (계속 읽기 in 글보기's place).
+      return session ? [back, ...sessionActions(ui)] : botColumn(ui, back)
+    }
+    case 'botset':
+      return setButtons(ui)
     case 'asks':
       // 0.8.2 "확인 필요": only the items waiting on the owner, numbered as on the bot screen.
       return [
@@ -755,22 +813,8 @@ export function buttons(ui: Ui): Button[] {
         { label: tr('닫기'), action: 'devclose' },
       ]
     case 'session': {
-      const s = ui.session
-      const live = s && s.state !== 'done'
-      // 0.8.2: a worker's question with numbered options gets the numbered choice buttons first.
-      const c = sessionChoices(s)
-      const a = s ? { summary: s.summary, options: c.options } as Approval : undefined
-      return [
-        // 0.8.5: 글보기 first, like the bot screen.
-        READ_BUTTON,
-        ...c.options.map((o, i) => ({ label: o, action: `sopt:${i}`, n: i + 1, rec: i === c.recommended, arm: riskyOption(a!, o) })),
-        ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
-        // A group has no bot to ask.
-        ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
-        // 0.8.5: the same "모델·노력" entry as the bot's, where this session's model can change.
-        ...(s?.settings ? [SESSION_SETTINGS_BTN] : []),
-        ...(s && (!live || s.canStop) ? [{ label: ui.armed ? tr('한 번 더 누름') : live ? tr('세션 끄기') : tr('세션 닫기'), action: 'kill', arm: true }] : []),
-      ]
+      // 0.8.5: 글보기 first, like the bot screen; 0.8.6: "더 보기" past 7 lines.
+      return column([READ_BUTTON, ...sessionActions(ui)])
     }
     case 'editor': {
       const ed = ui.editor
@@ -970,11 +1014,18 @@ export function fullLines(ui: Ui): string[] {
   const text = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? ui.reply)
   const me = prompt ? wrap(tr('나 › ') + clean(prompt).replace(/\s+/g, ' ').trim(), W - 20) : []
   const q = ui.approval ? ['', ...wrap('▶ ' + clean(ui.approval.summary), W - 20, '   ')] : []
-  return [...me, ...(me.length ? [''] : []), ...replyLines(text || tr('(아직 답이 없어요)'), `${botName(ui)} › `, W - 20), ...q]
+  // 0.8.6: the reader ends with what changed (files, tests), as the bot screen showed it.
+  const d = ui.active || ui.approval ? undefined : ui.done
+  const files = d?.changedFiles ?? []
+  const facts = [
+    ...(files.length ? wrap(tr('· 파일 {0}개: {1}', files.length, files.map((f) => f.split('/').pop()).join(', ')), W - 20) : []),
+    ...(d?.tests ? [tr('· 테스트 {0} 통과{1}', d.tests.passed, d.tests.failed ? tr(' · {0} 실패', d.tests.failed) : '')] : []),
+  ]
+  return [...me, ...(me.length ? [''] : []), ...replyLines(text || tr('(아직 답이 없어요)'), `${botName(ui)} › `, W - 20), ...q, ...(facts.length ? ['', ...facts] : [])]
 }
 
-/** Lines the reader moves per ▲▼ (half a screen, so the eye keeps its place). */
-export const READ_STEP = 4
+/** Lines the reader moves per ▲▼ (0.8.6: a screen less one line, so the eye keeps its place). */
+export const READ_STEP = BODY_LINES - 1
 
 const onMainSession = (ui: Ui) => !ui.session || !!ui.session.main
 
@@ -1120,15 +1171,39 @@ export function render(ui: Ui): Page {
     const list = all.filter((b) => !b.left)
     const at = all[ui.focus]
     const rf = at && !at.left ? list.findIndex((b) => b.action === at.action && b.label === at.label) : -1
-    if (list.length > MAX_BUTTONS) {
+    // 0.8.7: numbered buttons show their number in front ("3 직접 말하기"), also with a short label.
+    const text = (b: Button, focused: boolean) => focused && ui.armed && b.n ? label(b, focused) : b.n ? `${b.n} ${b.short ?? b.label}${b.rec ? tr(' (추천)') : ''}` : (b.short ?? label(b, focused))
+    const colScreen = ui.screen === 'result' || (ui.screen === 'convo' && !ui.approval)
+    if (colScreen && list.length > MAX_BUTTONS) {
+      // 0.8.7: the bot screen's column as up to three fixed boxes: 1 글보기 | 2 확인 필요 (dim at 0) |
+      // 3-7, so 확인 필요 (0) can be dimmer; the boxes never move, only ▶ and brightness change.
+      const parts: Button[][] = []
+      let i = 0
+      if (list[i]?.action === READ_BUTTON.action) parts.push([list[i++]])
+      if (list[i]?.action === 'asks') parts.push([list[i++]])
+      parts.push(list.slice(i))
+      let y = MENU.y, k = 0
+      parts.forEach((part, p) => {
+        const last = p === parts.length - 1
+        const h = last ? MENU.y + MENU.h - y : 27 + 2 * (1 + 2)
+        const room = Math.floor((h - 2 * (1 + 2)) / 27)
+        const local = rf - k
+        const on = local >= 0 && local < part.length
+        const top = on && local >= room ? Math.floor(local / room) * room : 0
+        const rows = part.slice(top, top + room).map((b, j) => fit((top + j === local ? '▶ ' : '   ') + clean(text(b, top + j === local)), MENU_TEXT_W))
+        add({ id: 10 + p, name: `col${p}`, x: MENU.x, y, w: MENU.w, h, text: rows.join('\n'), color: on ? BRIGHT : part.every((b) => b.dim) ? 1 : DIM, border: true })
+        y += h + 4
+        k += part.length
+      })
+    } else if (list.length > MAX_BUTTONS) {
       const top = rf < 0 ? 0 : Math.floor(rf / MENU_LINES) * MENU_LINES
-      const rows = list.slice(top, top + MENU_LINES).map((b, i) => fit((top + i === rf ? '▶ ' : '   ') + clean(b.short ?? label(b, top + i === rf)), MENU_TEXT_W))
+      const rows = list.slice(top, top + MENU_LINES).map((b, i) => fit((top + i === rf ? '▶ ' : '   ') + clean(text(b, top + i === rf)), MENU_TEXT_W))
       add({ id: 10, name: 'menu', ...MENU, text: rows.join('\n'), color: rf >= 0 ? BRIGHT : DIM, border: true })
     } else list.forEach((b, i) => {
       const focused = i === rf
       add({
         id: 10 + i, name: `btn${i}`, x: BTN.x, y: BTN.y + i * (BTN.h + BTN.gap), w: BTN.w, h: BTN.h,
-        text: fit((focused ? '▶ ' : '') + clean(b.short ?? label(b, focused)), BTN_TEXT_W), color: focused ? BRIGHT : DIM, border: true,
+        text: fit((focused ? '▶ ' : '') + clean(text(b, focused)), BTN_TEXT_W), color: focused ? BRIGHT : b.dim ? 1 : DIM, border: true,
       })
     })
     if (ui.armed) hint = tr('● 한 번 더: 실행   다른 동작: 취소')
@@ -1572,8 +1647,24 @@ export function render(ui: Ui): Page {
       // header's right side says where you are ("40%" / "끝"), ● or ●● opens the menu.
       const r = readerView(ui)
       head = header(tr('◁ {0}  글보기', name), r.where)
-      hint = ui.approval && onMainSession(ui) ? tr('▲▼ 스크롤  ● 답하러 가기  ●● 메뉴') : tr('▲▼ 스크롤  ● / ●● 메뉴')
+      // 0.8.6: ● back to the screen it came from, ●● the menu (an open question: ● answers it).
+      hint = ui.approval && onMainSession(ui) ? tr('▲▼ 스크롤  ● 답하러 가기  ●● 메뉴') : tr('▲▼ 스크롤  ● 돌아가기  ●● 메뉴')
       add({ id: 6, name: 'full', ...FULL, text: r.shown.join('\n'), color: BRIGHT })
+      break
+    }
+    case 'botset': {
+      // 0.8.7 "설정": the bot's 모델·노력 / 봇 끄기 (its two-step confirm) / 봇 삭제, or a session's 모델·노력.
+      const session = !!ui.session && !ui.session.main && !ui.session.test
+      const sm = session && ui.sessionSettings?.id === ui.session?.id ? ui.sessionSettings : undefined
+      head = header(tr('◁ {0}  설정', name), session ? (sm ? settingsText(sm) : '') : isGroup(ui) ? '' : settingsText(ui.settings))
+      addLeft(session ? [
+          ...(ui.session?.settings ? [...wrap(tr('모델·노력: 이 세션만, 다음 지시부터 적용돼요.'), LEFT_TEXT_W), ...(sm ? [fit(tr('지금: {0}', settingsText(sm)), LEFT_TEXT_W)] : []), ''] : []),
+          ...wrap(ui.session?.state === 'done' ? tr('세션 닫기: 한 번 더 누르면 목록에서 빠져요.') : tr('세션 끄기: 한 번 더 누르면 멈춰요.'), LEFT_TEXT_W),
+        ]
+        : isGroup(ui) ? wrap(tr('봇 끄기: 이 서버에서 도는 세션을 멈춰요.'), LEFT_TEXT_W)
+        : [...wrap(tr('모델·노력: 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', ...wrap(tr('봇 끄기: 한 번 더 확인한 뒤 꺼요.'), LEFT_TEXT_W)], 38, DIM)
+      addButtons()
+      hint = ui.armed ? tr('● 한 번 더: 실행   다른 동작: 취소') : tr('▲▼ 이동  ● 선택  ●● 돌아가기')
       break
     }
     case 'readmenu': {
@@ -1582,7 +1673,7 @@ export function render(ui: Ui): Page {
       head = header(tr('◁ {0}  메뉴', name), r.where)
       addLeft(r.shown.slice(0, 7).map((l) => fit(l, LEFT_TEXT_W)), 38, DIM)
       addButtons()
-      hint = tr('▲▼ 이동  ● 선택  ●● 봇 화면')
+      hint = ui.armed ? tr('● 한 번 더: 실행   다른 동작: 취소') : ui.menuBack === 'origin' ? tr('▲▼ 이동  ● 선택  ●● 돌아가기') : tr('▲▼ 이동  ● 선택  ●● 계속 읽기')
       break
     }
     case 'speak': {

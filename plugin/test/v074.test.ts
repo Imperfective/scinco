@@ -14,13 +14,14 @@ const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name
 test('the version shows on the bot screen header (with the model)', () => {
   assert.match(head(s['v4-1-glass']), /^■ Glass  완료 +Opus 5\.5 · v0\.7\.4$/)
   assert.match(head({ ...s['v4-1-glass'], screen: 'convo', active: true, reply: '하는 중\n' }), /v0\.7\.4$/)
-  assert.deepEqual(labels(s['v4-1-glass']).slice(1, 5), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기'])
+  assert.deepEqual(labels(s['v4-1-glass']).slice(2, 6), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
 })
 
 test('group bot screen: four buttons, why it cannot be reached, its newest session; sessions one tap away', () => {
   const g = s['v4-2-group-blocked']
   assert.match(head(g), /^● Even2 \(Mac\)  답변 필요 +v0\.7\.4$/)
-  assert.deepEqual(labels(g), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)'])
+  assert.deepEqual(labels(g), ['확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
+  assert.deepEqual(labels({ ...g, screen: 'botset' }), ['봇 끄기', '돌아가기'], 'a group: 설정 has only 봇 끄기')
   const left = box(g, 'left').replace(/\n/g, ' ')
   // 0.8.2: its sessions as the numbered list (needs-answer first) under the reach line.
   assert.match(left, /말하기 불가: .*연결돼 있지 않아요/)

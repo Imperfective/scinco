@@ -56,7 +56,10 @@ test('another bot\'s Level 1: its name, its model with the version, its sessions
   assert.match(texts(off).replace(/\n/g, ' '), /같은 이름으로 만들면 돌아와요/)
   const res = { ...off, screen: 'result' as const, focus: 0 }
   assert.match(head(res), /^■ Research  완료 +Sonnet 5\.5$/, 'the current model with its version in the header')
-  assert.deepEqual(labels(res), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '모델·노력', '봇 삭제'])
+  // 0.8.6: past 7 lines the last is "더 보기": the menu with every action, ●● back here.
+  // 0.8.7 (owner): numbered 1-6; 설정 holds 모델·노력, 봇 끄기 and (a made bot) 봇 삭제.
+  assert.deepEqual(labels(res), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
+  assert.deepEqual(buttons({ ...res, screen: 'botset', focus: 0 }).map((b) => b.label), ['모델·노력', '봇 끄기', '봇 삭제', '돌아가기'])
   assert.match(head(s['bots-12-model']), /모델·노력 +Sonnet 5\.5 · high$/)
   assert.deepEqual(labels(s['bots-12-model']).slice(0, 4), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5'])
   assert.match(head(s['bots-7-made']), /^■ 문서 정리  완료 +Opus 5\.5$/)

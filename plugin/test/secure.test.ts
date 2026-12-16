@@ -10,11 +10,13 @@ const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
 
 test('봇 삭제: at the end of a made bot\'s buttons (봇 끄기 is in the top four), never for Glass', () => {
-  assert.equal(labels(s['sec-1-botdel-button']).at(-1), '봇 삭제')
-  assert.equal(labels(s['sec-1-botdel-button'])[4], '봇 끄기')
+  // 0.8.7: 봇 삭제 is the last action of 설정 (before 돌아가기).
+  const all = (u: Ui) => [...labels(u), ...labels({ ...u, screen: 'botset' })]
+  assert.equal(labels({ ...s['sec-1-botdel-button'], screen: 'botset' }).at(-2), '봇 삭제')
+  assert.equal(labels(s['sec-1-botdel-button'])[5], '설정')
   const glass = { ...s['sec-1-botdel-button'], bot: { id: 'glass', name: 'Glass', default: true } }
-  assert.ok(!labels(glass).includes('봇 삭제'))
-  assert.ok(!labels(botScreens['bots-7-made']).includes('봇 삭제') === false, 'a made bot has it even when alone')
+  assert.ok(!all(glass).includes('봇 삭제'))
+  assert.ok(all(botScreens['bots-7-made']).includes('봇 삭제'), 'a made bot has it even when alone')
 })
 
 test('봇 삭제 warning: the text, 취소 focused, 삭제 needs one more tap', () => {

@@ -19,14 +19,14 @@ test('level 1 (0.7.3 bot screen): Glass\'s latest reply, 직접 말하기 / 작�
   assert.match(head(u), /^■ Glass  완료/)
   assert.match(left(u), /결제 모듈 세션/)
   assert.equal(sessionsLabel(u), '세션 2 ●', 'two live, one needs an answer')
-  assert.deepEqual(labels(u), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '모델·노력'])
+  assert.deepEqual(labels(u), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
   assert.equal(relatedSession(u)?.id, 'w1', 'the reply names ctx_7f3a91c2d0e4')
   assert.match(foot(u), /●● 봇 목록/, '0.7.0: the bot list is one double tap up')
   const ask = s['lv1-ask']
   assert.deepEqual(labels(ask), ['3번', '5번', '없음', '기타 · 말로 답하기', '글보기', '세션 2 ●', '세션 보기'])
-  assert.deepEqual(labels(s['lv1-working']), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
+  assert.deepEqual(labels(s['lv1-working']), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '작업 멈추기'])
   const empty = s['lv1-empty']
-  assert.deepEqual(labels(empty), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '모델·노력'])
+  assert.deepEqual(labels(empty), ['글보기', '확인 필요 (0)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
   assert.match(left(empty), /Glass 에게 직접 말하세요/)
 })
 
@@ -49,18 +49,22 @@ test('level 2: + 새 세션, live first, then past, then 지난 세션 모두 �
 test('level 3: 직접 지시 / Glass에게 묻기 / 세션 끄기 / 전체 보기; finished = 세션 닫기; second tap', () => {
   const u = s['lv3-session']
   assert.match(head(u), /^◁ ○ 입력 검증 +작업 중$/)
-  assert.deepEqual(labels(u), ['글보기', '직접 지시', 'Glass에게 묻기', '세션 끄기'])
+  // 0.8.7: the last is 설정 (세션 끄기·닫기 inside, its second tap there).
+  assert.deepEqual(labels(u), ['글보기', '직접 지시', 'Glass에게 묻기', '설정'])
+  const set = (x: Ui) => labels({ ...x, screen: 'botset' })
+  assert.deepEqual(set(u), ['세션 끄기', '돌아가기'])
   assert.match(left(u), /signup 폼의 입력 검증/)
   assert.match(left(u), /━+─+  2\/4/)
   assert.match(foot(u), /●● 세션 목록/)
   const armed = s['lv3-stop-confirm2']
-  assert.equal(labels(armed)[3], '한 번 더 누름')
+  assert.equal(set({ ...armed })[0], '한 번 더 누름')
   assert.match(foot(armed), /한 번 더: 세션 끄기/)
   const past = s['lv3-past']
-  assert.deepEqual(labels(past), ['글보기', '직접 지시', 'Glass에게 묻기', '세션 닫기'])
+  assert.deepEqual(labels(past), ['글보기', '직접 지시', 'Glass에게 묻기', '설정'])
+  assert.deepEqual(set(past), ['세션 닫기', '돌아가기'])
   assert.match(head(past), /지난 세션$/)
   const gone = { ...past, session: { ...past.session!, canStop: false } }
-  assert.equal(labels(gone)[3], '세션 닫기', 'a finished session can always be closed (taken off the list)')
+  assert.equal(set(gone)[0], '세션 닫기', 'a finished session can always be closed (taken off the list)')
   const notMine = { ...u, session: { ...u.session!, dispatchId: undefined } }
   assert.ok(!labels(notMine).includes('직접 지시'), 'direct only to workers Glass started')
 })
@@ -88,9 +92,10 @@ test('model picker: models with the current one ticked, then its effort levels',
 
 test('0.8.5 session model: "모델·노력" on a session that can change, the bot\'s picker for that session, header shows its model', () => {
   const sm = s['lv3-session-model']
-  assert.deepEqual(labels(sm), ['글보기', '직접 지시', 'Glass에게 묻기', '모델·노력', '세션 닫기'], 'like the bot screen: 글보기 first, 모델·노력 before the dangerous one')
+  assert.deepEqual(labels(sm), ['글보기', '직접 지시', 'Glass에게 묻기', '설정'])
+  assert.deepEqual(labels({ ...sm, screen: 'botset' }), ['모델·노력', '세션 닫기', '돌아가기'], '0.8.7: 설정 holds the session 모델·노력, then the dangerous one')
   assert.match(head(sm), /지난 세션 · Sonnet 5\.5$/)
-  assert.ok(!labels(s['lv3-past']).includes('모델·노력'), 'hidden where it cannot change (a Codex terminal, a closed one)')
+  assert.ok(!labels({ ...s['lv3-past'], screen: 'botset' }).includes('모델·노력'), 'hidden where it cannot change (a Codex terminal, a closed one)')
   assert.ok(!head(s['lv3-past']).includes('·'), 'no model shown before it is known')
   const m = s['lv3-model']
   assert.deepEqual(labels(m), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5', '노력 high'], 'same list as the bot\'s, current one marked')

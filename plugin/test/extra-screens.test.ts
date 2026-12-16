@@ -2,7 +2,7 @@
 // new request by voice, result / failed, stop confirmation, and the other-session banner.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PADDING, buttons, isEmptyList, render, resultLines, type Box, type Ui } from '../src/screens.ts'
+import { PADDING, buttons, fullLines, isEmptyList, render, resultLines, type Box, type Ui } from '../src/screens.ts'
 import { extraScreens, fixtureParts } from '../src/fixtures.ts'
 import { px } from '../src/view.ts'
 
@@ -59,7 +59,7 @@ test('empty: Level 1 explains Glass, with the four bot buttons', () => {
   assert.ok(!isEmptyList(base))
   assert.match(head(u), /^■ Glass  봇/)
   assert.match(text(u, 'left'), /Glass 에게 직접 말하세요/)
-  assert.deepEqual(labels(u), ['직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '모델·노력'])
+  assert.deepEqual(labels(u), ['글보기', '확인 필요 (0)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
 })
 
 test('new request: voice screens say 새 요청 and send as a new request', () => {
@@ -73,11 +73,13 @@ test('result: ■ 완료 with what changed; failed is ● 실패 with retry firs
   const r = extraScreens['extra-8-result']
   assert.match(head(r), /^■ Glass  완료/)
   // 0.8.5: the bot screen shows the reply's start (no bubble); 글보기 has all of it.
-  assert.deepEqual(labels(r), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '모델·노력'])
+  assert.deepEqual(labels(r), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
   const f = extraScreens['extra-9-failed']
   assert.match(head(f), /^● Glass  실패/)
   assert.match(text(f, 'left'), /^실패했어요\./)
-  assert.deepEqual(labels(f), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '모델·노력', '다시 시도'])
+  assert.deepEqual(labels(f), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '다시 시도'])
+  // 0.8.6: the reader ends with what changed.
+  assert.deepEqual(fullLines(r).slice(-2), ['· 파일 2개: payment.rs, payment.rs', '· 테스트 12 통과'])
   assert.match(head({ ...r, done: { ...done, status: 'cancelled' } }), /^■ Glass  중단됨/)
   assert.ok(resultLines({ text: '가 '.repeat(400) }, 6).length <= 6)
 })
@@ -91,7 +93,7 @@ test('stop: 계속하기 focused, 작업 멈추기 needs a second tap; working o
   const armed = extraScreens['extra-11-stop-confirm2']
   assert.equal(text(armed, 'btn1'), '▶ 한 번 더 누름')
   assert.match(text(armed, 'footer'), /한 번 더: 멈추기/)
-  assert.deepEqual(labels({ ...base, screen: 'convo', session: main, active: true }), ['글보기', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '봇 끄기', '확인 필요 (1)', '작업 멈추기'])
+  assert.deepEqual(labels({ ...base, screen: 'convo', session: main, active: true }), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '작업 멈추기'])
 })
 
 test('banner: another session needing an answer replaces the footer, not on the list', () => {
