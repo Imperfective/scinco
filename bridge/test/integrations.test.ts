@@ -133,7 +133,7 @@ test('codex: app-server turn with allowlisted command, file change for the sessi
       else await b.api('POST', '/approve', { id: ev.id, choice: 'session' })
     })
     const asks = evs.filter((e) => e.type === 'approval_request') as any[]
-    // npm test is on the bridge allowlist: answered by policy, the owner only sees the edit + question.
+    // git status only reads: answered by policy, the owner only sees the edit + question.
     assert.deepEqual(asks.map((a) => a.summary), ['파일 변경: src/a.ts', 'Ship it now?'])
     assert.ok(evs.some((e) => e.type === 'approval_resolved' && e.by === 'policy'))
     const done = evs.at(-1) as any
@@ -170,7 +170,9 @@ test('codex: app-server turn with allowlisted command, file change for the sessi
     })
     assert.equal((evs.at(-1) as any).status, 'cancelled')
     const sent = logOf(log)
-    assert.equal(sent.find((m) => m.method === 'thread/resume')?.params.threadId, 'thr-1')
+    const { cwd, approvalPolicy, sandbox } = sent.find((m) => m.method === 'thread/start').params
+    assert.deepEqual(sent.find((m) => m.method === 'thread/resume')?.params, { threadId: 'thr-1', cwd, approvalPolicy, sandbox }, 'a resumed thread keeps the rules it was started with')
+    assert.equal(sandbox, 'workspace-write')
     assert.equal(sent.find((m) => m.method === 'turn/steer')?.params.input[0].text, 'also update docs')
     assert.ok(sent.some((m) => m.method === 'turn/interrupt'))
   } finally {
@@ -196,6 +198,27 @@ test('codex: request_user_input as numbered options; "기타 · 말로 답하기
     assert.ok(logOf(log)[0].argv.join(' ').includes('--enable default_mode_request_user_input'))
   } finally {
     await b.close()
+    await provider.dispose()
+  }
+})
+
+test('codex: every resume carries the configured rules and its own folder, also after the app-server died', async () => {
+  const main = setup()
+  const other = setup()
+  const provider = new CodexProvider({ bin: fixture('fake-codex.mjs'), env: { FAKE_LOG: main.log }, approvalPolicy: 'on-request', sandbox: 'read-only' })
+  const resumes = () => logOf(main.log).filter((m) => m.method === 'thread/resume').map((m) => m.params)
+  const rules = { approvalPolicy: 'on-request', sandbox: 'read-only' }
+  try {
+    const a = await provider.start({ cwd: main.dir, resume: 'thr-a' })
+    await provider.start({ cwd: other.dir, resume: 'thr-b' })
+    const expected = [{ threadId: 'thr-a', cwd: main.dir, ...rules }, { threadId: 'thr-b', cwd: other.dir, ...rules }]
+    assert.deepEqual(resumes(), expected)
+    const server = (provider as any).server
+    await server.proc.kill()
+    await new Promise((r) => setTimeout(r, 20))
+    await a.send('go slow')
+    assert.deepEqual(resumes(), [...expected, expected[0]])
+  } finally {
     await provider.dispose()
   }
 })

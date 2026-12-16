@@ -31,7 +31,7 @@ test('turn streams, policy auto-approves allowlisted, owner approves dangerous, 
     assert.deepEqual(evs.map((e) => e.seq), evs.map((_, i) => i + 1))
 
     const asked = evs.filter((e) => e.type === 'approval_request') as any[]
-    assert.equal(asked.length, 2, 'the non-allowlisted command and the bot question reach the glasses; npm test does not')
+    assert.equal(asked.length, 2, 'the non-allowlisted command and the bot question reach the glasses; git status does not')
     assert.match(asked[0].command, /git push/)
     assert.deepEqual(asked[1].options, ['PR 만들기', '초안 PR', '나중에'])
     const resolved = evs.filter((e) => e.type === 'approval_resolved').map((e: any) => [e.by, e.option ?? e.choice])

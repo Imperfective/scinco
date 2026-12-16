@@ -20,7 +20,7 @@ import { DEFAULT_ALLOWLIST } from '../src/policy.ts'
 import { startBridge, TOKEN } from './helpers.ts'
 
 const fakeAcp = fileURLToPath(new URL('./fixtures/fake-acp.mjs', import.meta.url))
-const spec = (log: string) => ({ ...ACP_AGENTS.find((a) => a.id === 'opencode')!, command: fakeAcp, args: [], env: { FAKE_LOG: log } })
+const spec = (log: string) => ({ ...ACP_AGENTS.find((a) => a.id === 'opencode')!, prepare: undefined, command: fakeAcp, args: [], env: { FAKE_LOG: log } })
 const logOf = (file: string) => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
 const until = async (f: () => Promise<boolean>, ms = 5000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await f().catch(() => false)) return

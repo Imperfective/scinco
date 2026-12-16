@@ -4,7 +4,7 @@
 //   With any backend (Orca too), a bot made with an `agent` (POST /bots {agent, folder}) runs on that
 //   provider in its own folder, and "+ 새 세션" can start agent sessions in a chosen folder (hub.ts).
 //
-// One provider instance per id, shared by all bots (Codex: one app-server; ACP: one agent process).
+// One provider instance per id, shared by all bots (Codex: one app-server; ACP: one agent process, OpenCode one per set of permission rules).
 
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'

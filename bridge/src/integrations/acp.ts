@@ -16,7 +16,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { unwrapShell } from '../policy.ts'
 import { BaseSession, cleanEnv, JsonlProcess } from './base.ts'
+import { prepareOpenCode } from './opencode-rules.ts'
 import type { AgentProvider, AgentSession, Answer, ProviderStatus, SessionSettings, StartOptions } from './types.ts'
 
 export interface AcpAgentSpec {
@@ -28,12 +30,14 @@ export interface AcpAgentSpec {
   env?: Record<string, string>
   /** What the user installs / signs in with (shown when it is missing). */
   install: string
+  /** Extra environment for a session in `cwd`, worked out before the agent starts. */
+  prepare?: (bin: string, cwd: string, env: NodeJS.ProcessEnv) => Promise<Record<string, string>>
 }
 
 /** Known ACP agents (command names as installed by their npm packages / installers). */
 export const ACP_AGENTS: AcpAgentSpec[] = [
   { id: 'gemini', label: 'Gemini CLI', command: 'gemini', args: ['--acp'], install: 'npm i -g @google/gemini-cli, then `gemini` once to sign in (or GEMINI_API_KEY)' },
-  { id: 'opencode', label: 'OpenCode', command: 'opencode', args: ['acp'], install: 'npm i -g opencode-ai, then `opencode auth login`' },
+  { id: 'opencode', label: 'OpenCode', command: 'opencode', args: ['acp'], install: 'npm i -g opencode-ai, then `opencode auth login`', prepare: prepareOpenCode },
   { id: 'claude', label: 'Claude Code (ACP)', command: 'claude-agent-acp', args: [], install: 'npm i -g @agentclientprotocol/claude-agent-acp (uses your Claude Code login)' },
   { id: 'codex', label: 'Codex (ACP)', command: 'codex-acp', args: [], install: 'npm i -g @zed-industries/codex-acp (uses your `codex login`)' },
   { id: 'agy', label: 'Antigravity', command: 'agy', args: ['acp'], install: 'Antigravity CLI, then `agy acp --login`' },
@@ -253,7 +257,7 @@ export class AcpSession extends BaseSession implements AgentSession {
   async onPermission(id: number | string, p: any): Promise<void> {
     const options: Array<{ optionId: string; name: string; kind: string }> = p.options ?? []
     const tc = p.toolCall ?? {}
-    const command = typeof tc.rawInput?.command === 'string' ? tc.rawInput.command : Array.isArray(tc.rawInput?.command) ? tc.rawInput.command.join(' ') : undefined
+    const command = typeof tc.rawInput?.command === 'string' ? tc.rawInput.command : Array.isArray(tc.rawInput?.command) ? unwrapShell(tc.rawInput.command.map(String)) : undefined
     const a = await this.ask({ summary: String(tc.title ?? '허용할까요?'), ...permissionChoices(options), ...(command && tc.kind === 'execute' ? { command } : {}) })
     const optionId = pickPermission(options, a)
     this.conn.respond(id, { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } })
@@ -313,7 +317,8 @@ export class AcpProvider implements AgentProvider {
   readonly id: string
   readonly label: string
   readonly capabilities = { questions: true, approvals: true, steer: false, settings: true, resume: true }
-  private conn: AcpConnection | null = null
+  /** One agent process per prepared environment (a folder can have its own permission rules). */
+  private conns = new Map<string, AcpConnection>()
   private list: AcpSession[] = []
 
   readonly spec: AcpAgentSpec
@@ -344,8 +349,11 @@ export class AcpProvider implements AgentProvider {
     if (!existsSync(opts.cwd)) throw new Error(`no folder ${opts.cwd}`)
     const bin = this.bin()
     if (!bin) throw new Error(`${this.label} is not installed: ${this.spec.install}`)
-    this.conn ??= new AcpConnection(this.spec, bin, opts.cwd)
-    const s = new AcpSession(this.conn, this.spec, opts)
+    const extra = (await this.spec.prepare?.(bin, opts.cwd, cleanEnv(this.spec.env))) ?? {}
+    const key = JSON.stringify(extra)
+    let conn = this.conns.get(key)
+    if (!conn) this.conns.set(key, (conn = new AcpConnection({ ...this.spec, env: { ...this.spec.env, ...extra } }, bin, opts.cwd)))
+    const s = new AcpSession(conn, this.spec, opts)
     await s.open(opts)
     this.list.unshift(s)
     if (opts.prompt) await s.send(opts.prompt)
@@ -362,7 +370,7 @@ export class AcpProvider implements AgentProvider {
 
   async dispose(): Promise<void> {
     await Promise.all(this.list.map((s) => s.close()))
-    await this.conn?.stop()
-    this.conn = null
+    await Promise.all([...this.conns.values()].map((c) => c.stop()))
+    this.conns.clear()
   }
 }
