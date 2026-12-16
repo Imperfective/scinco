@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 0.8.6 in the simulator: a session's own model / effort (session screen header and "모델·노력",
+# 0.8.6/0.8.8 in the simulator: a session's own model / effort (session screen header and "모델·노력",
 # the bot's picker for that session, its effort levels, a busy terminal); then /chat with the same
 # option, against a throwaway fake bridge.
 #   Glasses fixtures (?fixture=lv3-*model*): shots/model-*.png; /chat: shots/chat-model-*.png
@@ -23,9 +23,9 @@ for _ in $(seq 30); do curl -sf "http://127.0.0.1:$VP/" >/dev/null && break; sle
 shot() { sleep "${2:-1}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/glasses"; echo "saved shots/$1.png"; }
 phone() { sleep "${2:-0.5}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/webview"; echo "saved shots/$1.png"; }
 
-for f in lv3-session-model lv3-model lv3-effort lv3-model-busy; do
+for f in v087-3-session v087-4-session-set lv3-model lv3-effort lv3-model-busy; do
   "$root/scripts/sim.sh" "http://127.0.0.1:$VP/?fixture=$f&lang=ko" >/dev/null
-  shot "model-${f#lv3-}" 4
+  shot "model-${f#*-}" 4
 done
 
 cat >"$STATIC/shot.html" <<'HTML'
@@ -35,6 +35,8 @@ HTML
   BRIDGE_STATE_DIR="$STATE" BRIDGE_TRASH_DIR="$STATE/trash" BRIDGE_STATIC_DIR="$STATIC" node src/main.ts) >/tmp/g2-model-bridge.log 2>&1 &
 BR_PID=$!
 for _ in $(seq 30); do curl -sf "127.0.0.1:$BR_PORT/healthz" >/dev/null && break; sleep 0.3; done
+"$root/scripts/sim.sh" "http://127.0.0.1:$BR_PORT/shot.html#t=$TOK&go=session%3Dfake-w2%26set%3D1" >/dev/null
+phone chat-model-0-set 6
 "$root/scripts/sim.sh" "http://127.0.0.1:$BR_PORT/shot.html#t=$TOK&go=session%3Dfake-w2%26model%3D1" >/dev/null
 phone chat-model-1-terminal 6
 "$root/scripts/sim.sh" "http://127.0.0.1:$BR_PORT/shot.html#t=$TOK&go=session%3Dfake-w1%26model%3D1" >/dev/null
