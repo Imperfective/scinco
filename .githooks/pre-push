@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse a push when the secret / private-data scan finds anything (scripts/scan.sh).
+exec "$(git rev-parse --show-toplevel)/scripts/scan.sh"

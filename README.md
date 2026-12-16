@@ -26,6 +26,9 @@ Your bots run in **Orca** on your own PC with your own Claude account. The glass
 curl -fsSL https://scinco.dev/install.sh | sh     # on your PC, then: scinco pair
 ```
 
+
+> Scinco 0.8.0 · one project, one codebase: this repository. Its history: [docs/history.md](docs/history.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ---
 
 ## 한국어

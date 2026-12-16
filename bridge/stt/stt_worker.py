@@ -1,4 +1,4 @@
-"""Speech-to-text worker for the Orca Glass bridge (faster-whisper, CPU, int8).
+"""Speech-to-text worker for the Scinco bridge (faster-whisper, CPU, int8).
 
 Protocol: one JSON object per line on stdin {"id", "path", "final"}; `path` holds raw PCM
 (16 kHz, s16le, mono) as the glasses send it. Answers one JSON line

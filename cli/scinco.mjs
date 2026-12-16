@@ -570,7 +570,7 @@ function help() {
   console.log(`${EDITION.appName} — scinco <command>
 
   setup [--no-voice] [--url=https://my.own.url] [--relay=<origin>|--no-relay] [--bot-name=Scinco] [--no-service]
-        [--shared]   (this Orca also runs another Orca Glass bridge: keep their workers apart)
+        [--shared]   (this Orca also runs another Scinco bridge: keep their workers apart)
   pair                     ${T('새 6자리 연결 코드', 'a new 6-digit pairing code')}
   status | url | devices | revoke <id> | logs
   start | stop | restart | run

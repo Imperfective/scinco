@@ -38,7 +38,7 @@
 //                      place the master token works. The TCP port (what the tunnel reaches) is never local.
 //   TUNNEL_METRICS / TUNNEL_LOG  cloudflared metrics address / log (finds the quick-tunnel URL)
 //   BRIDGE_PUBLIC_URL  a fixed URL instead (own named tunnel, LAN)
-//   BRIDGE_SHARED_ORCA=1  this Orca also runs another Orca Glass bridge (e.g. a test install next to the
+//   BRIDGE_SHARED_ORCA=1  this Orca also runs another Scinco bridge (e.g. a test install next to the
 //                      owner's): the default bot owns only Runs tagged [bot:<BOT_RUN_TAG>] (default scinco-main),
 //                      new bots' ids start with "sc", and no "other sessions" groups are listed
 //   RELAY_URL          relay origin the plugin talks to (registered with this bridge's id + secret)

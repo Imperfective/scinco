@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the public app (Scinco) .ehpk: GLASS_EDITION=public vite build into plugin/dist-public,
-# an app.json made from public/edition.json (its own package id and name, network whitelist = the
+# an app.json made from edition.json (its own package id and name, network whitelist = the
 # relay origin + the quick-tunnel origin), then `evenhub pack`.
-#   scripts/public/pack.sh [out.ehpk]
+#   scripts/pack.sh [out.ehpk]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/plugin"

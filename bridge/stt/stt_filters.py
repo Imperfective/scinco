@@ -1,4 +1,4 @@
-"""Guards against Whisper hallucinations for the Orca Glass voice input.
+"""Guards against Whisper hallucinations for the Scinco voice input.
 
 Whisper, trained on subtitled video, turns silence, noise or very short clips into YouTube-style
 closing lines ("다음 영상에서 만나요", "구독과 좋아요", "MBC 뉴스 ..."). Three layers stop them:

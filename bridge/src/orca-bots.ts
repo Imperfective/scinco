@@ -54,8 +54,8 @@ export function botRules(glassRules: string | null, bot: Pick<BotSpec, 'id' | 'n
   const head = [
     `# ${bot.name}`,
     '',
-    `너는 **${bot.name}** 다. 소유자${process.env.OWNER_NAME ? `(${process.env.OWNER_NAME})` : ''}가 Even Realities G2 안경으로 부리는 Orca Glass 봇 중 하나로,`,
-    '이 서버의 Orca 에서 상주한다. 기본 봇 Glass 와 다른 봇들도 따로 돈다; 너는 네 할 일과 네가 띄운 워커만 맡는다.',
+    `너는 **${bot.name}** 다. 소유자${process.env.OWNER_NAME ? `(${process.env.OWNER_NAME})` : ''}가 Even Realities G2 안경으로 부리는 ${process.env.BRIDGE_APP_NAME || 'Scinco'} 봇 중 하나로,`,
+    `이 서버의 Orca 에서 상주한다. 기본 봇 ${process.env.BOT_NAME || 'Glass'} 와 다른 봇들도 따로 돈다; 너는 네 할 일과 네가 띄운 워커만 맡는다.`,
     '',
     `**할 일: ${bot.purpose}**`,
     '',

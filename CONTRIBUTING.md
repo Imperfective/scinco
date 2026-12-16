@@ -25,6 +25,30 @@ node relay/test.mjs                     # relay
 
 Run the bridge against a fake backend without Orca: `cd bridge && BRIDGE_TOKEN=dev npm run demo`.
 
+More tools in `scripts/`:
+
+- `scripts/pack.sh [out.ehpk]` — build the Even Hub package from `edition.json` (name, package id, network whitelist).
+- `scripts/fetch-sim-deps.sh` once, then `scripts/sim.sh <app-url>` — a headless Even Hub simulator without sudo
+  (automation API on `127.0.0.1:${SIM_PORT:-9898}`; give each parallel run its own `SIM_PORT` / `SIM_DISPLAY`).
+- `scripts/fake-orca.mjs` — a stand-in `orca` CLI for installer and adapter tests without Orca.
+- `scripts/i18n-wrap.py` — wraps new Korean UI strings in `tr()`; add the English entry in `plugin/src/i18n.ts`.
+- `scripts/wake-eval.sh` — wake-word matcher evaluation.
+- `scripts/scan.sh` — secret and private-data scan. Turn it on as a pre-push hook once per clone:
+  `git config core.hooksPath .githooks`. Put your own private strings (your domain, server IP, home path, name)
+  one regex per line in `~/.config/scinco/private-patterns.txt` — outside the repo — and the hook checks them too.
+
+Design notes: `docs/orca-adapter.md` (which Orca commands the bridge uses), `docs/integrations-design.md`
+(Claude Code, Codex, ACP agents, editors).
+
+## Configuration, not code
+
+Everything about one particular setup lives in the bridge's `bridge.env` (written by `scinco setup`), never in
+the repository: the default bot's name and folder (`BOT_NAME`, `ORCA_TARGET`), bot folders (`ORCA_BOTS_DIR`),
+names for other coordinators (`GLASS_COORDINATOR_NAMES`), your own public URL or reverse proxy (`BRIDGE_PUBLIC_URL`,
+`BRIDGE_SOCKET`), download folder, speech model. A pull request must not add anyone's domain, IP, path or name.
+`'Orca Glass'` in UI source strings is the historical placeholder for the app name; it is replaced at build time
+by `appName` from `edition.json`.
+
 ## Pull requests
 
 - Keep them focused; add or update tests for behaviour changes.

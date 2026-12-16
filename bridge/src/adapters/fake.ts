@@ -1,5 +1,5 @@
 // Scripted backend for tests and the simulator demo. One turn = stream some text, run two tools
-// (one allowlisted, one that needs the owner), wait for the approval, then — like an Orca Glass
+// (one allowlisted, one that needs the owner), wait for the approval, then — like a Scinco
 // bot following the "확인 필요:" convention — ask a free-option confirm question, then finish.
 
 import type { Adapter, AgentSettings, ApprovalChoice, Emit, SessionInfo, TurnFacts, TurnHandle } from '../types.ts'
