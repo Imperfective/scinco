@@ -43,6 +43,7 @@
 //                      owner's): the default bot owns only Runs tagged [bot:<BOT_RUN_TAG>] (default scinco-main),
 //                      new bots' ids start with "sc", and no "other sessions" groups are listed
 //   RELAY_URL          relay origin the plugin talks to (registered with this bridge's id + secret)
+//   BRIDGE_NOTIFY=0    no glasses notifications and no Widget (default: on when there is a relay)
 //   BRIDGE_TRASH_DIR   where "봇 삭제" moves a bot's folder for 7 days (default ~/.local/share/orca-glass/trash)
 //   (devices.json in the state dir: paired devices, their tokens hashed)
 //   BRIDGE_CONTINUITY=1  Continuity (docs/design/continuity.md): after `scinco memory connect` (config in
@@ -76,6 +77,7 @@ import { TurnManager } from './turns.ts'
 import type { Adapter } from './types.ts'
 import { VoiceManager, WhisperWorker } from './voice.ts'
 import { Tunnel } from './tunnel.ts'
+import { Notifier } from './notify.ts'
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -274,6 +276,15 @@ if (publicEdition) {
   })
   tunnel.start()
 }
+// Glasses notifications and the Widget (docs/design/notifications.md): the Even app asks the relay, the
+// relay asks this bridge, so without a relay there are none.
+const notifier = publicEdition && env.RELAY_URL && env.BRIDGE_NOTIFY !== '0'
+  ? new Notifier({
+      sources: async () => (await Promise.all([registry.notifySources(), pcs?.notifySources() ?? []])).flat(),
+      device: (id) => devices.has(id), bridgeId, pcName: herePcName, file: join(stateDir, 'notify.json'),
+    })
+  : undefined
+notifier?.prune()
 // The demo ends by itself: nothing is served after DEMO_UNTIL, also after a container restart.
 const demoUntil = demo ? Date.parse(need('DEMO_UNTIL')) : 0
 if (demo && !(demoUntil > Date.now())) {
@@ -291,6 +302,7 @@ const server = createBridgeServer({
   downloadDir: env.BRIDGE_DOWNLOAD_DIR ? resolve(env.BRIDGE_DOWNLOAD_DIR) : undefined,
   voice,
   ...(pcs ? { pcs } : {}),
+  ...(notifier ? { notify: { hub: notifier, relay: () => (tunnel?.state.relay?.registered ? tunnel.state.relay.base : null) } } : {}),
   pcName: herePcName,
   // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
   ...(env.BRIDGE_EDITORS !== '0' && !demo ? { editors: new EditorHub() } : {}),

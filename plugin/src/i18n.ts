@@ -62,6 +62,26 @@ export function translateDom(root: ParentNode = document): void {
 }
 
 export const EN: Record<string, string> = {
+  // Glasses notifications and the Widget.
+  '안경 알림': 'Glasses notifications',
+  '확인이 필요할 때': 'When your answer is needed',
+  '작업이 실패했을 때': 'When work failed',
+  '작업이 끝났을 때': 'When work is done',
+  '봇이 먼저 보고할 때': 'When a bot reports on its own',
+  '알림이 안 뜨면': 'No notifications?',
+  'Even 앱 2.5.0 이상인지 확인하세요.': 'Check that the Even app is 2.5.0 or newer.',
+  'Even 앱에서 Settings → General → Notifications → Glasses 의 Glasses notifications 를 켜세요.': 'In the Even app, turn on Settings → General → Notifications → Glasses → Glasses notifications.',
+  '같은 화면의 Sources → Plugins 에서 Scinco 를 켜세요.': 'On the same screen, turn on Scinco under Sources → Plugins.',
+  '같은 화면의 Display → Notification pop-ups 를 켜세요.': 'On the same screen, turn on Display → Notification pop-ups.',
+  '폰에서 Even 앱을 종료하지 마세요. 앱이 꺼져 있으면 알림을 확인하지 못해요.': 'Keep the Even app running on your phone. It cannot check for notifications when it is closed.',
+  '약 1분마다 확인해요. 안경에서 플러그인을 열어 둔 동안에는 알림이 뜨지 않고, 앱에서 이미 본 일은 다시 알리지 않아요.': 'Checked about once a minute. Nothing pops up while a plugin is open on the glasses, and what you already saw in the app is not shown again.',
+  '세션 제목과 한 줄 요약이 릴레이를 지나 안경으로 가요. 릴레이는 내용을 저장하지 않아요.': 'The session title and a one-line summary pass through the relay to your glasses. The relay does not store them.',
+  '알림 준비됨 · Even 앱에서 알림을 켜세요': 'Ready · turn notifications on in the Even app',
+  '알림 켜짐 · 마지막 확인 {0}': 'On · last checked {0}',
+  '알림 연결됨 · 첫 확인을 기다려요': 'Connected · waiting for the first check',
+  '이 PC 는 릴레이를 쓰지 않아 안경 알림을 보낼 수 없어요 (Even 앱은 정해진 주소 하나만 확인해요)': 'This PC does not use the relay, so it cannot send glasses notifications (the Even app only checks one fixed address)',
+  'PC 의 Scinco 를 최신으로 올리면 안경 알림을 쓸 수 있어요': 'Update Scinco on your PC to use glasses notifications',
+  'PC 에 연결되면 알림을 준비해요': 'Notifications are set up once your PC is connected',
   // 0.8.9: every PC in one place.
   '모델·노력과 끄기는 {0} 에서 해요.': 'Model, effort and turning off: on {0}.',
   '그 PC': 'that PC',

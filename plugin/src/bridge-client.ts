@@ -41,7 +41,7 @@ export class BridgeClient {
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
     // The version also rides in the query: a WebView that drops custom headers still reports it.
-    const bot = this.bot && !/^\/(bots|pcs|healthz|devices|memory|agents|folders|editors|pair|client-log|clients|voice)\b/.test(path) ? `&bot=${encodeURIComponent(this.bot)}` : ''
+    const bot = this.bot && !/^\/(bots|pcs|healthz|devices|memory|agents|folders|editors|pair|notify|client-log|clients|voice)\b/.test(path) ? `&bot=${encodeURIComponent(this.bot)}` : ''
     const q = `${path.includes('?') ? '&' : '?'}glass_client=${encodeURIComponent(CLIENT_HEADER['x-glass-client'])}${bot}`
     const res = await fetch(this.settings.url.replace(/\/+$/, '') + path + q, {
       method,
@@ -69,6 +69,9 @@ export class BridgeClient {
   deleteBot = (id: string) => this.call<{ ok: boolean; id: string; stopped: number; trash?: string; warnings: string[] }>('POST', '/bots/delete', { id })
   /** Continuity: the saved history the phone keeps for when the PC is off (404 when off on the bridge). */
   memorySnapshot = () => this.call<import('./memory.ts').MemorySnapshot>('GET', '/memory/snapshot')
+  /** Glasses notifications and the Widget (notify.ts; 404 on older bridges). */
+  notifyBind = (body: { code?: string; lang: string; kinds: string[]; peers: string[] }) => this.call<import('./notify.ts').BindReply>('POST', '/notify/bind', body)
+  notifySeen = (items: import('./notify.ts').SeenItem[]) => this.call<{ ok: boolean }>('POST', '/notify/seen', { items })
   /** "연결된 기기" (0.7.1). */
   devices = () => this.call<{ devices: DeviceInfo[]; self: string }>('GET', '/devices')
   revokeDevice = (id: string) => this.call<{ ok: boolean; id: string }>('POST', '/devices/revoke', { id })

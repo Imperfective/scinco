@@ -1,0 +1,332 @@
+// The notification queue of one bridge (notify.ts): what becomes an event, for whom, and when it leaves.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Notifier, OFFERS, TTL, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
+import { TurnManager } from '../src/turns.ts'
+import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
+
+const ID = 'abcd-efgh-jkmn'
+const MIN = 60_000
+
+function world(o: { file?: string } = {}) {
+  const w = {
+    now: 1_800_000_000_000,
+    devices: new Set(['d_1', 'd_2']),
+    rows: [] as SessionInfo[],
+    news: [] as TurnNews[],
+    far: [] as SessionInfo[],
+    fail: false,
+    n: undefined as unknown as Notifier,
+    make: () => new Notifier({
+      now: () => w.now, bridgeId: ID, pcName: () => 'Desk', device: (d) => w.devices.has(d), ...(o.file ? { file: o.file } : {}),
+      sources: async (): Promise<NotifySource[]> => [
+        { ref: 'glass', name: 'Scinco', news: () => w.news, sessions: async () => (w.fail ? Promise.reject(new Error('orca is away')) : w.rows) },
+        { ref: 'pc-11111111', name: 'Laptop', pc: 'Laptop', sessions: async () => w.far },
+      ],
+    }),
+    row: (id: string, state: SessionInfo['state'], summary = 'x', extra: Partial<SessionInfo> = {}): SessionInfo => ({ id, name: `Task ${id}`, state, summary, updatedAt: w.now, ...extra }),
+    /** A phone with its code, tied to its glasses. */
+    phone: async (device: string, recipient: string, want: Record<string, unknown> = {}) => {
+      const { code } = await w.n.bind(device, { lang: 'en', ...want })
+      assert.ok(await w.n.widget(code, recipient))
+      return code
+    },
+    /** The next poll, one minute later. */
+    poll: async (recipient: string, ids: string[] = []) => {
+      w.now += MIN
+      const r = await w.n.poll(recipient, ids)
+      return r && r.offer
+    },
+  }
+  w.n = w.make()
+  return w
+}
+
+test('queue: what is there when the phone binds is no news; a finished session comes once and stays until acknowledged', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'done'), w.row('b', 'working')]
+  await w.phone('d_1', 'r1')
+  assert.equal(await w.poll('r1'), null)
+  w.rows = [w.row('a', 'done', 'x', { updatedAt: w.now - 10 * MIN }), { ...w.row('b', 'done', '**All 12** tests pass'), updatedAt: w.now + MIN }]
+  const first = await w.poll('r1')
+  assert.equal(first!.title, 'Done · Task b')
+  assert.equal(first!.description, 'All 12 tests pass')
+  assert.equal((await w.poll('r1'))!.id, first!.id, 'the same id until it is acknowledged')
+  assert.equal(await w.poll('r1', [first!.id]), null)
+  assert.equal(await w.poll('r1', [first!.id]), null, 'a repeated acknowledgement changes nothing')
+})
+
+test('queue: a question comes first and leaves when it is answered; a failed session is called failed', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working'), w.row('b', 'working')]
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'done', 'could not push', { failed: true }), w.row('b', 'answer', 'Merge it?')]
+  const q = await w.poll('r1')
+  assert.equal(q!.title, 'Needs your answer · Task b')
+  w.rows = [w.rows[0], w.row('b', 'working')]
+  const f = await w.poll('r1')
+  assert.equal(f!.title, 'Failed · Task a', 'answered: the question is gone without an acknowledgement')
+  assert.equal(await w.poll('r1', [f!.id]), null)
+})
+
+test('queue: a session that runs again takes its old news back', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working')]
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'done')]
+  assert.ok(await w.poll('r1'))
+  w.rows = [w.row('a', 'working')]
+  assert.equal(await w.poll('r1'), null)
+})
+
+test('queue: a list that cannot be read keeps its questions, and a session that ended meanwhile is still found', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working')]
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'answer', 'Go on?')]
+  const q = await w.poll('r1')
+  w.fail = true
+  assert.equal((await w.poll('r1'))!.id, q!.id)
+  const ended = w.now
+  w.now += 3 * MIN
+  await w.poll('r1')
+  w.fail = false
+  w.rows = [w.row('a', 'working'), w.row('new', 'done', 'quick one', { updatedAt: ended })]
+  assert.equal((await w.poll('r1'))!.title, 'Done · Task new')
+})
+
+test('queue: old events expire', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working')]
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'done')]
+  assert.ok(await w.poll('r1'))
+  w.now += TTL.done
+  assert.equal(await w.poll('r1'), null)
+  // Finished long ago, noticed only now: too old to show.
+  w.rows = [w.row('a', 'working')]
+  await w.poll('r1')
+  w.rows = [w.row('a', 'done', 'y', { updatedAt: w.now - TTL.done })]
+  assert.equal(await w.poll('r1'), null)
+})
+
+test('queue: a burst becomes one notification, its acknowledgement covers all; the queue is bounded', async () => {
+  const w = world()
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = ['a', 'b', 'c', 'd'].map((x) => w.row(x, 'done'))
+  const d = await w.poll('r1')
+  assert.equal(d!.title, '4 updates')
+  for (const x of ['a', 'b', 'c', 'd']) assert.match(d!.description, new RegExp(`Task ${x}`))
+  assert.equal((await w.poll('r1'))!.id, d!.id)
+  assert.equal(await w.poll('r1', [d!.id]), null)
+  w.rows = Array.from({ length: 200 }, (_, i) => w.row(`q${i}`, 'answer', `q ${i}?`))
+  assert.match((await w.poll('r1'))!.title, /^Needs your answer/)
+  assert.ok((w.n as any).s.events.length <= 60)
+})
+
+test('queue: an event whose acknowledgement was lost does not block the others', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working'), w.row('b', 'working')]
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'answer', 'old?'), w.row('b', 'working')]
+  const old = await w.poll('r1')
+  for (let i = 1; i < OFFERS; i++) assert.equal((await w.poll('r1'))!.id, old!.id)
+  w.rows = [w.rows[0], w.row('b', 'done', 'b is ready')]
+  const next = await w.poll('r1')
+  assert.equal(next!.description, 'b is ready')
+  assert.equal((await w.poll('r1', [next!.id]))!.id, old!.id, 'it is still offered afterwards')
+})
+
+test('seen: what the owner saw in the app, or stopped there, does not pop up', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working'), w.row('b', 'working'), w.row('c', 'working')]
+  await w.phone('d_1', 'r1')
+  await w.phone('d_2', 'r2')
+  w.now += MIN
+  w.rows = [w.row('a', 'answer', 'ok?'), w.row('b', 'working'), w.row('c', 'working')]
+  w.news = [{ key: 't:1', kind: 'report', at: w.now, text: 'All good' }]
+  await w.n.seen('d_1', [{ bot: 'glass', session: 'a' }, { bot: 'glass', session: '*', kind: 'report' }])
+  assert.equal(await w.poll('r1'), null, 'told before the bridge had even looked')
+  assert.match((await w.poll('r2'))!.title, /Task a/, 'another phone still gets it')
+  w.n.closed('b')
+  w.rows = [w.rows[0], w.row('b', 'done', 'stopped'), w.row('c', 'working')]
+  assert.equal(await w.poll('r1'), null, 'stopping it was the owner')
+  // Garbage from a client is ignored.
+  await w.n.seen('d_1', [null, 3, { session: 5 }])
+  await w.n.seen('d_1', 'x')
+})
+
+test('seen: right after a poll, before the next look', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working')]
+  await w.phone('d_1', 'r1')
+  assert.equal(await w.poll('r1'), null)
+  w.rows = [w.row('a', 'answer', 'quick?')]
+  w.news = [{ key: 'q:1', kind: 'answer', at: w.now, text: 'and this?' }]
+  await w.n.seen('d_1', [{ bot: 'glass', session: 'a' }, { bot: 'glass', session: 'main' }])
+  assert.equal(await w.poll('r1'), null)
+})
+
+test('turns: a conversation ends, fails, asks and reports, each once; a command is never shown', async () => {
+  const w = world()
+  await w.phone('d_1', 'r1', { kinds: ['answer', 'failed', 'done', 'report'] })
+  w.now += MIN
+  w.news = [{ key: 'q:1', kind: 'answer', at: w.now, text: 'curl -H "Authorization: Bearer abcdefghijklmnop1234" https://x', command: 'curl -H "Authorization: Bearer abcdefghijklmnop1234" https://x' }]
+  const q = await w.poll('r1')
+  assert.deepEqual([q!.title, q!.description], ['Needs your answer · Scinco', 'Asks to run a command (curl)'])
+  w.news = [{ key: 't:1', kind: 'done', at: w.now, text: 'Done it' }]
+  const d = await w.poll('r1', [q!.id])
+  assert.equal(d!.title, 'Done · Scinco')
+  assert.equal(await w.poll('r1', [d!.id]), null)
+  assert.equal(await w.poll('r1'), null, 'the same turn is not news again')
+})
+
+test('a report together with the session it is about is one notification', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working')]
+  await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'done', '3 files')]
+  w.news = [{ key: 't:9', kind: 'report', at: w.now, text: 'Task a is done, please look' }]
+  const r = await w.poll('r1')
+  assert.equal(r!.title, '2 updates')
+  assert.match(r!.description, /Task a: 3 files/)
+  assert.equal(await w.poll('r1', [r!.id]), null)
+})
+
+test('kinds: off means off; turned on again it starts from now', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working')]
+  const code = await w.phone('d_1', 'r1', { kinds: ['answer'] })
+  w.now += MIN
+  w.rows = [w.row('a', 'done')]
+  assert.equal(await w.poll('r1'), null)
+  assert.deepEqual((await w.n.bind('d_1', { code, lang: 'en', kinds: ['answer', 'done'] })).kinds, ['answer', 'done'])
+  assert.equal(await w.poll('r1'), null)
+  w.rows = [w.row('a', 'done'), w.row('b', 'done')]
+  assert.match((await w.poll('r1'))!.title, /Task b/)
+})
+
+test('codes: wrong, used by other glasses, replaced, and revoked', async () => {
+  const w = world()
+  const code = await w.phone('d_1', 'r1')
+  w.now += MIN
+  w.rows = [w.row('a', 'answer', 'secret question?')]
+  assert.equal(await w.n.widget(`${ID}.${'A'.repeat(43)}`, 'rX'), null)
+  assert.equal(await w.n.widget(code.replace(ID, 'zzzz-zzzz-zzzz'), 'rX'), null)
+  for (const bad of ['', 'x', null, 5, `${ID}.`, `${ID}.short`]) assert.equal(await w.n.widget(bad, 'rX'), null)
+  assert.equal(await w.n.poll('rX', []), null, 'an unknown recipient')
+  assert.equal(await w.n.poll('', []), null)
+  assert.equal(await w.n.poll(undefined, []), null)
+  // A copied code with other glasses: refused, and the first ones go on.
+  assert.equal(await w.n.widget(code, 'rX'), null)
+  assert.equal(await w.n.poll('rX', []), null)
+  assert.ok(await w.poll('r1'))
+  // New glasses: the phone page gets a new code, the old one is over, and nothing is given twice.
+  const given = (await w.poll('r1'))!
+  await w.poll('r1', [given.id])
+  const again = await w.n.bind('d_1', { code, lang: 'en' })
+  assert.notEqual(again.code, code)
+  assert.equal(await w.n.widget(code, 'r1'), null)
+  assert.ok(await w.n.widget(again.code, 'r1b'))
+  assert.equal(await w.poll('r1b'), null)
+  assert.equal(await w.n.poll('r1', []), null)
+  assert.equal((await w.n.bind('d_1', { code: again.code, lang: 'en' })).code, again.code, 'a good code stays')
+  // Another device cannot keep using this one's code.
+  assert.notEqual((await w.n.bind('d_2', { code: again.code, lang: 'en' })).code, again.code)
+  // Cut off.
+  w.devices.delete('d_1')
+  assert.equal(await w.n.widget(again.code, 'r1b'), null)
+  assert.equal(await w.n.poll('r1b', []), null)
+})
+
+test('other PCs: named in the title, and left to their own bridge when the phone has it too', async () => {
+  const w = world()
+  w.far = [w.row('f', 'working')]
+  await w.phone('d_1', 'r1')
+  await w.phone('d_2', 'r2', { peers: ['  LAPTOP '] })
+  w.now += MIN
+  w.far = [w.row('f', 'answer', 'Deploy?')]
+  assert.equal((await w.poll('r1'))!.title, 'Needs your answer · Task f (Laptop)')
+  assert.equal(await w.poll('r2'), null)
+})
+
+test('a restart keeps the bindings, the queue and what was given; the file holds no code and no recipient', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'notify-')), 'notify.json')
+  const w = world({ file })
+  w.rows = [w.row('a', 'working'), w.row('b', 'working')]
+  const code = await w.phone('d_1', 'recipient-one')
+  w.now += MIN
+  w.rows = [w.row('a', 'answer', 'one?'), w.row('b', 'answer', 'two?')]
+  const one = await w.poll('recipient-one')
+  const two = await w.poll('recipient-one', [one!.id])
+  w.n = w.make()
+  assert.equal((await w.poll('recipient-one'))!.id, two!.id)
+  assert.equal(await w.poll('recipient-one', [two!.id]), null)
+  const text = readFileSync(file, 'utf8')
+  assert.ok(!text.includes(code.split('.')[1]) && !text.includes('recipient-one'))
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  w.devices.clear()
+  w.n.prune()
+  assert.ok(!readFileSync(file, 'utf8').includes('one?'), 'the last phone is gone: so is the queue')
+})
+
+test('languages: each phone in its own', async () => {
+  const w = world()
+  await w.phone('d_1', 'r1', { lang: 'ko' })
+  w.now += MIN
+  w.rows = [w.row('a', 'answer', '합칠까요?')]
+  assert.equal((await w.poll('r1'))!.title, '확인 필요 · Task a')
+})
+
+test('cleanLine: one plain line without markdown or secrets', () => {
+  assert.equal(cleanLine('# Result\n\n- **Fixed** the `login` bug, see [the PR](https://x.test/1)\n- tests pass'), 'Result Fixed the login bug, see the PR tests pass')
+  assert.equal(cleanLine('Look:\n```sh\nrm -rf /\n```\ndone'), 'Look: done')
+  assert.equal(cleanLine('snake_case_name stays'), 'snake_case_name stays')
+  const ghp = 'ghp_' + 'a1B2'.repeat(9)
+  for (const [bad, secret] of [
+    [`use ${ghp} now`, ghp], ['password: hunter2 ok', 'hunter2'], ['DB_PASSWORD=abc123', 'abc123'], ['비밀번호는 qwer1234 입니다', 'qwer1234'],
+    ['Authorization: Bearer abcdefghijklmnop1234', 'abcdefghijklmnop1234'], ['id Zx81kQp0LmN7vB3cR5tY9wEa here', 'Zx81kQp0LmN7vB3cR5tY9wEa'],
+    ['postgres://u:pa55word@db/x', 'pa55word'],
+  ]) assert.ok(!cleanLine(bad).includes(secret), cleanLine(bad))
+  assert.equal([...cleanLine('가'.repeat(500), 160)].length, 160)
+  assert.equal(cleanLine(''), '')
+})
+
+test('TurnManager.news: question, answer, stop, failure, report', async () => {
+  let emit!: Emit
+  let publish!: (t: string) => void
+  let finish!: () => void
+  const adapter: Adapter = {
+    name: 't', approve: async () => {}, stop: async () => {}, watch: (p) => void (publish = p),
+    start: (_i, _t, e) => (emit = e, { finished: new Promise<void>((r) => (finish = r)) }),
+  }
+  const m = new TurnManager({ adapter, allowlist: [], botName: 'B' })
+  m.startTurn('go')
+  assert.deepEqual(m.news(), [])
+  emit({ type: 'approval_request', id: 'a1', summary: 'Run it?', choices: ['once', 'deny'], command: 'git push' })
+  assert.deepEqual(m.news().map((n) => [n.key, n.kind, n.command]), [['q:a1', 'answer', 'git push']])
+  await m.approve('a1', 'once')
+  assert.deepEqual(m.news(), [])
+  emit({ type: 'done', status: 'completed', text: 'ok' })
+  finish()
+  m.startTurn('two')
+  emit({ type: 'done', status: 'failed', text: 'boom' })
+  m.startTurn('three')
+  emit({ type: 'done', status: 'cancelled' })
+  publish('a worker finished')
+  publish('Decision needed: merge?\n- Yes\n- No')
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(m.news().map((n) => n.kind), ['done', 'failed', 'report', 'answer'])
+  await m.stop() // the question is put away: not a report
+  assert.deepEqual(m.news().map((n) => n.kind), ['done', 'failed', 'report'])
+})

@@ -7,6 +7,7 @@
 // (Orca on the owner's home PC) only has to implement the same interface.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import type { NotifySource } from './notify.ts'
 import type { OtherSessions } from './others.ts'
 import { moveToTrash } from './trash.ts'
 import type { TurnManager } from './turns.ts'
@@ -217,6 +218,18 @@ export class BotRegistry {
   /** 0.7.2: the groups of sessions no bot started (absent: none). */
   get others(): OtherSessions | undefined {
     return this.opts.others
+  }
+
+  /** Every bot and every group of other sessions, for notifications (notify.ts). */
+  async notifySources(): Promise<NotifySource[]> {
+    const groups = (await this.opts.others?.refresh().catch(() => [])) ?? []
+    return [
+      ...this.list().map((b) => {
+        const m = this.manager(b.id)
+        return { ref: b.id, name: b.name, news: () => m.news(), main: () => m.mainSession(), sessions: () => m.backendSessions() }
+      }),
+      ...groups.map((g) => ({ ref: g.id, name: g.name, sessions: () => g.sessions() })),
+    ]
   }
 
   /** The bot list with each bot's state, live sessions and latest words; then the groups (0.7.2). */

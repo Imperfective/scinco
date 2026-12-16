@@ -18,6 +18,7 @@ import { OrcaAdapter, OrcaDirectory, parse, type OrcaRunner } from './adapters/o
 import type { BotCard } from './bots.ts'
 import { answerFor, parseConfirm, parseQuestion } from './confirm.ts'
 import { SessionGroup, type GroupDef, type Reach } from './others.ts'
+import type { NotifySource } from './notify.ts'
 import type { TurnManager } from './turns.ts'
 import { HttpError, type Adapter, type ApprovalChoice, type Emit, type SessionInfo, type TurnHandle } from './types.ts'
 
@@ -342,6 +343,24 @@ export class PcHub {
     }
   }
 
+  /**
+   * The other PCs that are on, for notifications (notify.ts). With its sessions listed, a PC's chats
+   * are among them; only a PC reached by mail has nothing but the conversations held from here.
+   */
+  async notifySources(waitMs = 4000): Promise<NotifySource[]> {
+    await Promise.race([this.refresh(), new Promise((r) => setTimeout(r, waitMs).unref())])
+    return [...this.live.values()].filter((l) => l.def.online).flatMap((l): NotifySource[] => {
+      const pc = pcName(l.def.name)
+      const bots = l.def.bots.flatMap((b) => {
+        const m = this.managers.get(`${l.id}.${b.id}`)?.m
+        return m ? [{ ref: `${l.id}.${b.id}`, name: b.name, pc, m }] : []
+      })
+      const group = l.group
+      if (!group) return bots.map(({ m, ...b }) => ({ ...b, news: () => m.news(), main: () => m.mainSession() }))
+      return [{ ref: l.id, name: pc, pc, sessions: () => group.sessions() }, ...bots.map(({ m, ...b }) => ({ ...b, chatId: () => m.chatId() }))]
+    })
+  }
+
   /** What the memory repo keeps about the paired PCs (Continuity, encrypted). */
   snapshot(): Array<{ name: string; lastSeen?: number; bots: PcBot[]; sessions: SessionInfo[] }> {
     return [...this.saved.values()].filter((p) => !p.forgotten).map(({ name, lastSeen, bots, sessions }) => ({ name, lastSeen, bots, sessions }))
@@ -610,6 +629,7 @@ class RemoteBot implements Adapter {
   stop = async (turnId: string) => void (await this.chat?.stop(turnId))
   steer = async (turnId: string, text: string) => (this.chat ?? (await this.open())).steer(turnId, text)
   sessions = () => this.all.sessions()
+  chatId = () => this.chat?.target.replace(/^session:/, 'orca_session_id:')
   stopSession = (id: string) => this.all.stopSession(id)
   direct = (id: string, text: string) => this.all.direct(id, text)
 

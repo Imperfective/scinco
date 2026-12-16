@@ -11,8 +11,9 @@ import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSet
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
-import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
-import { checkBridge, setupPublic, showSetup, wakeAudio, wireAddPc } from './public.ts'
+import { APP_NAME, EDITION, LANG, t as tr, translateDom } from './i18n.ts'
+import { NOTIFY_KINDS, codeValue, parseCodes, parseKinds, syncCodes, type NotifyKind, type SeenItem } from './notify.ts'
+import { RELAY, checkBridge, setupPublic, showSetup, wakeAudio, wireAddPc } from './public.ts'
 import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
 import { PC_ICON, currentPc, historyBot, historyPages, pcCardLine, pcCardState, remoteBlocked, severalPcs, takesDirect } from './screens'
@@ -88,6 +89,7 @@ async function paint(): Promise<void> {
   $('mirror').textContent = page.mirror
   phoneAsk()
   phoneHome()
+  reportSeen()
 }
 
 /** The open question as numbered buttons on the phone page too (tap to answer, 기타 = type). */
@@ -668,6 +670,9 @@ async function refreshSessions(): Promise<void> {
 function showBanner(b: NonNullable<Ui['banner']>, ms = 8000): void {
   ui.banner = b
   diag('banner', { bot: b.bot ?? ui.bot.id, kind: b.kind ?? 'answer' })
+  // Shown here: the glasses notification about the same thing is not needed any more.
+  const link = b.pc ? b.pc.split(':')[0] : active
+  sendSeen(link, [b.bot ? { bot: b.bot, session: '*', kind: b.kind === 'notice' ? 'report' : 'answer' } : { bot: ui.bot.id, session: b.id }])
   setTimeout(() => {
     if (ui.banner === b) {
       ui.banner = undefined
@@ -753,6 +758,87 @@ async function saveActive(): Promise<void> {
     await save('bridge_url', client.settings.url)
     await save('bridge_token', client.settings.token)
   } else await saveLinks()
+}
+
+// ── Glasses notifications (notify.ts) ────────────────────────────────────────────────────────
+let notifyAt = 0
+let notifyBusy = false
+let notifyKinds: NotifyKind[] = [...NOTIFY_KINDS]
+const peerNames = () => links.map((l) => `${l.id}=${l.name}=${!!l.token}`).join('|')
+let notifyPeers = ''
+
+/** Keeps every PC's code where the Even app reads it. Once a minute, or at once after a change. */
+async function syncNotify(force = false): Promise<void> {
+  if (!PUBLIC || notifyBusy || (!force && peerNames() === notifyPeers && Date.now() - notifyAt < 60_000)) return
+  notifyBusy = true
+  notifyAt = Date.now()
+  notifyPeers = peerNames()
+  const kinds = notifyKinds.join()
+  try {
+    const st = await syncCodes({
+      links: () => links, up: (id) => !!reports.get(id)?.up, relay: RELAY, lang: LANG, kinds: () => notifyKinds,
+      bind: (id, body) => within(linkClient(id).notifyBind(body), 12_000),
+    }, parseCodes(await load('notify_codes')))
+    await save('notify_codes', JSON.stringify(st.codes))
+    // The Even app reads its own storage, not the page's: compared there, so a failed write is tried again.
+    for (const [key, value] of [['notify_lang', LANG], ['notify_code', codeValue(st.codes)]]) {
+      if ((await sdk.getLocalStorage(KEY(key)).catch(() => '')) !== value) await save(key, value)
+    }
+    $('notify-msg').textContent = st.note === 'norelay' ? tr('이 PC 는 릴레이를 쓰지 않아 안경 알림을 보낼 수 없어요 (Even 앱은 정해진 주소 하나만 확인해요)')
+      : st.note === 'old' ? tr('PC 의 Scinco 를 최신으로 올리면 안경 알림을 쓸 수 있어요')
+      : st.note === 'none' ? tr('PC 에 연결되면 알림을 준비해요')
+      : st.polled ? tr('알림 켜짐 · 마지막 확인 {0}', shortTime(st.polled)) : st.bound ? tr('알림 연결됨 · 첫 확인을 기다려요') : tr('알림 준비됨 · Even 앱에서 알림을 켜세요')
+  } catch (err) {
+    diag('notify-error', { err: errText(err) })
+  } finally {
+    notifyBusy = false
+  }
+  if (kinds !== notifyKinds.join()) void syncNotify(true) // changed meanwhile
+}
+
+async function wireNotify(): Promise<void> {
+  notifyKinds = parseKinds(await load('notify_kinds'))
+  $('notifybox').hidden = false
+  for (const k of NOTIFY_KINDS) {
+    const box = $<HTMLInputElement>(`notify-${k}`)
+    box.checked = notifyKinds.includes(k)
+    box.onchange = async () => {
+      notifyKinds = NOTIFY_KINDS.filter((x) => $<HTMLInputElement>(`notify-${x}`).checked)
+      await save('notify_kinds', notifyKinds.join() || 'none')
+      await syncNotify(true)
+    }
+  }
+}
+
+let seenSent = ''
+/** What is on the screen now needs no notification: told once per question / answer. */
+function reportSeen(): void {
+  if (!PUBLIC || !ui.connected || ui.link || oldNotify.has(active)) return
+  const s = ui.session
+  const bot = ui.bot.id
+  const items: SeenItem[] = []
+  let key = ''
+  if (s && !s.main && !s.test && ['session', 'full'].includes(ui.screen) && s.state !== 'working') {
+    items.push({ bot, session: s.id })
+    key = `${s.id}|${s.state}|${s.summary}`
+  } else if (['convo', 'result'].includes(ui.screen) && !isGroup(ui) && (ui.approval ? !ui.approval.test : !ui.active)) {
+    items.push({ bot, session: 'main' })
+    key = `${active}|${bot}|${ui.approval?.id ?? ''}|${ui.done?.prompt ?? ''}|${ui.done?.text.length ?? 0}`
+  }
+  if (['asks', 'list'].includes(ui.screen)) {
+    for (const x of ui.sessions) if (x.state === 'answer' && !x.test) items.push({ bot, session: x.main ? 'main' : x.id, kind: 'answer' })
+    key = items.map((x) => x.session).join()
+  }
+  if (!items.length || key === seenSent) return
+  seenSent = key
+  sendSeen(active, items)
+}
+
+/** Bridges without /notify. */
+const oldNotify = new Set<string>()
+function sendSeen(link: string, items: SeenItem[]): void {
+  if (!PUBLIC || oldNotify.has(link) || !links.some((l) => l.id === link && l.token)) return
+  linkClient(link).notifySeen(items).catch((err) => void (/404|409|no route|no notifications/.test(String(err)) && oldNotify.add(link)))
 }
 
 const saveLinks = () => save('bridge_links', JSON.stringify(links.slice(1)))
@@ -849,6 +935,7 @@ async function refreshPcs(force = false): Promise<void> {
   } finally {
     pcsBusy = false
   }
+  void syncNotify()
   draw()
 }
 
@@ -2732,6 +2819,7 @@ async function main(): Promise<void> {
   if (PUBLIC) {
     translateDom()
     wireAddPc(addLink)
+    await wireNotify()
     setupPublic({
       load, save,
       async use(url, token) {

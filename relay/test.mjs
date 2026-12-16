@@ -1,7 +1,7 @@
 // node relay/test.mjs : the Worker against an in-memory KV and a fake bridge (no Cloudflare needed).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import worker, { allowedTarget } from './worker.js'
+import worker, { allowedTarget, widgetFields } from './worker.js'
 
 const kv = new Map()
 const env = { BRIDGES: { get: async (k, t) => (kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null), put: async (k, v) => void kv.set(k, v) } }
@@ -42,5 +42,22 @@ assert.equal(last.status, 429)
 // With a binding, its answer decides.
 env.LIMIT_FORWARD = { limit: async () => ({ success: false }) }
 assert.equal((await call('/b/abcd-efgh-jkmn/bots', { headers: { 'cf-connecting-ip': '203.0.113.51' } })).status, 429)
+delete env.LIMIT_FORWARD
+// The relay's own requests to a PC carry a mark that nobody can send through it.
+await call('/b/abcd-efgh-jkmn/notify/poll', { method: 'GET', headers: { 'x-orca-relay-notify': '1', 'cf-connecting-ip': '203.0.113.52' } })
+assert.equal(seen.headers['x-orca-relay-notify'], undefined)
+// Glasses notifications (the whole path is tested in bridge/test/notify-relay.test.ts). Unknown: no event, 2xx.
+const poll = await call('/even/notify', { method: 'POST', headers: { 'x-evenhub-recipient-id': 'f'.repeat(32) }, body: '{"receivedIds":[]}' })
+assert.equal(poll.status, 200)
+assert.deepEqual(await poll.json(), { notification: { available: false } })
+assert.equal((await call('/even/notify', { method: 'POST', headers: { 'x-evenhub-recipient-id': 'f'.repeat(32) }, body: '{' })).status, 400)
+// The Widget's fields: all strings, at most 512 bytes each, whatever the PCs send.
+const long = '가'.repeat(400)
+const view = { pc: long, counts: { answer: 1, working: 0, done: 'x' }, rows: [{ state: 'answer', title: long, line: long, at: 2 }, { state: 'nope' }, null, { state: 'done', title: 'b', line: '', at: 1 }] }
+for (const f of [widgetFields([], 0, 'ko'), widgetFields([], 1, 'en'), widgetFields([view, view], 1, 'ko'), widgetFields([{}], 0, 'xx')]) {
+  assert.deepEqual(Object.keys(f), ['head', 'top', 'item1', 'item2', 'item3'])
+  for (const v of Object.values(f)) assert.ok(typeof v === 'string' && Buffer.byteLength(v) <= 512)
+}
+assert.equal(widgetFields([view], 0, 'en').head, 'Ask 1 · Busy 0 · Done 0')
 bridge.close()
 console.log('relay ok')

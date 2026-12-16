@@ -39,6 +39,11 @@
 //                                        built from the bot's sessions (waiting on the owner, working, done)
 //   POST /bots/delete {id}            -> {ok, id, stopped, trash, warnings}  "봇 삭제" (0.7.1): stops its own
 //                                        sessions, closes its chat, hides it in Orca, moves its folder to trash
+//   Glasses notifications (notify.ts):
+//   POST /notify/bind {code?, lang, kinds?, peers?} -> {code, kinds, bound, polled, relay}  a paired phone's code
+//   POST /notify/unbind               -> {ok}   POST /notify/seen {items: [{bot, session, kind?}]} -> {ok}
+//   Only from the relay (its key and its own mark; no device token): POST /notify/widget {code, recipient?},
+//   POST /notify/poll {recipient, receivedIds}. 403 {code: "unbound"}: this PC does not know that phone.
 //   POST /bots/open {id}              -> {ok, last}  the owner opened this bot (clients open there next time)
 //   Every bot-scoped route above takes ?bot=<id> (default: Glass, so 0.6.0 clients keep working).
 //   0.7.2: GET /bots also lists groups of sessions no bot started ({group: true, past}; id `from-<hex8>`
@@ -73,7 +78,8 @@ import { OFF, PcHub, type PcCard } from './pcs.ts'
 import { botStatus } from './status.ts'
 import { Pairing } from './pair.ts'
 import { Devices, type Who } from './devices.ts'
-import { Guard, clientIp } from './guard.ts'
+import { Guard, clientIp, fromRelay } from './guard.ts'
+import type { Notifier } from './notify.ts'
 import type { VoiceManager } from './voice.ts'
 import { APPROVAL_CHOICES, HttpError, type ApprovalChoice, type BridgeEvent } from './types.ts'
 
@@ -130,13 +136,15 @@ export interface ServerOptions {
   pcs?: PcHub
   /** This PC's name on the PC list. */
   pcName?: () => string
+  /** Glasses notifications and the Widget; `relay` is the relay this bridge is registered with now. */
+  notify?: { hub: Notifier; relay: () => string | null }
   /** Continuity: GET /memory/snapshot, what the phone caches to read history with the PC off. */
   memory?: () => Promise<unknown>
 }
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
+const API_PATHS = new Set(['/notify/bind', '/notify/unbind', '/notify/seen', '/notify/widget', '/notify/poll', '/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -215,6 +223,8 @@ export function createBridgeServer(opts: ServerOptions): Server {
   // Wrong tokens: 10 in 10 min lock the IP out 15 min. Wrong pairing codes: 5.
   const tokenGuard = new Guard({ label: 'token', max: 10, windowMs: 10 * 60_000, lockMs: 15 * 60_000 })
   const pairGuard = new Guard({ label: 'pair', max: 5, windowMs: 10 * 60_000, lockMs: 15 * 60_000 })
+  // Wrong notification codes (256 random bits: this only stops the noise).
+  const notifyGuard = new Guard({ label: 'notify', max: 30, windowMs: 10 * 60_000, lockMs: 15 * 60_000 })
   // Open event streams per device: cutting a device off closes them too.
   const streams = new Map<string, Set<() => void>>()
   const registry = opts.registry ?? BotRegistry.single(opts.manager!)
@@ -291,6 +301,21 @@ export function createBridgeServer(opts: ServerOptions): Server {
         return send(res, 200, { token: d.token, id: d.id, name: d.name, ...(opts.bridgeId ? { bridge: opts.bridgeId } : {}) })
       }
 
+      if (opts.notify && req.method === 'POST' && (url.pathname === '/notify/widget' || url.pathname === '/notify/poll') && fromRelay(req, opts.relayKey)) {
+        // The Even app through the relay: no device token; the code / the recipient id decide (notify.ts).
+        const b = await readJson(req)
+        if (url.pathname === '/notify/poll') {
+          const r = await opts.notify.hub.poll(b.recipient, b.receivedIds)
+          return r ? send(res, 200, r) : send(res, 403, { error: 'unknown recipient', code: 'unbound' })
+        }
+        const wait = notifyGuard.locked(ip)
+        if (wait) throw lockedOut(wait)
+        const w = await opts.notify.hub.widget(b.code, b.recipient)
+        if (w) return send(res, 200, w)
+        notifyGuard.fail(ip, url.pathname)
+        return send(res, 403, { error: 'unknown code', code: 'unbound' })
+      }
+
       const bearer = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '')?.[1]
       const who: Who | null = devices.authenticate(bearer, local)
       if (!who) {
@@ -323,6 +348,21 @@ export function createBridgeServer(opts: ServerOptions): Server {
         && (await opts.agents.handle(req, res, url, () => readJson(req), send, () => registry.spec(url.searchParams.get('bot')).id))) return
 
       const route = `${req.method} ${url.pathname}`
+      if (url.pathname.startsWith('/notify/')) {
+        if (!opts.notify) throw new HttpError(404, 'no notifications on this bridge')
+        if (who.server || who.legacy) throw new HttpError(409, 'only for a paired phone')
+        if (route === 'POST /notify/bind') {
+          const relay = opts.notify.relay()
+          if (!relay) return send(res, 200, { code: null, relay: null })
+          return send(res, 200, { ...(await opts.notify.hub.bind(who.id, await readJson(req))), relay })
+        }
+        if (route === 'POST /notify/unbind') return send(res, 200, (opts.notify.hub.unbind(who.id), { ok: true }))
+        if (route === 'POST /notify/seen') {
+          await opts.notify.hub.seen(who.id, (await readJson(req)).items)
+          return send(res, 200, { ok: true })
+        }
+        throw new HttpError(404, `no route ${route}`)
+      }
       // The bot this request is about (?bot=, default Glass); turn-scoped reads follow the turn.
       const turnParam = url.searchParams.get('turn')
       let picked: TurnManager | undefined
@@ -344,6 +384,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
             const { id } = await readJson(req)
             if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
             const r = await group.closeSession(id)
+            opts.notify?.hub.closed(r.id)
             console.log(`group-close group=${group.id} id=${id} action=${r.action} by=${who.id}`)
             return send(res, 200, { ok: true, ...r })
           }
@@ -392,6 +433,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
           if (!devices.revoke(id)) throw new HttpError(404, `no device ${id}`)
           console.log(`device-revoke id=${id} by=${who.id} ip=${ip}`)
           for (const close of streams.get(id) ?? []) close()
+          opts.notify?.hub.prune()
           return send(res, 200, { ok: true, id })
         }
         case 'POST /devices/upgrade': {
@@ -510,7 +552,9 @@ export function createBridgeServer(opts: ServerOptions): Server {
         case 'POST /sessions/close': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
-          return send(res, 200, { ok: true, ...(await bot().closeSession(id)) })
+          const r = await bot().closeSession(id)
+          opts.notify?.hub.closed(r.id)
+          return send(res, 200, { ok: true, ...r })
         }
         case 'POST /sessions/close-past':
           return send(res, 200, { ok: true, ...(await bot().closePast()) })

@@ -98,6 +98,8 @@ export interface Adapter {
    * Resolves with a warning when the backend could not close it.
    */
   closeBot?(): Promise<{ warning?: string }>
+  /** Optional: the id `sessions()` lists this conversation under, when it does (a bot on another PC). */
+  chatId?(): string | undefined
   /** Optional: stop background work (watch polling) when the bot is removed. */
   dispose?(): void
 }
@@ -139,6 +141,8 @@ export interface SessionInfo {
   canDirect?: boolean
   /** Finished a while ago (OLD_SESSION_MS): listed under "지난 세션", not on the home screen. */
   old?: boolean
+  /** Finished without doing its work (its Dispatch ended as failed). */
+  failed?: boolean
   /** The agent CLI (`claude`, `codex`, …) when Orca knows it. */
   agent?: string
   /**
