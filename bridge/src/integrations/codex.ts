@@ -15,7 +15,7 @@
 //
 // Auth is the user's own `codex login` (ChatGPT account or API key).
 
-import { execFile } from 'node:child_process'
+import { execCommand } from '../platform.ts'
 import { existsSync } from 'node:fs'
 import { unwrapShell } from '../policy.ts'
 import { BaseSession, chosenOption, cleanEnv, JsonlProcess } from './base.ts'
@@ -344,9 +344,9 @@ export class CodexProvider implements AgentProvider {
 
   status(): Promise<ProviderStatus> {
     return new Promise((resolve) => {
-      execFile(this.opts.bin ?? 'codex', ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, out) => {
+      execCommand(this.opts.bin ?? 'codex', ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, out) => {
         if (err) return resolve({ installed: false, note: 'codex not found: npm i -g @openai/codex, then `codex login`' })
-        execFile(this.opts.bin ?? 'codex', ['login', 'status'], { timeout: 10_000, env: cleanEnv() }, (e2, o2, se2) => {
+        execCommand(this.opts.bin ?? 'codex', ['login', 'status'], { timeout: 10_000, env: cleanEnv() }, (e2, o2, se2) => {
           const text = `${o2}${se2}`.trim()
           resolve({ installed: true, version: String(out).trim(), signedIn: !e2 && /logged in/i.test(text), note: text.split('\n')[0] })
         })

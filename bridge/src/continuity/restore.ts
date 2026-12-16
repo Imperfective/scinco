@@ -13,9 +13,8 @@ import { decrypt } from './age.ts'
 import { type ContinuityConfig, newPcId, paths, readJson, type RepoInfo, saveConfig, unlock, writeJson } from './config.ts'
 import { GitStore } from './store.ts'
 import { archiveFile, parseTranscript, type SnapSession } from './snapshot.ts'
-import { execFile } from 'node:child_process'
+import { runCommand } from '../platform.ts'
 import { homedir } from 'node:os'
-import { promisify } from 'node:util'
 
 export interface RestoreOptions {
   stateDir: string
@@ -200,11 +199,11 @@ function toSnap(s: SessionText, bot: string): SnapSession {
 
 /** The project folder of an agent bot on this PC: `<projectsDir>/<name>`, cloned from its remote when missing. */
 async function projectFolder(project: { name: string; remote?: string }, o: RestoreOptions): Promise<string | undefined> {
-  const dir = join(o.projectsDir ?? homedir(), project.name.replace(/[\/]/g, '_'))
+  const dir = join(o.projectsDir ?? homedir(), project.name.replace(process.platform === 'win32' ? /[\\/:*?"<>|]/g : /[\/]/g, '_'))
   if (existsSync(dir)) return dir
   if (!project.remote || o.clone === false) return undefined
   try {
-    await promisify(execFile)('git', ['clone', '-q', project.remote, dir], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 300_000 })
+    await runCommand('git', ['clone', '-q', project.remote, dir], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 300_000 })
     return dir
   } catch {
     return undefined

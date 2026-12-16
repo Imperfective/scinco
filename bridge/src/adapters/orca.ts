@@ -15,12 +15,13 @@
 // No verb interrupts a chat turn; `--now` steering is the closest thing. `orchestration send --to
 // bot:<name>` needs a sender mailbox, which a plain HTTP bridge does not have, so it is not used.
 
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { answerFor, parseConfirm, parseQuestion } from '../confirm.ts'
+import { execCommand, samePath, WIN } from '../platform.ts'
 import { familyOf, modelLabel, type CatalogModel } from '../models.ts'
 import { claudeSettingsFile, countLines, parseClaudeTerminal, restoreDefaults, SET_EFFORT_RE, SET_MODEL_RE, snapshotDefaults } from '../session-model.ts'
 import { HttpError, type Adapter, type AgentSettings, type ApprovalChoice, type Emit, type SessionInfo, type TurnHandle } from '../types.ts'
@@ -35,7 +36,7 @@ export type OrcaRunner = (args: string[], timeoutMs: number) => Promise<ExecResu
 export function cliRunner(bin = 'orca'): OrcaRunner {
   return (args, timeoutMs) =>
     new Promise((resolve) => {
-      execFile(bin, args, { timeout: timeoutMs, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
+      execCommand(bin, args, { timeout: timeoutMs, maxBuffer: 16 << 20 }, (err, stdout, stderr) => {
         const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0
         resolve({ code, stdout: String(stdout), stderr: String(stderr) })
       })
@@ -45,12 +46,19 @@ export function cliRunner(bin = 'orca'): OrcaRunner {
 /** One call to the local Orca runtime (what the orca CLI itself does over its socket). */
 export type OrcaRpc = (method: string, params: Record<string, unknown>) => Promise<any>
 
+/** Where a running Orca writes its endpoint and token. */
+function runtimeFilePath(): string {
+  if (!WIN) return `${homedir()}/.orca/orca-runtime.json`
+  return join(process.env.ORCA_USER_DATA_PATH || join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'orca'), 'orca-runtime.json')
+}
+
 /**
- * The Orca runtime's own RPC over its unix socket (`~/.orca/orca-runtime.json`: endpoint + token),
+ * The Orca runtime's own RPC over its unix socket (`~/.orca/orca-runtime.json`: endpoint + token) or,
+ * on Windows, its named pipe (%APPDATA%\orca\orca-runtime.json),
  * newline-delimited JSON `{id, authToken, method, params}` like the CLI. Used only for chat options
  * (model / effort), which the CLI has no verb for; Orca's chat model picker uses the same method.
  */
-export function socketRpc(runtimeFile = `${homedir()}/.orca/orca-runtime.json`): OrcaRpc {
+export function socketRpc(runtimeFile = runtimeFilePath()): OrcaRpc {
   return (method, params) =>
     new Promise((resolve, reject) => {
       let rt: any
@@ -59,7 +67,7 @@ export function socketRpc(runtimeFile = `${homedir()}/.orca/orca-runtime.json`):
       } catch (err) {
         return reject(new Error(`cannot read ${runtimeFile}: ${err}`))
       }
-      const ep = (rt.transports ?? []).find((t: any) => t.kind === 'unix')?.endpoint
+      const ep = (rt.transports ?? []).find((t: any) => t.kind === (WIN ? 'named-pipe' : 'unix'))?.endpoint
       if (!ep || !rt.authToken) return reject(new Error('no Orca runtime socket'))
       const sock = connect(ep)
       let buf = ''
@@ -488,7 +496,7 @@ export class OrcaAdapter implements Adapter {
     if (saved && (await this.alive(saved))) return saved
     const listed = await this.orca(['agent', 'list'], 'agent list')
     const open = (listed.agents ?? []).find((a: any) =>
-      a.kind === 'chat' && a.agent === this.opts.agent && String(a.worktreeId ?? '').endsWith(`::${dir}`))
+      a.kind === 'chat' && a.agent === this.opts.agent && (WIN ? samePath(String(a.worktreeId ?? '').replace(/^.*?::/, ''), dir) : String(a.worktreeId ?? '').endsWith(`::${dir}`)))
     if (open?.orcaSessionId) return remember(open.orcaSessionId)
     const launched = await this.orca(
       ['agent', 'launch', '--agent', this.opts.agent, '--worktree', `path:${dir}`, '--surface', 'chat'], 'agent launch', 120_000)

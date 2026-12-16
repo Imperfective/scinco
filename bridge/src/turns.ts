@@ -3,7 +3,8 @@
 
 import { answerFor, parseQuestion, type ConfirmRequest } from './confirm.ts'
 import { T, W } from './lang.ts'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile } from './platform.ts'
 import { dirname, join } from 'node:path'
 import { classify } from './policy.ts'
 import { summarize, type TurnSummary } from './summary.ts'
@@ -190,7 +191,7 @@ export class TurnManager {
       .map((t) => ({ id: t.id, prompt: t.prompt, startedAt: t.startedAt, events: t.events }))
     try {
       writeFileSync(file + '.tmp', JSON.stringify(keep), { mode: 0o600 })
-      renameSync(file + '.tmp', file)
+      replaceFile(file + '.tmp', file)
     } catch (err) {
       console.warn(`could not save ${file}: ${err}`)
     }
@@ -380,7 +381,7 @@ export class TurnManager {
     if (!file) return
     try {
       writeFileSync(file + '.tmp', JSON.stringify([...this.dismissed].slice(-1000)), { mode: 0o600 })
-      renameSync(file + '.tmp', file)
+      replaceFile(file + '.tmp', file)
     } catch (err) {
       console.warn(`could not save ${file}: ${err}`)
     }

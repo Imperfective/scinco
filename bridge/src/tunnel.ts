@@ -11,7 +11,8 @@
 //    The relay secret proves it is the same bridge; the relay keeps only its hash.
 // A URL set by hand (BRIDGE_PUBLIC_URL: the user's own named tunnel or LAN address) wins.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile } from './platform.ts'
 
 export interface TunnelOptions {
   /** cloudflared --metrics address, e.g. 127.0.0.1:20241 */
@@ -124,7 +125,7 @@ export class Tunnel {
   private save(): void {
     try {
       writeFileSync(this.o.stateFile + '.tmp', JSON.stringify(this.state, null, 1), { mode: 0o600 })
-      renameSync(this.o.stateFile + '.tmp', this.o.stateFile)
+      replaceFile(this.o.stateFile + '.tmp', this.o.stateFile)
     } catch {}
   }
 }

@@ -11,7 +11,8 @@
 // any bot never touches them.
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile } from './platform.ts'
 import { OrcaAdapter, type OrcaDirectory, type OrcaRunner, type WorkerRow } from './adapters/orca.ts'
 import type { BotCard } from './bots.ts'
 import { HttpError, OLD_SESSION_MS, type Adapter, type SessionInfo } from './types.ts'
@@ -240,7 +241,7 @@ export class OtherSessions {
     if (!this.file) return
     try {
       writeFileSync(this.file + '.tmp', JSON.stringify([...this.dismissed].slice(-2000)), { mode: 0o600 })
-      renameSync(this.file + '.tmp', this.file)
+      replaceFile(this.file + '.tmp', this.file)
     } catch (err) {
       console.warn(`could not save ${this.file}: ${err}`)
     }

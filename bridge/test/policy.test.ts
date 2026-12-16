@@ -1,14 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_ALLOWLIST, classify, parseAllowlist, unwrapShell } from '../src/policy.ts'
+import { DEFAULT_ALLOWLIST, classify, parseAllowlist, readsDifferently, unwrapShell, windowsSecret } from '../src/policy.ts'
 import { clip, displayWidth, parseTestCounts } from '../src/summary.ts'
 
 const D = DEFAULT_ALLOWLIST
 const asks = (cmds: string[], list: readonly string[] = D) => {
   for (const c of cmds) assert.equal(classify(c, list), 'ask', `must ask: ${JSON.stringify(c)}`)
 }
+const WIN = process.platform === 'win32'
 const runs = (cmds: string[], list: readonly string[] = D) => {
-  for (const c of cmds) assert.equal(classify(c, list), 'auto-approve', `must stay automatic: ${JSON.stringify(c)}`)
+  // Windows asks for text that PowerShell or cmd.exe would split (own test below).
+  for (const c of cmds) if (!WIN || !readsDifferently(c)) assert.equal(classify(c, list), 'auto-approve', `must stay automatic: ${JSON.stringify(c)}`)
 }
 
 test('plain read-only commands stay automatic', () => {
@@ -113,4 +115,14 @@ test('summary helpers', () => {
   const c = clip('가'.repeat(40), 44)
   assert.ok(displayWidth(c) <= 44)
   assert.ok(c.endsWith('…'))
+})
+
+test('Windows: text that PowerShell or cmd.exe reads as more than one command', () => {
+  const split = ["ls \\& calc", "ls \\; calc", "rg 'a | calc' src", "cat 'a & calc'", 'ls “a” ; calc ; “b”', "ls ‘a’", 'ls "a\\" & calc & "b"', 'find . \\( -name a \\)']
+  for (const c of split) assert.ok(readsDifferently(c), c)
+  for (const c of ['git status', 'cat "my file.txt"', 'cat C:\\\\work\\\\a.ts', 'cat "C:\\work\\a.ts"', "grep -n 'foo bar' a.ts", 'ls my\\ dir']) assert.ok(!readsDifferently(c), c)
+  for (const w of ['env:', 'Env:PATH', 'HKCU:\\Software', 'C:\\Users\\me\\SSH~1\\config', '-Path=env:X']) assert.ok(windowsSecret(w), w)
+  assert.ok(!windowsSecret('HEAD~1', true) && !windowsSecret('C:\\work\\a.ts'))
+  if (WIN) asks([...split, 'ls env:', 'cat env:FOO', 'cat "C:\\Users\\me\\.ssh\\config"', 'cat "app\\.env"', 'head SSH~1/config'])
+  if (WIN) runs(['cat "C:\\work\\a.ts"', 'git diff HEAD~1'])
 })

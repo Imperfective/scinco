@@ -12,7 +12,8 @@
 // `pc-<hex8>.<bot>` (one bot). A PC that is off keeps its last known bots and sessions, read-only.
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile, WIN } from './platform.ts'
 import { join } from 'node:path'
 import { OrcaAdapter, OrcaDirectory, parse, type OrcaRunner } from './adapters/orca.ts'
 import type { BotCard } from './bots.ts'
@@ -396,7 +397,7 @@ function write(file: string | undefined, value: unknown): void {
   if (!file) return
   try {
     writeFileSync(file + '.tmp', JSON.stringify(value), { mode: 0o600 })
-    renameSync(file + '.tmp', file)
+    replaceFile(file + '.tmp', file)
   } catch (err) {
     console.warn(`could not save ${file}: ${err}`)
   }
@@ -634,6 +635,12 @@ export interface MailboxOptions {
   file?: string
 }
 
+/** Takes whatever is typed into its terminal and never hands it to a shell. */
+const SWALLOW = WIN
+  // Works from PowerShell, cmd.exe and Git Bash. Ctrl+C is read as a key too.
+  ? 'powershell -NoProfile -Command "[Console]::TreatControlCAsInput=1;while(1){[void][Console]::ReadKey(1)}" ; exit'
+  : 'exec cat >/dev/null'
+
 /**
  * Orca delivers mail only between terminals and chats, and the bridge is neither. So it keeps one
  * terminal per remote bot as its address. The terminal runs `cat`, so nothing typed into it (Orca may
@@ -664,7 +671,7 @@ export class Mailbox {
   }
 
   private async make(key: string): Promise<string> {
-    const r = parse(await this.o.run(['terminal', 'create', '--worktree', `path:${this.o.dir}`, '--title', 'Scinco 우편함', '--command', 'exec cat >/dev/null', '--json'], 60_000), 'terminal create')
+    const r = parse(await this.o.run(['terminal', 'create', '--worktree', `path:${this.o.dir}`, '--title', 'Scinco 우편함', '--command', SWALLOW, '--json'], 60_000), 'terminal create')
     const handle = String(r.terminal?.handle ?? r.handle ?? '')
     if (!handle) throw new Error('terminal create gave no handle')
     this.handles[key] = handle

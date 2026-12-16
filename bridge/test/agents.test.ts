@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
 import { ACP_AGENTS, AcpProvider, pickPermission } from '../src/integrations/acp.ts'
@@ -74,6 +74,7 @@ test('acp provider through the bridge: stream, approval, labeled question, model
 
 test('agent hub: folders, "+ 새 세션" with an agent on any bot, answers by 직접 지시, close', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'scinco-hub-')))
+  const outside = dirname(root)
   for (const d of ['alpha', 'beta/inner', '.hidden']) mkdirSync(join(root, d), { recursive: true })
   const log = join(root, 'log.jsonl')
   setProvider('acp:opencode', new AcpProvider(spec(log)))
@@ -94,8 +95,8 @@ test('agent hub: folders, "+ 새 세션" with an agent on any bot, answers by �
     assert.deepEqual(ls.dirs.map((d: any) => d.name), ['alpha', 'beta'])
     assert.equal(ls.parent, null)
     assert.equal((await api('GET', `/folders?path=${encodeURIComponent(join(root, 'beta'))}`)).json.parent, root)
-    assert.equal((await api('GET', '/folders?path=/etc')).status, 403)
-    assert.equal((await api('POST', '/sessions/start', { agent: 'acp:opencode', cwd: '/etc', text: 'x' })).status, 403)
+    assert.equal((await api('GET', `/folders?path=${encodeURIComponent(outside)}`)).status, 403)
+    assert.equal((await api('POST', '/sessions/start', { agent: 'acp:opencode', cwd: outside, text: 'x' })).status, 403)
     assert.equal((await api('POST', '/sessions/start', { agent: 'nope', cwd: root, text: 'x' })).status, 400)
 
     const id = (await api('POST', '/sessions/start', { agent: 'acp:opencode', cwd: join(root, 'alpha'), text: 'deploy alpha' })).json.id
@@ -152,7 +153,7 @@ test('bots on an agent: POST /bots {agent, folder} runs the bot there, card show
     return { status: res.status, json: (await res.json()) as any }
   }
   try {
-    assert.equal((await api('POST', '/bots', { name: 'Ops', purpose: 'deploys', agent: 'acp:opencode', folder: '/etc' })).status, 403)
+    assert.equal((await api('POST', '/bots', { name: 'Ops', purpose: 'deploys', agent: 'acp:opencode', folder: dirname(root) })).status, 403)
     const made = (await api('POST', '/bots', { name: 'Ops', purpose: 'deploys', agent: 'acp:opencode', folder: join(root, 'proj') })).json
     assert.equal(made.bot.provider, 'acp:opencode')
     assert.equal(made.bot.folder, join(root, 'proj'))

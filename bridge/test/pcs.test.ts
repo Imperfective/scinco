@@ -253,7 +253,7 @@ test('a paired computer: mail with a sender of our own, its answer in the same t
     const ask = (await b.done(t.json.turnId)).at(-1)
     assert.equal(ask.type, 'approval_request')
     const create = b.st.calls.find((c) => c[0] === 'terminal' && c[1] === 'create')!
-    assert.ok(create.includes('exec cat >/dev/null'), 'mail announced in that terminal can never run')
+    assert.ok(create.some((a: string) => a === 'exec cat >/dev/null' || /^powershell .*while\(1\)\{\[void\]\[Console\]::ReadKey/.test(a)), 'mail announced in that terminal can never run')
     const sent = b.st.calls.find((c) => c[0] === 'orchestration' && c[1] === 'send')!
     assert.deepEqual([sent[sent.indexOf('--to') + 1], sent[sent.indexOf('--on-client') + 1], sent[sent.indexOf('--from') + 1]], ['bot:b-even2', 'c-mac', 'term_mail1'])
     b.st.deadTerms.add('term_mail1')

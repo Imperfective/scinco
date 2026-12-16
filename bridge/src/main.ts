@@ -36,6 +36,7 @@
 //   BRIDGE_LANG        ko | en: what the bridge writes into bots' chats (default ko)
 //   OWNER_NAME         optional, the owner's name in new bots' rules (private edition)
 //   Public edition (BRIDGE_PUBLIC=1):
+//   (Windows: BRIDGE_SOCKET and BRIDGE_ADMIN_SOCKET are named pipes, \\.\pipe\<name>.)
 //   BRIDGE_ADMIN_SOCKET  unix socket (0600) for the PC's own terminal (`orca-glass pair`); the only
 //                      place the master token works. The TCP port (what the tunnel reaches) is never local.
 //   TUNNEL_METRICS / TUNNEL_LOG  cloudflared metrics address / log (finds the quick-tunnel URL)
@@ -64,9 +65,10 @@ import { Mailbox, PcHub, continuityPcs, orcaPcs } from './pcs.ts'
 import { fakePcs } from './fake-pcs.ts'
 import { DemoAdapter, DemoPairing, demoPcs } from './demo.ts'
 import { homedir, hostname } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { gitFacts } from './gitfacts.ts'
+import { isPipe } from './platform.ts'
 import { parseAllowlist } from './policy.ts'
 import { chmodSync, existsSync, unlinkSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -117,7 +119,7 @@ const runTag = env.BOT_RUN_TAG || 'scinco-main'
 // "+ 새 세션" with agents and the folder picker (integrations/hub.ts). AGENT_ROOTS: folders the
 // glasses may browse (default: home). BRIDGE_AGENTS=0 turns it off.
 const agents = env.BRIDGE_AGENTS !== '0' && !demo // the demo runs no agent and shows no folder
-  ? new AgentHub({ recentFile: join(stateDir, 'recent-folders.json'), roots: env.AGENT_ROOTS?.split(':').filter(Boolean), allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST) })
+  ? new AgentHub({ recentFile: join(stateDir, 'recent-folders.json'), roots: env.AGENT_ROOTS?.split(delimiter).filter(Boolean), allowlist: parseAllowlist(env.BRIDGE_ALLOWLIST) })
   : undefined
 
 function adapterFor(bot: BotSpec): Adapter {
@@ -305,9 +307,9 @@ const server = createBridgeServer({
 })
 const socket = env.BRIDGE_SOCKET
 if (socket) {
-  if (existsSync(socket)) unlinkSync(socket) // stale socket from a previous run
+  if (!isPipe(socket) && existsSync(socket)) unlinkSync(socket) // stale socket from a previous run
   server.listen(socket, () => {
-    chmodSync(socket, 0o660)
+    if (!isPipe(socket)) chmodSync(socket, 0o660)
     console.log(`g2 bridge (${kind}) on unix:${socket}`)
   })
 } else {
@@ -319,28 +321,32 @@ if (socket) {
 const adminSocket = env.BRIDGE_ADMIN_SOCKET
 let admin: ReturnType<typeof createServer> | undefined
 if (adminSocket) {
-  if (existsSync(adminSocket)) unlinkSync(adminSocket)
+  if (!isPipe(adminSocket) && existsSync(adminSocket)) unlinkSync(adminSocket)
   admin = createServer((req, res) => {
     ;(req as AdminFlag).orcaGlassAdmin = true
     server.emit('request', req, res)
   })
   admin.listen(adminSocket, () => {
-    chmodSync(adminSocket, 0o600)
+    if (!isPipe(adminSocket)) chmodSync(adminSocket, 0o600)
     console.log(`admin socket unix:${adminSocket}`)
   })
 }
 // The demo starts fresh every day (exit 0, the container restarts it) and at its end.
 if (demo) setTimeout(() => process.exit(0), Math.min(24 * 3600_000, demoUntil - Date.now()))
 // Open SSE streams would hold server.close() forever; drop them and let the unix socket unlink.
-for (const sig of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(sig, () => {
-    devices.dispose()
-    tunnel?.stop()
-    admin?.close()
-    admin?.closeAllConnections()
-    server.close(() => process.exit(0))
-    server.closeAllConnections()
-  })
+const shutdown = () => {
+  devices.dispose()
+  tunnel?.stop()
+  admin?.close()
+  admin?.closeAllConnections()
+  server.close(() => process.exit(0))
+  server.closeAllConnections()
+}
+for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, shutdown)
+// Windows has no SIGTERM: the service runner (cli/windows.mjs) says "stop", or is gone.
+if (process.env.SCINCO_SUPERVISED === '1' && process.send) {
+  process.on('message', (m) => m === 'stop' && shutdown())
+  process.on('disconnect', shutdown)
 }
 
 /** Continuity: only when turned on and connected; failures are logged, never fatal. */

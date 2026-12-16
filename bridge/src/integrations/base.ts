@@ -1,7 +1,9 @@
 // Shared plumbing for provider sessions: listeners, state, transcript, the open questions and a
 // JSON-lines child process with a clean environment.
 
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
+import { basename } from 'node:path'
+import { killTree, spawnCommand, WIN } from '../platform.ts'
 import type { ApprovalChoice } from '../types.ts'
 import type { AgentSession, Answer, ProviderId, SessionEvent, SessionState, TranscriptEntry } from './types.ts'
 
@@ -37,7 +39,7 @@ export abstract class BaseSession implements Partial<AgentSession> {
   constructor(cwd: string, title?: string) {
     this.cwd = cwd
     this._id = `local-${Date.now().toString(36)}-${(localCounter++).toString(36)}`
-    this.title = title ?? cwd.split('/').filter(Boolean).pop() ?? cwd
+    this.title = title ?? (basename(cwd) || cwd)
   }
 
   get id(): string {
@@ -181,7 +183,7 @@ export class JsonlProcess {
   exited: Promise<number | null>
 
   constructor(bin: string, args: string[], cwd: string, onMessage: (m: any) => void, env?: NodeJS.ProcessEnv) {
-    this.child = spawn(bin, args, { cwd, env: env ?? cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
+    this.child = spawnCommand(bin, args, { cwd, env: env ?? cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
     this.child.stdout!.setEncoding('utf8')
     this.child.stdout!.on('data', (d: string) => {
       this.buf += d
@@ -229,6 +231,12 @@ export class JsonlProcess {
   async kill(): Promise<void> {
     if (!this.alive) return
     this.child.stdin!.end()
+    if (WIN) {
+      // There is no SIGTERM: a closed stdin ends these programs; after that, the whole tree.
+      const late = setTimeout(() => killTree(this.child.pid), 1500)
+      await this.exited
+      return clearTimeout(late)
+    }
     this.child.kill('SIGTERM')
     const t = setTimeout(() => this.child.kill('SIGKILL'), 3000)
     await this.exited

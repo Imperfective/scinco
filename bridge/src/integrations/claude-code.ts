@@ -16,9 +16,9 @@
 // Model / effort changes restart the process with --resume at the next turn.
 
 import { BaseSession, chosenOption, cleanEnv, JsonlProcess } from './base.ts'
-import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { modelLabel } from '../models.ts'
+import { execCommand } from '../platform.ts'
 import { BusyError, type AgentProvider, type AgentSession, type ProviderStatus, type SessionSettings, type StartOptions } from './types.ts'
 
 export interface ClaudeCodeOptions {
@@ -280,7 +280,7 @@ export class ClaudeCodeProvider implements AgentProvider {
 
   status(): Promise<ProviderStatus> {
     return new Promise((resolve) => {
-      execFile(this.opts.bin ?? 'claude', ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, out) => {
+      execCommand(this.opts.bin ?? 'claude', ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, out) => {
         if (err) return resolve({ installed: false, note: 'claude not found: npm i -g @anthropic-ai/claude-code, then run `claude` once to sign in' })
         resolve({ installed: true, version: String(out).trim(), signedIn: null })
       })

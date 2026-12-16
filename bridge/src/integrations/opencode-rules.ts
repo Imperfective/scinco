@@ -15,7 +15,7 @@
 // last whatever the order of the user's keys. An agent's own `permission` is later in the list than the
 // top-level one and gets the same treatment, through OPENCODE_CONFIG_CONTENT.
 
-import { execFile } from 'node:child_process'
+import { execCommand } from '../platform.ts'
 
 type Action = 'allow' | 'ask' | 'deny'
 type Rules = Record<string, Action>
@@ -100,7 +100,7 @@ export async function prepareOpenCode(bin: string, cwd: string, env: NodeJS.Proc
   const config = await new Promise<any>((resolve, reject) => {
     const fail = () => reject(new Error('OpenCode 를 시작하지 않았어요: 권한 설정을 읽지 못했어요. PC 에서 `opencode debug config` 를 확인하세요'))
     // The output can hold keys from the user's config: it is never logged or put in an error.
-    execFile(bin, ['debug', 'config'], { cwd, env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
+    execCommand(bin, ['debug', 'config'], { cwd, env, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
       if (err) return fail()
       try {
         resolve(JSON.parse(String(out)))

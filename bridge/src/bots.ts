@@ -6,7 +6,8 @@
 // home folder (like Glass in glass-home); in the fake backend, a scripted adapter. A later backend
 // (Orca on the owner's home PC) only has to implement the same interface.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile } from './platform.ts'
 import type { OtherSessions } from './others.ts'
 import { moveToTrash } from './trash.ts'
 import type { TurnManager } from './turns.ts'
@@ -198,7 +199,7 @@ export class BotRegistry {
     try {
       const bots = this.bots.filter((b) => !b.isDefault)
       writeFileSync(file + '.tmp', JSON.stringify({ bots, last: this.last, ...(this.deleted.length ? { deleted: this.deleted } : {}) }, null, 1), { mode: 0o600 })
-      renameSync(file + '.tmp', file)
+      replaceFile(file + '.tmp', file)
     } catch (err) {
       console.warn(`could not save ${file}: ${err}`)
     }

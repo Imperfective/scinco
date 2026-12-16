@@ -2,12 +2,12 @@
 // .git/config or the remote URL: git asks GIT_ASKPASS, which reads it from the environment of
 // that one command.
 
-import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
+import { runCommand as run, WIN } from '../platform.ts'
 
-const run = promisify(execFile)
+/** Git for Windows may be set to change line ends on checkout and to refuse paths over 260 characters. */
+const WINDOWS = WIN ? ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true'] : []
 
 export interface GitStoreOptions {
   /** The clone (created when missing). */
@@ -54,7 +54,7 @@ export class GitStore {
       GIT_COMMITTER_NAME: 'Scinco', GIT_COMMITTER_EMAIL: 'noreply@scinco.dev',
       GIT_CONFIG_NOSYSTEM: '1',
     }
-    const r = await run('git', ['-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, env, maxBuffer: 64 << 20 })
+    const r = await run('git', ['-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', ...WINDOWS, ...args], { cwd, env, maxBuffer: 64 << 20 })
     return r.stdout
   }
 

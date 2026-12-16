@@ -4,6 +4,7 @@
 
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { WIN } from './platform.ts'
 
 export const TRASH_KEEP_MS = 7 * 24 * 3600_000
 
@@ -12,9 +13,12 @@ function move(from: string, to: string): void {
     renameSync(from, to)
   } catch (err) {
     // Another file system: copy, then remove.
-    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
+    const code = (err as NodeJS.ErrnoException).code ?? ''
+    // Windows does not move a folder some program still uses (a chat that is just closing).
+    const inUse = WIN && ['EPERM', 'EACCES', 'EBUSY'].includes(code)
+    if (code !== 'EXDEV' && !inUse) throw err
     cpSync(from, to, { recursive: true, preserveTimestamps: true })
-    rmSync(from, { recursive: true, force: true })
+    rmSync(from, { recursive: true, force: true, ...(inUse ? { maxRetries: 10, retryDelay: 200 } : {}) })
   }
 }
 

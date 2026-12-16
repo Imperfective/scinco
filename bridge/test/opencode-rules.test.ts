@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ACP_AGENTS, AcpProvider } from '../src/integrations/acp.ts'
 import { openCodeEnv } from '../src/integrations/opencode-rules.ts'
 
@@ -67,12 +67,23 @@ test('opencode: started with the rules of the session folder, not at all when th
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'scinco-oc-')))
   const bin = join(dir, 'opencode')
   const fake = fileURLToPath(new URL('./fixtures/fake-acp.mjs', import.meta.url))
-  writeFileSync(bin, `#!/bin/sh
+  // What npm installs: a script on macOS and Linux, a .cmd file on Windows.
+  if (process.platform === 'win32') {
+    writeFileSync(join(dir, 'opencode.mjs'), `import { existsSync, writeFileSync } from 'node:fs'
+if (process.argv[2] === 'debug') {
+  if (existsSync('broken')) { console.log('secret-key'); process.exit(1) }
+  console.log('{"permission":{"bash":"deny"}}'); process.exit(0)
+}
+writeFileSync(${JSON.stringify(join(dir, 'seen'))}, process.env.OPENCODE_PERMISSION ?? '')
+await import(${JSON.stringify(pathToFileURL(fake).href)})
+`)
+    writeFileSync(`${bin}.cmd`, '@ECHO off\r\nSETLOCAL\r\n"%~dp0\\node.exe"  "%~dp0\\opencode.mjs" %*\r\n'.replace('"%~dp0\\node.exe"', `"${process.execPath}"`))
+  } else writeFileSync(bin, `#!/bin/sh
 if [ "$1" = debug ]; then [ -f broken ] && { echo "secret-key"; exit 1; }; echo '{"permission":{"bash":"deny"}}'; exit 0; fi
 printf '%s' "$OPENCODE_PERMISSION" > "${dir}/seen"
 exec "${process.execPath}" "${fake}" "$@"
 `)
-  chmodSync(bin, 0o755)
+  if (process.platform !== 'win32') chmodSync(bin, 0o755)
   const spec = ACP_AGENTS.find((a) => a.id === 'opencode')!
   const provider = new AcpProvider({ ...spec, command: bin })
   try {

@@ -12,7 +12,8 @@
 // a "확인 필요:" block in its text (the convention the glasses already render), and the owner's
 // answer through 직접 지시 picks the matching option.
 
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { replaceFile, WIN } from '../platform.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -71,18 +72,19 @@ export class AgentHub {
     if (!this.file) return
     try {
       writeFileSync(this.file + '.tmp', JSON.stringify(this.recent), { mode: 0o600 })
-      renameSync(this.file + '.tmp', this.file)
+      replaceFile(this.file + '.tmp', this.file)
     } catch {}
   }
 
   private inRoots(p: string): boolean {
-    return this.roots.some((r) => p === r || p.startsWith(r.endsWith(sep) ? r : r + sep))
+    const at = (x: string) => (WIN ? x.toLowerCase() : x)
+    return this.roots.some((r) => at(p) === at(r) || at(p).startsWith(at(r.endsWith(sep) ? r : r + sep)))
   }
 
   /** An existing directory inside the allowed roots (symlinks resolved), else an HTTP error. */
   folder(p: unknown): string {
     if (typeof p !== 'string' || !p.trim()) throw new HttpError(400, 'folder is required')
-    const raw = p.trim().replace(/^~(?=$|\/)/, homedir())
+    const raw = p.trim().replace(WIN ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/, () => homedir())
     if (!isAbsolute(raw)) throw new HttpError(400, 'folder must be an absolute path')
     let real: string
     try {

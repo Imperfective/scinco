@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { WIN } from './platform.ts'
 import { HttpError } from './types.ts'
 
 /** What the worker heard. `text` is '' when the clip held no usable speech (silence, noise or
@@ -48,7 +49,10 @@ export class WhisperWorker implements SttEngine {
 
   private start(): Promise<void> {
     if (this.ready) return this.ready
-    const proc = spawn(this.python, [this.script], { env: { ...process.env, ...this.env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const proc = spawn(this.python, [this.script], {
+      // Python on Windows reads and writes pipes in the PC's old code page: Korean text would not survive.
+      env: { ...process.env, ...(WIN ? { PYTHONUTF8: '1' } : {}), ...this.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    })
     this.proc = proc
     proc.stderr.on('data', () => {}) // model download / HF warnings
     this.ready = new Promise((resolve, reject) => {

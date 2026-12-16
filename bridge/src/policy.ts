@@ -19,6 +19,10 @@
 //     only the reading subcommands.
 // Anything else the owner lists is trusted as listed: `npm test` runs whatever the project defines.
 
+// On Windows the command may be read by PowerShell or cmd.exe instead of a POSIX shell, and the bridge
+// is not told which. Text those read differently is asked too (readsDifferently), \ separates folders in
+// secret paths, and PowerShell's drives (env:) count as secrets.
+
 export type PolicyVerdict = 'auto-approve' | 'ask'
 
 /** Patterns that always go to the glasses, even when a prefix is allowlisted. */
@@ -41,6 +45,22 @@ export const DEFAULT_ALLOWLIST = [
   'git status', 'git diff', 'git log', 'git show',
   'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'find', 'wc', 'pwd',
 ]
+
+const WIN = process.platform === 'win32'
+
+/**
+ * Text that is one command here but may be two in PowerShell or cmd.exe: \ escapes nothing there, ' is
+ * no quote in cmd.exe, and PowerShell takes typographic quotes for real ones.
+ */
+export function readsDifferently(src: string): boolean {
+  if (/[\u2018-\u201f]/.test(src)) return true
+  if (/\\[^\w\\./~ *?-]/.test(src)) return true
+  return [...src.matchAll(/'([^']*)'/g)].some((m) => /[&|<>"\n]/.test(m[1]))
+}
+
+/** Windows spellings of a secret path: PowerShell drives and short names (SSH~1; for git, HEAD~1 is a commit). */
+export const windowsSecret = (word: string, git = false) =>
+  /(^|[=,])(env|variable|function|hk(lm|cu)|cert|wsman|registry|microsoft\.[\w.]+):/i.test(word) || (git ? /~\d+[\\/]/ : /~\d/).test(word)
 
 export function isDangerous(command: string): boolean {
   return DANGEROUS.some((re) => re.test(command))
@@ -186,7 +206,7 @@ function namesSecret(word: Word, toolGlobs = false): boolean {
   if (/^-[^-]/.test(t)) names.add(t.slice(2).replace(/^!/, ''))
   for (const n of names) {
     if (/^\/+(dev|proc)\//.test(n) && n !== '/dev/null') return true
-    const parts = n.split('/').filter(Boolean)
+    const parts = n.split(WIN ? /[\\/]/ : '/').filter(Boolean)
     if (parts.some(secretName)) return true
     if (parts.at(-1) === 'config' && parts.at(-2) === '.git') return true
     if ((word.glob || toolGlobs) && parts.some((p) => /[*?[]/.test(p) && globReachesSecret(p, toolGlobs))) return true
@@ -326,6 +346,7 @@ function linkAllowed(words: Word[], entries: string[][]): boolean {
   // --no-pager changes nothing; every other option before the git subcommand can run something.
   if (words[0].text === 'git' && words[1]?.text === '--no-pager') words = [words[0], ...words.slice(2)]
   if (words[0].glob) return false
+  if (WIN && words.some((w) => windowsSecret(w.text, words[0].text === 'git'))) return false
   const matched = entries.filter((e) => e.length <= words.length && e.every((p, i) => words[i].text === p))
   if (!matched.length) return false
   return readsOnly(words) ?? trustedAsListed(words, Math.max(...matched.map((e) => e.length)))
@@ -333,6 +354,7 @@ function linkAllowed(words: Word[], entries: string[][]): boolean {
 
 export function classify(command: string | undefined, allowlist: readonly string[]): PolicyVerdict {
   if (!command || isDangerous(command)) return 'ask'
+  if (WIN && readsDifferently(command)) return 'ask'
   const links = parse(command)
   if (!links) return 'ask'
   // Again without the quotes and backslashes: r\m "-rf" is rm -rf.

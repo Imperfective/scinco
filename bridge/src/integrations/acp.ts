@@ -13,9 +13,9 @@
 // The client offers no fs / terminal capabilities: agents use their own tools in `cwd` and ask
 // permission through request_permission. Auth is the agent's own (its CLI login or API key env).
 
-import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { execCommand, findWindowsCommand, WIN } from '../platform.ts'
 import { unwrapShell } from '../policy.ts'
 import { BaseSession, cleanEnv, JsonlProcess } from './base.ts'
 import { prepareOpenCode } from './opencode-rules.ts'
@@ -46,6 +46,7 @@ export const ACP_AGENTS: AcpAgentSpec[] = [
 
 /** Finds a command on PATH (plus `extraPath` dirs). */
 export function findCommand(cmd: string, extraPath: string[] = []): string | null {
+  if (WIN) return findWindowsCommand(cmd, extraPath)
   if (cmd.includes('/')) return existsSync(cmd) ? cmd : null
   for (const dir of [...extraPath, ...(process.env.PATH ?? '').split(delimiter)]) {
     if (dir && existsSync(join(dir, cmd))) return join(dir, cmd)
@@ -339,7 +340,7 @@ export class AcpProvider implements AgentProvider {
     const bin = this.bin()
     if (!bin) return { installed: false, note: this.spec.install }
     return new Promise((resolve) => {
-      execFile(bin, ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, out) => {
+      execCommand(bin, ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, out) => {
         resolve({ installed: true, version: err ? undefined : String(out).trim().split('\n')[0], signedIn: null })
       })
     })

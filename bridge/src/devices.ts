@@ -10,7 +10,8 @@
 //    swap it for their own token on their own (POST /devices/upgrade), so nobody has to pair again.
 
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile } from './platform.ts'
 import { LANG } from './lang.ts'
 
 export const LEGACY_ID = 'legacy'
@@ -189,7 +190,7 @@ export class Devices {
     if (!this.file) return
     try {
       writeFileSync(this.file + '.tmp', JSON.stringify({ devices: this.list, ...(this.revokedMaster ? { revokedMaster: this.revokedMaster } : {}) }, null, 1), { mode: 0o600 })
-      renameSync(this.file + '.tmp', this.file)
+      replaceFile(this.file + '.tmp', this.file)
     } catch (err) {
       console.warn(`could not save ${this.file}: ${err}`)
     }

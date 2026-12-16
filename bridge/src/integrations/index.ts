@@ -8,7 +8,7 @@
 
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import type { BotBackend, BotSpec } from '../bots.ts'
 import type { Adapter } from '../types.ts'
 import { ACP_AGENTS, AcpProvider } from './acp.ts'
@@ -22,7 +22,7 @@ export const PROVIDER_IDS = [...NATIVE, ...ACP_AGENTS.map((a) => `acp:${a.id}`)]
 export const isIntegration = (k: string | undefined): k is string => !!k && PROVIDER_IDS.includes(k)
 
 const providers = new Map<string, AgentProvider>()
-const extraPath = (env: NodeJS.ProcessEnv) => (env.ACP_PATH ?? '').split(':').filter(Boolean)
+const extraPath = (env: NodeJS.ProcessEnv) => (env.ACP_PATH ?? '').split(delimiter).filter(Boolean)
 
 export function providerFor(id: string, env: NodeJS.ProcessEnv = process.env): AgentProvider {
   let p = providers.get(id)

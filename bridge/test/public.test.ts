@@ -11,6 +11,7 @@ import { createBridgeServer } from '../src/server.ts'
 import { TurnManager } from '../src/turns.ts'
 import { FakeAdapter } from '../src/adapters/fake.ts'
 import { Devices } from '../src/devices.ts'
+import { WIN } from '../src/platform.ts'
 import { Tunnel, urlFromLog } from '../src/tunnel.ts'
 import type { AdminFlag } from '../src/guard.ts'
 
@@ -22,7 +23,7 @@ async function start() {
   const server = createBridgeServer({ manager, token: MASTER, devices, adminSocketOnly: true, bridgeId: 'abcd-efgh-jkmn', relayKey: 'k'.repeat(32), heartbeatMs: 60_000 })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const sock = join(mkdtempSync(join(tmpdir(), 'og-')), 'admin.sock')
+  const sock = WIN ? `\\\\.\\pipe\\og-${process.pid}-${Date.now()}` : join(mkdtempSync(join(tmpdir(), 'og-')), 'admin.sock')
   const admin = createServer((req, res) => {
     ;(req as AdminFlag).orcaGlassAdmin = true
     server.emit('request', req, res)

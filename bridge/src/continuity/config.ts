@@ -8,11 +8,10 @@
 // - The identity string (AGE-SECRET-KEY-1…) is also shown once as the recovery code. Either one
 //   opens the repo; losing both loses the records (Scinco cannot help, by design).
 
-import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { replaceFile, runCommand } from '../platform.ts'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
 import { decrypt, encrypt, generateIdentity, recipientOf } from './age.ts'
 
@@ -69,7 +68,7 @@ export function readJson<T>(file: string, fallback: T): T {
 
 export function writeJson(file: string, value: unknown, mode = 0o600): void {
   writeFileSync(file + '.tmp', JSON.stringify(value, null, 1) + '\n', { mode })
-  renameSync(file + '.tmp', file)
+  replaceFile(file + '.tmp', file)
 }
 
 export function loadConfig(stateDir: string): ContinuityConfig | null {
@@ -91,7 +90,7 @@ export function tokenSource(stateDir: string, from: ContinuityConfig['tokenFrom'
     if (from === 'gh') {
       // Services often run without ~/.local/bin on PATH: try GH_BIN, then gh on PATH, then ~/.local/bin/gh.
       for (const bin of [process.env.GH_BIN, 'gh', join(homedir(), '.local', 'bin', 'gh')].filter(Boolean) as string[]) {
-        const r = await promisify(execFile)(bin, ['auth', 'token']).catch(() => null)
+        const r = await runCommand(bin, ['auth', 'token']).catch(() => null)
         if (r?.stdout.trim()) return r.stdout.trim()
       }
       return undefined

@@ -1,0 +1,4 @@
+# Scripts keep LF on a Windows checkout (core.autocrlf): sh does not run CRLF files, and the tests compare these.
+*.sh text eol=lf
+.githooks/* text eol=lf
+*.ps1 text eol=lf

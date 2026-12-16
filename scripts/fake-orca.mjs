@@ -4,6 +4,8 @@
 // ~/.fake-orca.json). A chat answers every message at once: "(fake Orca) <bot dir>: got <text>",
 // and a message containing "confirm"/"확인" gets a decision block.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { join, basename } from 'node:path'
 
@@ -22,6 +24,35 @@ const [a, b] = args
 
 if (a === 'status') ok({ app: { running: false }, runtime: { state: 'ready', reachable: true, appVersion: 'fake-1.0' } })
 if (a === 'agent' && b === 'installed') ok({ agents: [{ id: 'claude', name: 'Claude', default: true }] })
+// Adding a PC to a hub (scripts/add-pc.*): the PC makes a pairing link, the hub saves it and reaches the PC
+// through the tunnel: `bot list --environment` really connects to the address in the link.
+if (a === 'pair' && b === 'revoke') {
+  if (!st.devices?.includes(args[2])) fail('no such device')
+  st.devices = st.devices.filter((d) => d !== args[2])
+  ok({ revoked: true })
+}
+if (a === 'pair') {
+  const deviceId = `dev-${++st.req}`
+  st.devices = [...(st.devices ?? []), deviceId]
+  ok({ pairingUrl: `orca://pair?code=${encodeURIComponent(opt('--address'))}&k=s3cret&desktop=${args.includes('--grant-desktop-control')}`, deviceId })
+}
+if (a === 'environment' && b === 'add') {
+  if (!/^orca:\/\/pair\?code=/.test(opt('--pairing-code') ?? '')) fail('bad pairing code')
+  const id = randomUUID()
+  st.envs = { ...st.envs, [id]: { name: opt('--name'), code: opt('--pairing-code') } }
+  ok({ environment: { id, name: opt('--name') } })
+}
+if (a === 'environment' && b === 'rm') {
+  if (!st.envs?.[opt('--environment')]) fail('no such environment')
+  delete st.envs[opt('--environment')]
+  ok({ removed: true })
+}
+if (a === 'bot' && b === 'list' && opt('--environment')) {
+  const [host, port] = new URL(st.envs?.[opt('--environment')]?.code ?? fail('no such environment')).searchParams.get('code').split(':')
+  const up = await new Promise((r) => connect(Number(port), host).once('data', () => r(true)).once('error', () => r(false)).once('close', () => r(false)))
+  if (up) ok({ bots: [] })
+  fail('cannot reach it')
+}
 if (a === 'repo' && b === 'add') {
   const path = opt('--path')
   if (st.repos.includes(path)) fail('repo already exists')
