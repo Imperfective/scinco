@@ -16,7 +16,7 @@ sidebar:
 |---|---|
 | macOS | 支持 |
 | Linux | 支持（systemd 用户服务） |
-| Windows | 支持（已在 Windows 11 上验证） |
+| Windows | 测试版（[已验证的范围](/zh/start/install/#windows-测试版)） |
 
 - 安装 **[Orca](https://orca.dev)** 并登录。
 - 在 Orca 的 Claude Code 中登录**你自己的 Claude 账号（订阅）**，AI 用量计入该账号。

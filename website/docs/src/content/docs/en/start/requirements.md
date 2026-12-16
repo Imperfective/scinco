@@ -16,7 +16,7 @@ sidebar:
 |---|---|
 | macOS | Supported |
 | Linux | Supported (systemd user services) |
-| Windows | Supported (tested on Windows 11; WSL not verified yet) |
+| Windows | Beta ([what is tested](/en/start/install/#windows-beta)) |
 
 - **[Orca](https://orca.dev)** installed and signed in. %NAME%’s bots run in Orca; for other tools see [Integrations](/en/integrations/).
 - Claude Code in Orca signed in with **your own Claude account (subscription)**. Your agents run on your AI usage.

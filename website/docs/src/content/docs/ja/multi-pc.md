@@ -23,7 +23,7 @@ curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <ユーザー>@<ハブ> '�
 
 `ssh <ユーザー>@<ハブ>` がパスワードなしで通る必要があります。通らなければ、先に `ssh-copy-id <ユーザー>@<ハブ>` を一度実行します。
 
-**Windows**（PowerShellとコマンド プロンプトの両方）
+**Windows** <span class="beta">ベータ版</span>（PowerShellとコマンド プロンプトの両方）
 
 ```bat
 powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <ユーザー>@<ハブ> '自宅のPC'"

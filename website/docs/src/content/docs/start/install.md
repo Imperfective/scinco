@@ -31,9 +31,9 @@ curl -fsSL %INSTALL_URL% | sh
 `sudo loginctl enable-linger $USER` 를 한 번 실행하면 재부팅 뒤 로그인하지 않아도 서비스가 떠요.
 :::
 
-## Windows
+## Windows <span class="beta">베타</span>
 
-Windows 11에서 확인했어요. 관리자 권한은 필요 없어요. 어느 창을 열었는지에 따라 한 줄을 골라 붙여 넣으세요.
+관리자 권한은 필요 없어요. 어느 창을 열었는지에 따라 한 줄을 골라 붙여 넣으세요.
 
 **PowerShell**: 줄이 `PS C:\>`로 시작하는 창
 
@@ -59,11 +59,14 @@ powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
 - 브리지와 터널은 작업 스케줄러의 `Scinco bridge`, `Scinco tunnel` 작업이에요. Windows에 로그인하면 창 없이 시작하고, 멈추면 다시 켜져요.
 - 음성 입력에는 [Python 3](https://python.org)이 필요해요. 없으면 음성만 꺼 두고 설치해요. 나중에 켜려면 Python을 설치하고 새 창에서 `scinco setup`을 실행하세요.
 
-:::note[Windows에서 아직 안 되는 것]
+:::note[Windows는 베타예요]
+Windows 11에서 시험했어요. 실제로 로그아웃했다가 다시 로그인하기, Windows 10, ARM PC, WSL은 아직 시험하지 않았어요. 문제가 있으면 [GitHub 이슈](%GITHUB%/issues)에 알려 주세요.
+
+아직 안 되는 것:
+
 - 로그인하기 전에는 시작하지 않아요. 로그아웃하면 멈춰요.
 - Windows PC는 다른 PC를 모으는 [허브](/multi-pc/)가 될 수 없어요. 허브에 붙거나 폰에 바로 추가하는 것은 돼요.
 - 회사 정책으로 PowerShell 스크립트나 Windows Script Host를 막은 PC에서는 돌지 않아요.
-- Windows 10, ARM PC, WSL은 아직 확인하지 않았어요.
 :::
 
 ## 명령

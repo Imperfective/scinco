@@ -31,9 +31,9 @@ curl -fsSL %INSTALL_URL% | sh
 `sudo loginctl enable-linger $USER` を一度だけ実行してください。
 :::
 
-## Windows
+## Windows <span class="beta">ベータ版</span>
 
-Windows 11で確認しました。管理者権限は不要です。開いているウィンドウに合わせて、どちらか1行を貼り付けてください。
+管理者権限は不要です。開いているウィンドウに合わせて、どちらか1行を貼り付けてください。
 
 **PowerShell**（行が `PS C:\>` で始まるウィンドウ）
 
@@ -57,11 +57,14 @@ powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
 - ブリッジとトンネルはタスク スケジューラに登録され、Windowsにサインインするとウィンドウなしで起動します。
 - 音声入力には [Python 3](https://python.org) が必要です。なければ音声だけをオフにしてインストールします。あとで使うには、Pythonを入れてから新しいウィンドウで `scinco setup` を実行します。
 
-:::note[Windowsでまだできないこと]
+:::note[Windows版はベータ版です]
+Windows 11で確認しました。実際にサインアウトしてからのサインインと、Windows 10、ARM搭載PC、WSLはまだ確認していません。問題があれば[GitHubのIssues](%GITHUB%/issues)でお知らせください。
+
+まだできないこと:
+
 - サインインする前は起動せず、サインアウトすると止まります。
 - WindowsのPCは、ほかのPCをまとめる[ハブ](/ja/multi-pc/)にはなれません。ハブに登録することと、スマホに追加することはできます。
 - 会社のポリシーでPowerShellスクリプトやWindows Script Hostが止められているPCでは動きません。
-- Windows 10、ARM搭載PC、WSLは未確認です。
 :::
 
 ## コマンド

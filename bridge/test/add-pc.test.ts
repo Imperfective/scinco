@@ -188,6 +188,7 @@ for (const kind of ['sh', 'ps1'] as const) {
 
       const r = await pc.add(`--port ${pc.port} --ssh-port 2222`)
       assert.equal(r.code, 0, r.out)
+      assert.equal(/Windows support is beta/.test(r.out), kind === 'ps1')
       const c = pc.conf()
       assert.equal(c.hub, 'me@hub.test')
       assert.equal(c.name, '집 PC')

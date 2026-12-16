@@ -44,3 +44,6 @@ header.header { border-bottom: 2px solid var(--border); }
 
 /* The app's glasses screens over a black lens. */
 .sl-markdown-content img.screen { display: block; background: #000; border: 2px solid var(--ink); border-radius: var(--radius-lg); padding: 12px; max-width: 576px; width: 100%; box-shadow: var(--shadow); }
+
+/* "Beta" next to a heading or a bold line in Markdown, in the look of Starlight's caution badge. */
+.sl-markdown-content .beta { display: inline-block; vertical-align: middle; border: 1px solid var(--sl-badge-caution-border); border-radius: 0.25rem; padding: 0.15rem 0.4rem; background: var(--sl-badge-caution-bg); color: var(--sl-badge-caution-text); font-family: var(--sl-font); font-size: var(--sl-text-xs); font-weight: 600; line-height: 1.2; }

@@ -56,7 +56,7 @@ export default {
   how: {
     title: '설치부터 첫마디까지\n세 단계',
     steps: [
-      ['PC에 설치', '터미널에 한 줄을 붙여 넣으세요. macOS, Linux, Windows에서 돼요.'],
+      ['PC에 설치', '터미널에 한 줄을 붙여 넣으세요. macOS, Linux, Windows(베타)에서 돼요.'],
       ['코드로 연결', 'PC에 뜬 6자리 코드를 폰의 Scinco 앱에 넣으세요.'],
       ['말 걸기', '안경을 길게 누르고 말하면 끝이에요.'],
     ],
@@ -76,8 +76,8 @@ export default {
   faq: {
     title: '자주 묻는 질문',
     items: [
-      ['무엇이 필요한가요?', 'Even Realities G2와 폰의 Even 앱, 그리고 Orca를 설치한 macOS, Linux 또는 Windows PC가 필요해요.'],
-      ['Windows에서도 되나요?', '네. PowerShell이나 명령 프롬프트(cmd)에 한 줄을 붙여 넣으면 돼요. 관리자 권한은 필요 없고, 로그인하면 저절로 켜져요. Windows 11에서 확인했어요. 다른 PC를 모으는 허브는 아직 macOS나 Linux여야 해요.'],
+      ['무엇이 필요한가요?', 'Even Realities G2와 폰의 Even 앱, 그리고 Orca를 설치한 macOS, Linux 또는 Windows(베타) PC가 필요해요.'],
+      ['Windows에서도 되나요?', '네, 아직 베타예요. PowerShell이나 명령 프롬프트(cmd)에 한 줄을 붙여 넣으면 돼요. 관리자 권한은 필요 없고, 로그인하면 저절로 켜져요. Windows 11에서 확인했어요. 다른 PC를 모으는 허브는 아직 macOS나 Linux여야 해요.'],
       ['다른 PC는 어떻게 붙이나요?', '허브 PC에서 scinco add-pc를 실행하면 운영체제별로 한 줄이 나와요. 그 줄을 붙일 PC의 터미널에 붙여 넣으세요.'],
       ['정말 무료인가요?', '네. Scinco에는 결제가 없어요. AI 사용량은 이미 쓰고 있는 내 계정(예: Claude 구독)에서 나가요.'],
       ['PC가 꺼져 있으면요?', '새 일을 시키려면 PC가 켜져 있어야 해요. 기록 이어가기를 켜 두면 지난 대화는 PC가 꺼져 있어도 읽을 수 있어요.'],

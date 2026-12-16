@@ -59,6 +59,7 @@ p { text-wrap: pretty; }
 .no-js .os-tabs { display: none; } .no-js .term [data-os]:not(:first-child) { display: none; } .no-js .os-panel + .os-panel { margin-top: 22px; }
 .os-where { color: var(--muted); font-size: .95rem; margin-top: 10px; }
 .final .os .tab { color: #45405e; } .final .os .tab:hover { color: var(--ink); } .final .os .tab[aria-selected="true"] { background: var(--ink); color: var(--cream); }
+.os-where .badge { margin-right: 2px; } .final .os-where .badge { color: #9a4312; }
 .final p.os-where { color: #45405e; font-size: .95rem; margin: 10px 0 0; }
 [hidden] { display: none !important; }
 

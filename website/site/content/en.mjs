@@ -56,7 +56,7 @@ export default {
   how: {
     title: 'Three steps\nto your first words',
     steps: [
-      ['Install on your PC', 'Paste one line into a terminal on macOS, Linux or Windows.'],
+      ['Install on your PC', 'Paste one line into a terminal on macOS, Linux or Windows (beta).'],
       ['Pair with a code', 'Type the 6-digit code into the Scinco app on your phone.'],
       ['Start talking', 'Hold the touchpad and speak.'],
     ],
@@ -76,8 +76,8 @@ export default {
   faq: {
     title: 'Questions',
     items: [
-      ['What do I need?', 'Even Realities G2, the Even app on your phone, and a macOS, Linux or Windows PC with Orca.'],
-      ['Does it work on Windows?', 'Yes. Paste one line into PowerShell or the Command Prompt. It needs no administrator and starts when you sign in. Tested on Windows 11. A hub that gathers other PCs still has to be macOS or Linux.'],
+      ['What do I need?', 'Even Realities G2, the Even app on your phone, and a macOS, Linux or Windows (beta) PC with Orca.'],
+      ['Does it work on Windows?', 'Yes, in beta. Paste one line into PowerShell or the Command Prompt. It needs no administrator and starts when you sign in. Tested on Windows 11. A hub that gathers other PCs still has to be macOS or Linux.'],
       ['How do I add another PC?', 'Run scinco add-pc on the hub. It prints one line for each system: paste it into a terminal on the PC you want to add.'],
       ['Is it really free?', 'Yes. Scinco has nothing to pay for. AI usage counts against the account you already have, such as a Claude subscription.'],
       ['What if my PC is off?', 'New work needs a PC that is on. With Continuity turned on, you can still read past conversations.'],

@@ -129,6 +129,7 @@ test('install.ps1 from cmd.exe and PowerShell: installs, `scinco` works, an upda
   try {
     const first = await install()
     assert.equal(first.code, 0, first.out)
+    assert.match(first.out, /Windows support is beta/)
     assert.match(k.path(), /;[^;]*\\home\\\.local\\bin$/, 'scinco is on the PATH of new windows')
     assert.doesNotMatch(readFileSync(scinco, 'latin1'), /[^\x00-\x7f]/, 'a Korean user name is not in the .cmd file')
     const settings = readFileSync(join(t, 'conf', 'bridge.env'), 'utf8')

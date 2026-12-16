@@ -16,7 +16,7 @@ sidebar:
 |---|---|
 | macOS | 지원 |
 | Linux | 지원 (systemd user 서비스) |
-| Windows | 지원 (Windows 11에서 확인. WSL은 아직 확인 전) |
+| Windows | 베타 ([시험한 범위](/start/install/#windows-베타)) |
 
 - **[Orca](https://orca.dev)** 를 설치하고 로그인해 두세요. %NAME%의 봇은 Orca에서 돌아요. 다른 도구는 [연동](/integrations/)을 보세요.
 - Orca 안의 Claude Code를 **내 Claude 계정(구독)** 으로 로그인. 에이전트는 내 AI 사용량으로 돌아요.

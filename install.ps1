@@ -33,6 +33,7 @@ function Install-Scinco {
   }
 
   if ([Environment]::OSVersion.Version.Major -lt 10) { Stop-Install 'Windows 10 or 11 is needed.' }
+  Write-Host 'Windows support is beta. Problems: https://github.com/Imperfective/scinco/issues'
 
   # Orca ships its own Node: Orca.exe itself, when ELECTRON_RUN_AS_NODE is set. Used if the system has none.
   $node = $null

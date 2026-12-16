@@ -51,7 +51,7 @@ function page(t) {
       <div class="os-tabs" role="tablist" aria-label="${esc(t.os.pick)}">${commands.map(([os], i) => `<button type="button" role="tab" class="tab" id="${id}-${os}" aria-controls="${id}-${os}-panel" data-os="${os}" aria-selected="${i === 0}">${esc(t.os.tabs[i])}</button>`).join('')}</div>
       ${commands.map(([os, prompt, command], i) => `<div class="os-panel" role="tabpanel" id="${id}-${os}-panel" aria-labelledby="${id}-${os}" data-os="${os}">
         <div class="install"><code data-prompt="${esc(prompt)}" tabindex="0">${esc(command)}</code><button type="button" data-copy="${esc(command)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
-        <p class="os-where">${esc(t.os.where[i])}</p>
+        <p class="os-where">${os === 'posix' ? '' : badge('beta') + ' '}${esc(t.os.where[i])}</p>
       </div>`).join('\n      ')}
     </div>`
   const screen = (key, alt) => `<img src="/screens/${t.ui}/${key}.png" width="${SCREEN.w}" height="${SCREEN.h}" alt="${esc(alt)}" loading="lazy" decoding="async">`

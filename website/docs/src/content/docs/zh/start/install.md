@@ -31,9 +31,9 @@ curl -fsSL %INSTALL_URL% | sh
 运行一次 `sudo loginctl enable-linger $USER` 即可。
 :::
 
-## Windows
+## Windows <span class="beta">测试版</span>
 
-已在 Windows 11 上验证，无需管理员权限。请按你打开的窗口选择一行粘贴。
+无需管理员权限。请按你打开的窗口选择一行粘贴。
 
 **PowerShell**（每行以 `PS C:\>` 开头的窗口）
 
@@ -57,11 +57,14 @@ powershell -ExecutionPolicy Bypass -Command "irm %INSTALL_PS1_URL% | iex"
 - 桥接程序和隧道登记在任务计划程序中，登录 Windows 后会在后台自动启动，不显示窗口。
 - 语音输入需要 [Python 3](https://python.org)。没有时只关闭语音，其余照常安装。以后要开启，请安装 Python，再在新窗口中运行 `scinco setup`。
 
-:::note[Windows 上暂不支持]
+:::note[Windows 版目前是测试版]
+已在 Windows 11 上验证。实际注销后重新登录、Windows 10、ARM 电脑和 WSL 尚未验证。遇到问题请到 [GitHub Issues](%GITHUB%/issues) 反馈。
+
+暂不支持：
+
 - 登录之前不会启动，注销后会停止。
 - Windows 电脑还不能作为汇集其他电脑的[中心电脑](/zh/multi-pc/)，但可以登记到中心电脑，也可以在手机上直接添加。
 - 如果公司策略禁止 PowerShell 脚本或 Windows Script Host，则无法运行。
-- Windows 10、ARM 电脑和 WSL 尚未验证。
 :::
 
 ## 命令

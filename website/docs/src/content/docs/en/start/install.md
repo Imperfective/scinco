@@ -31,9 +31,9 @@ What the installer does (no sudo):
 Run `sudo loginctl enable-linger $USER` once and the services start after a reboot even before you log in.
 :::
 
-## Windows
+## Windows <span class="beta">Beta</span>
 
-Tested on Windows 11. No administrator needed. Pick the line for the window you have open.
+No administrator needed. Pick the line for the window you have open.
 
 **PowerShell**: the window whose lines start with `PS C:\>`
 
@@ -59,11 +59,14 @@ It does the same as on macOS and Linux, with these differences:
 - The bridge and the tunnel are the Task Scheduler tasks `Scinco bridge` and `Scinco tunnel`. They start without a window when you sign in to Windows, and start again if they stop.
 - Voice input needs [Python 3](https://python.org). Without it, everything but voice is installed. To turn voice on later, install Python and run `scinco setup` in a new window.
 
-:::note[Not on Windows yet]
+:::note[Windows is in beta]
+Tested on Windows 11. Not tested yet: a real sign-out and sign-in, Windows 10, ARM PCs and WSL. Please report problems in the [GitHub issues](%GITHUB%/issues).
+
+What does not work yet:
+
 - Nothing starts before you sign in, and it stops when you sign out.
 - A Windows PC cannot be the [hub](/en/multi-pc/) for other PCs. It can join a hub, or be added on the phone.
 - It does not run where a company policy blocks PowerShell scripts or Windows Script Host.
-- Windows 10, ARM PCs and WSL are not tested yet.
 :::
 
 ## Commands

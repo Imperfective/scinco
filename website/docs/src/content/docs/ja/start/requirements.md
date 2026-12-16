@@ -16,7 +16,7 @@ sidebar:
 |---|---|
 | macOS | 対応 |
 | Linux | 対応（systemdのユーザーサービス） |
-| Windows | 対応（Windows 11で確認） |
+| Windows | ベータ版（[確認した範囲](/ja/start/install/#windows-ベータ版)） |
 
 - **[Orca](https://orca.dev)** をインストールし、ログインしておきます。
 - OrcaのClaude Codeに**自分のClaudeアカウント（サブスクリプション）**でログインします。AIの利用分はこのアカウントから消費されます。

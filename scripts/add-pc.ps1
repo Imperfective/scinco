@@ -161,6 +161,7 @@ function Add-ScincoPc {
   $name = ($name -replace '[''"\\`$\r\n]', '').Trim()
   if ($name.Length -gt 60) { $name = $name.Substring(0, 60) }
   if (-not $name) { Stop-Here 'give this computer a name' }
+  Say 'Windows support is beta. Problems: https://github.com/Imperfective/scinco/issues'
 
   if (-not $orca) { Stop-Here "orca is not on this computer's PATH. In Orca: Settings -> CLI, or install it from https://orca.dev" }
   if ((Invoke-Program $orca @('status', '--json')).Out -notmatch '"reachable":\s*true') { Stop-Here 'Orca is not running here. Open it, then run this again.' }

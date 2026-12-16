@@ -23,7 +23,7 @@ curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <user>@<hub> 'Home PC'
 
 `ssh <user>@<hub>` has to work without a password. If it does not, run `ssh-copy-id <user>@<hub>` once first.
 
-**Windows** (PowerShell and the Command Prompt)
+**Windows** <span class="beta">Beta</span> (PowerShell and the Command Prompt)
 
 ```bat
 powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <user>@<hub> 'Home PC'"

@@ -8,6 +8,6 @@ Scinco는 내 PC의 AI 코딩 에이전트를 Even Realities G2 안경에서 쓰
 - 여러 봇: 봇마다 자기 폴더와 규칙으로 일합니다.
 
 내 PC가 꼭 필요합니다
-Scinco만으로는 동작하지 않습니다. 켜져 있는 Mac, Linux 또는 Windows PC, Orca(orca.dev), 내 AI 계정(예: Claude 구독)이 필요합니다. PC에서 명령 한 줄로 설치하고(scinco.dev), 앱에 PC 주소와 6자리 코드를 넣으세요.
+Scinco만으로는 동작하지 않습니다. 켜져 있는 Mac, Linux 또는 Windows(베타) PC, Orca(orca.dev), 내 AI 계정(예: Claude 구독)이 필요합니다. PC에서 명령 한 줄로 설치하고(scinco.dev), 앱에 PC 주소와 6자리 코드를 넣으세요.
 
 무료 오픈 소스(MIT). Scinco 계정, 광고, 추적이 없습니다. Even Realities, Orca와 관계없는 독립 앱입니다.

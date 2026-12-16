@@ -18,6 +18,6 @@ description: Scinco의 버전별 변경 사항.
 - 기기마다 토큰, 연결 코드, 잠금, 연결된 기기 관리
 - 웨이크 워드 “%WAKE_KO%” / “%WAKE_EN%” (기본 꺼짐)
 - 한국어·영어
-- macOS·Linux·Windows 설치 프로그램. [Windows에 설치하기](/start/install/#windows)
-- 허브에서 `scinco add-pc`: 다른 PC에 붙여 넣을 한 줄 (macOS·Linux·Windows)
+- macOS·Linux·Windows(베타) 설치 프로그램. [Windows에 설치하기](/start/install/#windows-베타)
+- 허브에서 `scinco add-pc`: 다른 PC에 붙여 넣을 한 줄 (macOS·Linux·Windows 베타)
 - `scinco update`: 새 버전 설치

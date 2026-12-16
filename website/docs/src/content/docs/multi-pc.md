@@ -23,7 +23,7 @@ curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <사용자>@<허브> '집 P
 
 `ssh <사용자>@<허브>`가 비밀번호 없이 돼야 해요. 안 되면 먼저 `ssh-copy-id <사용자>@<허브>`를 한 번 실행하세요.
 
-**Windows** (PowerShell과 명령 프롬프트 모두)
+**Windows** <span class="beta">베타</span> (PowerShell과 명령 프롬프트 모두)
 
 ```bat
 powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <사용자>@<허브> '집 PC'"

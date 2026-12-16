@@ -239,7 +239,7 @@ export const EN: Record<string, string> = {
   // public setup (first run)
   'PC에서 scinco 를 실행하고 6자리 코드를 입력하세요': 'Run scinco on your PC and enter the 6-digit code',
   '처음이면 PC 터미널에서 설치 (macOS, Linux):': 'First time? Install on your PC, in a terminal (macOS, Linux):',
-  'Windows 는 PowerShell 이나 명령 프롬프트에서:': 'On Windows, in PowerShell or the Command Prompt:',
+  'Windows(베타)는 PowerShell 이나 명령 프롬프트에서:': 'On Windows (beta), in PowerShell or the Command Prompt:',
   '이미 설치했으면 새 코드:': 'Already installed? New code:',
   'PC 주소': 'PC address',
   'PC 주소 (예: abcd-efgh-jkmn)': 'PC address (e.g. abcd-efgh-jkmn)',

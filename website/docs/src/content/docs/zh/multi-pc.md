@@ -23,7 +23,7 @@ curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <用户>@<中心电脑> '�
 
 需要 `ssh <用户>@<中心电脑>` 无需密码即可登录。如果不行，先运行一次 `ssh-copy-id <用户>@<中心电脑>`。
 
-**Windows**（PowerShell 和命令提示符均可）
+**Windows** <span class="beta">测试版</span>（PowerShell 和命令提示符均可）
 
 ```bat
 powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <用户>@<中心电脑> '家里的电脑'"

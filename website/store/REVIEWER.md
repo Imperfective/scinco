@@ -36,7 +36,7 @@ The demo always plays the same story, whatever you say. It starts fresh once a d
 - **No account, no payment, no API key.**
 - **Without a paired PC** the app shows how to install the bridge and pair. That is the expected first screen.
 - **Your own PC instead:** on a Mac or Linux PC with [Orca](https://orca.dev), run
-  `curl -fsSL https://scinco.dev/install.sh | sh`, then `scinco pair`. On Windows: `irm https://scinco.dev/install.ps1 | iex` in PowerShell.
+  `curl -fsSL https://scinco.dev/install.sh | sh`, then `scinco pair`. On Windows (beta): `irm https://scinco.dev/install.ps1 | iex` in PowerShell.
 - Trouble or a question: hello@scinco.dev
 
 ## For the maintainer: the demo PC

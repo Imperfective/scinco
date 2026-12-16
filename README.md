@@ -30,7 +30,7 @@ Install on your PC, then run `scinco pair`:
 curl -fsSL https://scinco.dev/install.sh | sh     # macOS, Linux
 ```
 ```powershell
-irm https://scinco.dev/install.ps1 | iex          # Windows, in PowerShell (lines start with PS C:\>)
+irm https://scinco.dev/install.ps1 | iex          # Windows (beta), in PowerShell (lines start with PS C:\>)
 ```
 ```bat
 powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"
@@ -111,7 +111,7 @@ CLI 를 브리지가 실행할 뿐이고, Scinco 는 AI 계정 정보를 보관�
 ### 필요한 것
 
 - Even Realities G2 안경과 Even 앱 (iPhone 또는 Android)
-- PC: macOS, Linux 또는 Windows (Windows 11 에서 확인. Windows 10·ARM·WSL 은 시험 안 함)
+- PC: macOS, Linux 또는 Windows ([베타](#windows-베타))
 - PC 에 [Orca](https://orca.dev) 설치, 로그인, Orca 에 Claude Code 설치 후 **내 Claude 계정(구독)으로 로그인**.
   봇은 내 Claude 사용량으로 돕니다.
 - Node.js 22.18 이상 (없으면 Orca 에 들어 있는 Node 를 씁니다), 음성 입력에는 python3 (venv).
@@ -125,13 +125,13 @@ CLI 를 브리지가 실행할 뿐이고, Scinco 는 AI 계정 정보를 보관�
 curl -fsSL https://scinco.dev/install.sh | sh
 ```
 
-**Windows, PowerShell** — 줄이 `PS C:\>` 로 시작하는 창에서:
+**Windows(베타), PowerShell** — 줄이 `PS C:\>` 로 시작하는 창에서:
 
 ```powershell
 irm https://scinco.dev/install.ps1 | iex
 ```
 
-**Windows, 명령 프롬프트(cmd)** — 줄이 `C:\>` 로 시작하는 창에서 (PowerShell 에서도 됩니다):
+**Windows(베타), 명령 프롬프트(cmd)** — 줄이 `C:\>` 로 시작하는 창에서 (PowerShell 에서도 됩니다):
 
 ```bat
 powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"
@@ -166,12 +166,15 @@ curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <사용자>@<허브> '집 P
 powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <사용자>@<허브> '집 PC'"
 ```
 
-위는 macOS·Linux, 아래는 Windows(PowerShell 과 cmd 모두)입니다. 그 PC 가 허브로 SSH 터널을 열고(공유기 포트 안 엶), Orca 의
+위는 macOS·Linux, 아래는 Windows(베타, PowerShell 과 cmd 모두)입니다. 그 PC 가 허브로 SSH 터널을 열고(공유기 포트 안 엶), Orca 의
 연결 링크를 그 SSH 로만 보냅니다. 화면 원격 조작 권한은 주지 않습니다. macOS·Linux 는 허브에 키로 들어가져야 하고
 (`ssh-copy-id`), Windows 는 키가 없으면 만들고 허브 비밀번호를 한 번 묻습니다.
 빼려면 같은 줄의 `<사용자>@<허브> '집 PC'` 자리에 `--remove` 를 넣으세요.
 
-### Windows 에서 안 되는 것
+### Windows (베타)
+
+Windows 11 에서 시험했습니다. 실제로 로그아웃했다가 다시 로그인하기, Windows 10, ARM, WSL 은 아직 시험하지 않았습니다.
+문제가 있으면 [이슈](../../issues)에 알려 주세요. 안 되는 것:
 
 - 로그인하기 전에는 시작하지 않고, 로그아웃하면 멈춥니다.
 - Windows PC 는 허브가 될 수 없습니다. 허브에 붙거나, Scinco 를 설치해 폰에 바로 추가하는 것은 됩니다.
@@ -225,8 +228,8 @@ Even Hub 에 Scinco 가 아직 공개 등록되지 않았다면(베타 기간) �
 - **개발자 서버가 내 대화를 보나요?** 아니요. 대화·코드·음성은 폰 ⇄ (릴레이) ⇄ 내 PC 로만 갑니다. 릴레이는 PC 주소를
   고정해 줄 뿐 지나가는 요청을 기록·저장하지 않습니다 (아래 "보안 모델"). 원하면 릴레이 없이 쓰거나 직접 띄울 수 있습니다.
 - **PC 를 끄면?** 봇도 멈춥니다. 봇은 내 PC 에서 돌기 때문입니다. 다시 켜면 서비스가 스스로 다시 뜨고, 릴레이를 쓰면 폰에서 할 일은 없습니다.
-- **Windows 는요?** 됩니다. PowerShell 이나 cmd 에 [한 줄](#설치-pc)을 붙여 넣으세요. 관리자 권한은 필요 없습니다.
-  Windows 11 에서 확인했고, [안 되는 것](#windows-에서-안-되는-것)도 있습니다. WSL2 는 시험 안 함.
+- **Windows 는요?** 됩니다. 아직 베타입니다. PowerShell 이나 cmd 에 [한 줄](#설치-pc)을 붙여 넣으세요. 관리자 권한은 필요 없습니다.
+  시험한 범위와 안 되는 것은 [Windows (베타)](#windows-베타)에 있습니다.
 - **G2 말고 다른 안경이나 폰·워치는?** 지금은 G2 와 폰/브라우저 웹 채팅(`/chat`)입니다. 다른 기기는 계획 중입니다.
 - **폰을 잃어버렸어요.** PC 에서 `scinco devices` 로 보고 `scinco revoke <id>` 로 끊으세요. 그 토큰은 바로 막힙니다.
 - **봇이 위험한 일을 마음대로 하나요?** 봇 규칙은 push·배포·삭제 전에 묻게 되어 있고, 안경에서는 두 번 눌러야 합니다.
@@ -344,7 +347,7 @@ CLIs, signed in with your own accounts; Scinco never holds AI credentials.
 ### Requirements
 
 - Even Realities G2 glasses and the Even app (iPhone or Android)
-- A PC with macOS, Linux or Windows (tested on Windows 11; Windows 10, ARM and WSL untested)
+- A PC with macOS, Linux or Windows ([beta](#windows-beta))
 - [Orca](https://orca.dev) installed and signed in on that PC, with Claude Code installed in Orca and **signed in
   with your own Claude account/subscription**. Your bots run on your Claude usage.
 - Node.js 22.18+ (Orca's bundled Node is used if you have none); python3 with venv for voice input.
@@ -358,13 +361,13 @@ CLIs, signed in with your own accounts; Scinco never holds AI credentials.
 curl -fsSL https://scinco.dev/install.sh | sh
 ```
 
-**Windows, PowerShell**, the window whose lines start with `PS C:\>`:
+**Windows (beta), PowerShell**, the window whose lines start with `PS C:\>`:
 
 ```powershell
 irm https://scinco.dev/install.ps1 | iex
 ```
 
-**Windows, Command Prompt (cmd)**, the window whose lines start with `C:\>` (also works in PowerShell):
+**Windows (beta), Command Prompt (cmd)**, the window whose lines start with `C:\>` (also works in PowerShell):
 
 ```bat
 powershell -ExecutionPolicy Bypass -Command "irm https://scinco.dev/install.ps1 | iex"
@@ -400,12 +403,15 @@ curl -fsSL https://scinco.dev/add-pc.sh | bash -s -- <user>@<hub> 'Home PC'
 powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <user>@<hub> 'Home PC'"
 ```
 
-The first is for macOS and Linux, the second for Windows (PowerShell and cmd). The PC opens an SSH tunnel to the hub (no router
+The first is for macOS and Linux, the second for Windows (beta; PowerShell and cmd). The PC opens an SSH tunnel to the hub (no router
 port is opened) and sends Orca's pairing link only over that SSH connection. Desktop control is never granted. On macOS and
 Linux you need key access to the hub (`ssh-copy-id`); on Windows a key is made if there is none and the hub's password is
 asked once. To undo it, put `--remove` in place of `<user>@<hub> 'Home PC'`.
 
-### Not on Windows yet
+### Windows (beta)
+
+Tested on Windows 11. Not tested yet: a real sign-out and sign-in, Windows 10, ARM and WSL. Please report problems in the
+[issues](../../issues). What does not work:
 
 - It does not start before you sign in, and stops when you sign out.
 - A Windows PC cannot be the hub. It can join one, or have Scinco installed and be added on the phone.
@@ -464,8 +470,8 @@ A free quick tunnel gets a new URL whenever cloudflared restarts (reboot, crash)
   relay only gives your PC a fixed address and logs or stores none of what passes through (see "Security model").
   You can skip the relay or run your own.
 - **What if my PC is off?** Your bots stop too: they run on your PC. When it is back, the services start by themselves; with the relay there is nothing to redo on the phone.
-- **Windows?** Yes. Paste [one line](#install-pc) into PowerShell or cmd; no administrator needed. Tested on Windows 11, with
-  [a few limits](#not-on-windows-yet). WSL2 is untested.
+- **Windows?** Yes, in beta. Paste [one line](#install-pc) into PowerShell or cmd; no administrator needed. What is
+  tested and what does not work: [Windows (beta)](#windows-beta).
 - **Other glasses, phones, watches?** For now G2 and the phone/browser web chat (`/chat`). Other devices are planned.
 - **I lost my phone.** On the PC, `scinco devices`, then `scinco revoke <id>`. Its token stops working at once.
 - **Can a bot do risky things on its own?** Bot rules make it ask before push, deploy, delete; on the glasses risky
