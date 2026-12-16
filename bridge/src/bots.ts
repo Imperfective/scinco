@@ -145,6 +145,11 @@ export class BotRegistry {
     return this.bots.filter((b) => !b.off)
   }
 
+  /** Every bot, turned-off ones too (Continuity saves them; deleted ones are gone). */
+  all(): readonly BotSpec[] {
+    return this.bots
+  }
+
   /** Ids of every bot ever made (removed ones too): their Runs stay theirs. */
   known(): ReadonlySet<string> {
     return new Set([...this.bots.map((b) => b.id), ...this.deleted])
@@ -265,6 +270,20 @@ export class BotRegistry {
     const first = this.opts.backend.firstMessage?.(bot)
     const turnId = first ? m.startTurn(first) : null
     return { bot, turnId, revived: !!old }
+  }
+
+  /**
+   * Continuity restore: a bot that came from another PC (already in bots.json, its home files in
+   * place) is registered in the backend and gets its first message on this PC (a new session that
+   * reads CONTINUE.md). The default bot only gets the message.
+   */
+  async adopt(id: string, message: string): Promise<string | null> {
+    const bot = this.spec(id)
+    if (!bot.isDefault && this.opts.backend.prepare) {
+      Object.assign(bot, await this.opts.backend.prepare(bot))
+      this.save()
+    }
+    return this.manager(bot.id).startTurn(message)
   }
 
   /** "봇 끄기": ends the bot's conversation and takes it off the list; its folder stays. */

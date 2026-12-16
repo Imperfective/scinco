@@ -1,25 +1,28 @@
 # Continuity: 봇과 세션이 PC 를 넘어 이어지게 (설계)
 
-상태: 설계만 (제품 코드 없음), 2026-12-16. 관련 문서: [연동 설계](../integrations-design.md) (AgentProvider),
+상태: 설계 + P0 스파이크 끝 + P1(MVP) 구현 (`bridge/src/continuity/`, 2026-12-16). 소유자 결정은 §8, 스파이크 결과는 §9. 관련 문서: [연동 설계](../integrations-design.md) (AgentProvider),
 [공개판](../public-edition.md) (브리지·릴레이·설치), [다음 단계](../next-steps.md).
 
 ## 한국어 요약
 
 - **목표**: PC 를 지워도 봇(정체성·기억)과 세션(요약·대화)이 안경에 남고, 새 PC 에서 그대로 이어간다.
   한 코디네이터에 붙는 것이 아니라 *이어가는 것* 이 핵심.
-- **저장 위치**: 사용자 본인의 GitHub 계정에 Scinco 가 만드는 비공개 저장소 하나 (기본 `scinco-memory`).
-  Scinco 서버(릴레이)는 아무것도 저장하지 않는다 (지금처럼 stateless).
-- **연결 방식 추천**: GitHub App (권한: 그 저장소 하나의 Contents 읽기/쓰기 + Metadata) + 디바이스 플로
+- **저장 위치**: 사용자 본인의 *개인* GitHub 계정에 Scinco 가 만드는 비공개 저장소 하나 (기본 `scinco-memory`).
+  Scinco 서버(릴레이)와 Scinco 의 GitHub(나중에 조직)는 누구의 기록도 갖지 않는다 (공용 기능·다운로드만).
+- **연결 방식 추천**: GitHub App (권한: Contents·Administration 읽기/쓰기, 설치는 그 저장소 하나) + 디바이스 플로
   (안경/폰에 8자리 코드, 폰 브라우저에서 승인). OAuth App 의 `repo` 범위는 모든 비공개 저장소를 열어 주므로 쓰지 않는다.
-- **무엇을**: 봇 홈(SOUL.md, MEMORY.md, memory/), 세션 목록·요약, 읽을 수 있는 대화(사용자·어시스턴트 글만, 도구 출력 제외),
-  열린 작업·결정, 설정(모델·노력·봇), 기기 *이름*. **절대 안 함**: 토큰, 키, .env, 원시 도구 출력. 푸시 전마다 비밀 검사.
+- **무엇을**: 봇 홈(SOUL.md, MEMORY.md, memory/), 세션 목록·요약, **대화 전체 (기본, 소유자 결정)** (사용자·어시스턴트 글만,
+  도구 출력 제외), 열린 작업·결정, 설정(모델·노력·봇), 기기 *이름*. **절대 안 함**: 토큰, 키, .env, 원시 도구 출력.
+  가림 + 푸시 전 비밀 검사 (fail closed).
+- **암호화 기본 켬 (소유자 결정)**: age. 저장소마다 X25519 키 하나, 공개 키로 모든 파일을 암호화 (브리지는 비밀 없이 씀).
+  비밀 키는 사용자 암호문으로 감싸 저장소에 (`keys/identity.age`), 같은 키 문자열이 복구 코드 (§2.4).
 - **동기화**: 브리지가 PC 에 로컬 클론을 두고 턴 끝(30초 디바운스)·세션 닫힘(즉시)·기억 파일 변경 때 커밋·푸시.
   여러 PC 는 한 `main` 에 PC 별 append-only 파일 + 봇별 "보유 PC" 리스(lease) 로 충돌을 피한다.
 - **안경이 들고 있기**: 폰 앱이 봇·세션 요약과 최근 대화를 로컬에 캐시 → PC 가 꺼져도 읽힘. GitHub 직접 읽기는
   나중 단계(선택)로 두고, MVP 는 PC 경유만 추천 (토큰을 폰에 두지 않음, Even Hub 화이트리스트 변경 불필요).
 - **새 PC**: `scinco setup` 이 "이전 기록 있음?" 을 묻거나 `scinco restore` → 저장소 선택 → 봇과 홈 재생성 →
   세션은 *새 세션* 으로 시작하되 요약+최근 대화로 프라이밍 (다른 PC 의 원시 세션은 이어받을 수 없음) → 기기 재연결.
-- **단계**: P0 스파이크 2일 → P1 MVP 1주 → P2 여러 PC·폰 화면 1주 → P3 암호화·직접 읽기·다른 저장소 1~2주.
+- **단계**: P0 스파이크 (끝) → P1 MVP (구현·시험 끝, 폰 화면 제외) → P2 여러 PC 리스·폰 화면 1주 → P3 직접 읽기·다른 저장소 1~2주.
 
 ---
 
@@ -50,7 +53,7 @@
 | | OAuth App + 디바이스 플로 | **GitHub App (선택한 저장소만) + 디바이스 플로** |
 |---|---|---|
 | 권한 범위 | `repo` 범위 = 사용자의 *모든* 비공개 저장소 읽기/쓰기. 더 좁은 범위 없음 | 앱 권한(Contents RW, Metadata R)과 설치 대상 저장소(그 하나)의 교집합 |
-| 저장소 만들기 | `POST /user/repos` 바로 가능 | 사용자 토큰 + Administration 권한으로 만들고 `PUT /user/installations/{id}/repositories/{repo}` 로 설치에 추가 (P0 스파이크에서 확인), 안 되면 사용자가 "새 저장소" 링크를 한 번 누름 |
+| 저장소 만들기 | `POST /user/repos` 바로 가능 | 사용자 토큰 + Administration 권한으로 만들면 GitHub 가 "선택한 저장소" 설치에 자동으로 넣음 (P0 에서 확인, §9) |
 | 토큰 수명 | 만료 없음 (사용자가 끊을 때까지) | 사용자 토큰 8시간 + 갱신 토큰 6개월 (회전) |
 | 사용자에게 보이는 것 | "Scinco 가 모든 비공개 저장소에 접근" 경고 | "Scinco 가 scinco-memory 에 접근" |
 | 철회 | Settings → Applications → OAuth Apps | Settings → Applications → Installed GitHub Apps (저장소 단위로도) |
@@ -82,11 +85,14 @@ CLI 로도 같은 흐름: `scinco memory connect` (터미널에 코드 출력), 
 ```
 scinco-memory/
   README.md                     자동 생성: 이게 무엇인지, 손으로 고쳐도 되는 곳, 복원 방법
-  scinco.json                   { format: 1, created, encryption: "none" | "age-scrypt", retentionDays }
-  HANDOVER.md                   자동 생성: 봇별 지금 상태, 열린 작업, 마지막 세션 (사람과 새 봇이 처음 읽는 곳)
-  settings.json                 언어, 봇 순서, 봇별 모델·노력, 기본 에이전트 (토큰·URL 없음)
-  devices.json                  기기 이름·종류·연결 날짜 (토큰, 토큰 해시, IP 없음)
-  pcs/<pc-id>.json              PC 이름, OS, Orca/에이전트 버전, 마지막 동기화 (호스트명은 사용자가 정한 이름만)
+  scinco.json                   평문: { format: 1, created, encryption: "age-x25519", recipient: "age1…", retentionDays }
+  keys/identity.age             평문 아님: 저장소의 비밀 키를 사용자 암호문(age scrypt)으로 감싼 것
+  .gitattributes                *.age binary
+  pcs/<pc-id>/                  PC 마다 따로 (두 PC 가 같은 파일을 쓰지 않게, P1 시험에서 충돌을 보고 바꿈)
+    pc.json                     PC 이름, 마지막 동기화 (호스트명은 사용자가 정한 이름만)
+    HANDOVER.md                 자동 생성: 봇별 지금 상태, 대화 수, 요약 위치 (사람과 새 봇이 처음 읽는 곳)
+    settings.json               언어, 봇 순서 (토큰·URL 없음)
+    devices.json                그 PC 의 브리지에 연결된 기기 이름·연결 날짜 (토큰, 토큰 해시, IP 없음)
   bots/<bot-id>/
     bot.json                    id, 이름, 아바타, agent (orca | claude-code | codex | acp:<id> | hermes), 목적
     lease.json                  지금 이 봇을 "가진" PC 와 heartbeat (§3.3)
@@ -102,8 +108,9 @@ scinco-memory/
     decisions/<pc-id>-<yyyymm>.md   사용자 결정 기록 (안경의 "확인 필요" 응답 포함), append-only
 ```
 
-봇 id 와 세션 id 는 브리지가 이미 쓰는 것 (`bots.json`, `session-<bot>`) 을 그대로. 세션 id 는 PC 에 상관없이
-유일해야 하므로 새로 만드는 세션은 `<pc-id>-<원래 id 앞 8자>` 로 정한다.
+README.md·scinco.json·keys/identity.age·.gitattributes 말고는 모두 `<이름>.age` (예: `bots/glass/home/MEMORY.md.age`).
+봇 id 는 브리지가 이미 쓰는 것 (`bots.json`) 을 그대로. 봇의 주 대화는 PC 마다 세션 하나 `<pc-id>-main` (P1);
+워커 세션은 P2 에서 `<pc-id>-<원래 id 앞 8자>`.
 
 ### 2.2 무엇을 어디서 가져오나 (AgentProvider 에 맞춰)
 
@@ -144,13 +151,27 @@ interface AgentProvider {
 - **푸시 전 비밀 검사**: 가림 뒤 스테이징된 변경 전체에 다시 검사 (내장 규칙 + 설치돼 있으면 `gitleaks protect --staged`).
   하나라도 걸리면 그 파일은 커밋에서 빼고 로컬 `quarantine/` 에 두고, 폰·안경에 "기록 1건 보류: 비밀처럼 보이는 내용"
   → 사용자가 보고 "가리고 올리기 / 빼기" 를 고른다. 검사기가 실패하면 푸시하지 않는다 (fail closed).
-- **암호화 (선택, P3)**: `age` 의 scrypt 암호문 수신자(passphrase)로 파일별 암호화 (`*.md.age`). 구조(폴더·파일 이름,
-  세션 id, 시간)는 평문으로 남아 동기화·충돌 처리가 그대로 동작한다.
+- **암호화: 기본 켬** (소유자 결정 2026-12-16). 자세한 것은 §2.4. 구조(폴더·파일 이름, 세션 id)는 평문으로 남아
+  동기화·충돌 처리가 그대로 동작한다. 파일 이름에 민감한 내용이 들어가지 않게 세션 제목은 meta.json 안에만 둔다.
   - 장점: GitHub 직원·침해·법적 요청에도 내용이 안 보인다. 토큰이 새도 내용은 안전.
-  - 단점: 암호문을 잃으면 복구 불가 (Scinco 도 못 도움). GitHub 웹에서 못 읽음, diff 무의미, 저장소가 조금 큼.
-    폰이 직접 읽으려면 JS 구현(typage)과 폰에서 암호문 입력이 필요. scrypt 는 폰에서 느림 (파생 키를 폰 저장소에 캐시).
-  - 추천: 기본 꺼짐, 연결 화면에 한 줄로 권함. 켤 때 암호문을 두 번 받고 "잃으면 복구 불가" 를 확인. 파일 이름에
-    민감한 내용이 들어가지 않게 세션 제목은 meta.json 안에만 둔다.
+  - 단점: 암호문과 복구 코드를 모두 잃으면 복구 불가 (Scinco 도 못 도움). GitHub 웹에서 못 읽음, diff 무의미.
+
+### 2.4 키: 처음 연결, 복구, 폰, 새 PC
+
+- **처음 연결** (`scinco memory connect`, 폰 화면은 P2): 브리지가 저장소용 age X25519 키를 새로 만든다.
+  - 공개 키(`age1…`)는 `scinco.json` 에 평문으로. 브리지는 이것만으로 암호화하므로 **브리지에는 비밀이 없다**
+    (암호문도 비밀 키도 PC 에 남지 않음).
+  - 비밀 키는 사용자가 정한 암호문(10자 이상, 두 번 입력)으로 age scrypt(작업량 2^18, PC 에서 약 1초) 해서
+    `keys/identity.age` 로 저장소에.
+  - 비밀 키 문자열(`AGE-SECRET-KEY-1…`)을 **복구 코드**로 한 번만 보여 준다 ("암호 관리자나 종이에"). 암호문을 잊어도
+    이것으로 열린다. 둘 다 잃으면 끝 (화면에 분명히). 표준 age 라서 `age -d -i <복구 코드 파일>` 로 Scinco 없이도 읽힌다.
+- **폰 캐시**: 폰은 암호를 풀 필요가 없다. 브리지가 짝지어진 채널로 *평문* 요약·대화를 보내고 폰은 앱 저장소에 둔다
+  (지금 턴 기록과 같은 보호 수준). P3 의 GitHub 직접 읽기를 켤 때만 폰에서 암호문을 한 번 넣고, 풀린 비밀 키를 앱
+  저장소에 둔다 (scrypt 는 그때 한 번).
+- **새 PC** (`scinco restore`): 저장소를 클론한 뒤 암호문 또는 복구 코드를 묻고 → 비밀 키 → 파일을 푼다. 복원이 끝나면
+  새 PC 도 공개 키만 가지고 계속 쓴다. 비밀 키는 메모리에서만 쓰고 버린다.
+- **암호문 바꾸기** (P2): 비밀 키를 새 암호문으로 다시 감싸 `keys/identity.age` 만 바꾼다 (파일 재암호화 없음).
+  **키 교체** (유출 의심): 새 키로 모든 파일 재암호화 + 강제 푸시 (`scinco memory rekey`, P3).
 
 ## 3. Sync
 
@@ -176,8 +197,9 @@ interface AgentProvider {
 - **append-only, PC 별 파일**: 대화는 `transcript/<pc-id>-<seq>.md` 조각 (조각당 최대 200 KB 또는 하루), 결정은
   `work/decisions/<pc-id>-<yyyymm>.md`. 두 PC 가 같은 파일을 고치지 않으므로 rebase 가 항상 깨끗하다.
 - **덮어쓰는 파일**(summary.md, meta.json, settings.json, 봇 홈)은 리스를 가진 PC 만 쓴다 (§3.3).
-- 그래도 충돌이 나면 (사용자가 GitHub 웹에서 MEMORY.md 를 고친 경우 등): 3-way 머지 시도 → 실패하면 원격 쪽을
-  이기게 하고 로컬 것을 `MEMORY.conflict-<pc-id>-<날짜>.md` 로 남기고 안경에 알린다. 기억은 절대 조용히 버리지 않는다.
+- 그래도 충돌이 나면 (두 PC 가 같은 봇의 MEMORY.md 를 고친 경우 등; 암호화돼 있어 3-way 머지는 못 함): 원격 쪽을
+  이기게 하고 우리 것을 `MEMORY.conflict-<pc-id>.md.age` 로 옆에 남기고 알린다 (P1 구현·시험). 기억은 절대 조용히
+  버리지 않는다. 리스(§3.3, P2)가 생기면 이 경우는 거의 없어진다.
 
 PC 별 브랜치(`pc/<id>`)도 검토했다: 충돌은 없지만 "지금 상태" 를 보려면 브랜치를 합쳐 읽어야 하고, 폰·새 PC 가
 여러 브랜치를 다뤄야 한다. 한 `main` + PC 별 파일이 읽기 쉽고 같은 효과라 이쪽을 추천.
@@ -206,8 +228,9 @@ PC 별 브랜치(`pc/<id>`)도 검토했다: 충돌은 없지만 "지금 상태"
 
 - **캐시 내용**: 봇 목록(이름, 아바타, agent, 마지막 PC), 봇별 세션 목록과 summary.md, 세션별 최근 대화 40개 메시지,
   열린 작업, 최근 결정 20개, 저장소 이름과 마지막 동기화 시각, 예전 기기 이름. 총 2 MB 상한 (오래된 세션부터 대화를
-  빼고 요약만 남김). `sdk.setLocalStorage` + `localStorage` (지금 `plugin/src/main.ts` 와 같은 저장 방식). 실제 용량
-  한도는 실기기에서 P0 에 확인.
+  빼고 요약만 남김). `sdk.setLocalStorage` + `localStorage` (지금 `plugin/src/main.ts` 와 같은 저장 방식). P0 결과
+  (§9): SDK 에 문서화된 한도가 없고 시뮬레이터는 값을 로그만 하므로, 키 하나에 64 KB 이하로 나눠 총 1 MB 로 시작하고
+  실기기에서 늘린다.
 - **채우는 방법**: 브리지가 `/memory/snapshot?since=` 를 주고 폰이 연결될 때·턴 끝마다 받는다 (지금의 상태 폴링에 얹음).
 - **PC 없이 보이는 것**: 안경 첫 화면이 "PC 연결 안 됨" 일 때 "기록 보기" → 봇 → 세션 → 요약·대화 (읽기 전용). 새 PC
   안내 ("새 PC 에서 `scinco restore` 를 실행하세요, 저장소: …/scinco-memory").
@@ -289,21 +312,48 @@ GitHub 를 직접 읽는다. 폰 직접 읽기는 여러 PC 를 자주 오가는
 
 | 단계 | 내용 | 노력 |
 |---|---|---|
-| **P0 스파이크** | GitHub App 등록(테스트 계정), 디바이스 플로, 사용자 토큰으로 저장소 만들기 + 설치에 추가가 되는지, 안 되면 대체 흐름. Even Hub 로컬 저장소 실제 용량. 가림 규칙을 실제 사례 대화에 돌려 오탐·미탐 확인 | 2일 |
-| **P1 MVP** | `bridge/src/continuity/` (store, collect, redact, github), `scinco memory connect/status/off`, 턴 끝·세션 닫힘 동기화, 봇 홈·요약·대화·설정·기기 이름, 푸시 전 검사, `HANDOVER.md`. `scinco restore` (Orca 봇, 한 PC). 폰 설정에 연결 화면과 "마지막 저장" | 1주 |
-| **P2** | 여러 PC: PC 별 조각, 리스와 "이 PC 로 가져오기", 충돌 파일. 폰·안경 캐시와 "기록 보기" 화면, 이어가기 버튼. Claude Code·Codex·ACP·hermes 복원과 `primeFrom`. 작업·결정. 보존 정리, quarantine 화면 | 1주 |
-| **P3** | age 암호화, 폰 직접 읽기(화이트리스트 심사), compact/purge, GitLab/Gitea/로컬 폴더, `handoff`, 세션 닫힐 때 봇이 다듬는 요약 | 1~2주 |
+| **P0 스파이크** ✅ | GitHub App (시험 앱) 디바이스 플로, 사용자 토큰으로 저장소 만들기 + 설치, 토큰 범위, 갱신, Even Hub 저장소, age (§9) | 끝 |
+| **P1 MVP** ✅ (폰 화면 제외) | `bridge/src/continuity/`: `age.ts` (age v1, node:crypto 만), `redact.ts` (가림 + 검사), `store.ts` (git, askpass, 충돌 사본), `writer.ts` (암호화, PC 별 조각, 30초 디바운스), `restore.ts`, `github.ts`, `cli.ts`; `scinco memory connect/status/sync/cat`, `scinco restore`; `BRIDGE_CONTINUITY=1` 일 때 브리지가 동기화하고 복원된 봇에 첫 메시지 (`BotRegistry.adopt`). 남은 것: 폰 연결 화면과 "마지막 저장" 표시 | 끝 (폰 화면 2일) |
+| **P2** | 리스와 "이 PC 로 가져오기", 워커 세션(Orca `worker-list`, AgentProvider `sessions()`)도 저장, 폰·안경 캐시와 "기록 보기" 화면, 이어가기 버튼, quarantine 화면. Claude Code·Codex·ACP·hermes 복원과 `primeFrom`. 보존 정리, 암호문 바꾸기 | 1주 |
+| **P3** | 폰 직접 읽기(화이트리스트 심사), compact/purge, rekey, GitLab/Gitea/로컬 폴더, `handoff`, 세션 닫힐 때 봇이 다듬는 요약 | 1~2주 |
 
-공개판 브랜치와 같은 원칙: 비공개판(Orca Glass) 동작은 그대로, Continuity 는 `BRIDGE_CONTINUITY=1` 또는 연결했을 때만.
-비공개판도 나중에 같은 모듈로 소유자 서버의 기억 저장소를 쓸 수 있다.
+공개판 브랜치와 같은 원칙: 비공개판(Orca Glass) 동작은 그대로, Continuity 는 `BRIDGE_CONTINUITY=1` 이고 연결했을 때만.
+비공개판(소유자 서버)도 같은 모듈을 쓴다 (§8 결정 4): 소유자 계정의 기억 저장소에 연결하고 `BRIDGE_CONTINUITY=1` 을
+`bridge.env` 에 넣으면 끝. 지금의 수동 인수인계 저장소는 그 뒤에 은퇴.
 
-## 8. 소유자에게 물을 것
+## 8. 소유자 결정 (2026-12-16) 과 남은 질문
 
-1. GitHub App 을 어느 계정이 소유하나 (개인 계정 vs `scinco` 조직). 앱 이름 (`Scinco Memory`?) 과 저장소 기본 이름 `scinco-memory`.
-2. 대화 전체를 기본으로 저장할지, 요약만 기본이고 대화는 켜는 방식일지.
-3. 암호화 기본값 (추천: 꺼짐 + 권함) 과, 켠 사용자에게 폰 직접 읽기를 허용할지.
-4. 보존 기본 180일이 맞는지.
-5. 폰에 GitHub 토큰을 두는 P3 를 할지 (Even Hub 화이트리스트에 `api.github.com` 추가 심사 포함).
-6. Orca 작업 카드(items): Orca CLI 에 읽기 명령이 없으면 MVP 에서는 브리지가 아는 결정·남은 일만. Orca 팀에 내보내기를 요청할지.
-7. 비공개판(Orca Glass, 소유자 서버)도 P1 부터 같은 기능으로 기억을 올릴지, 지금의 수동 인수인계 저장소를 유지할지.
-8. 이용약관·개인정보 처리방침 문구 ("Scinco 는 기억 저장소에 접근하지 않는다") 를 사이트에 넣을지.
+결정:
+
+1. **대화 전체를 기본으로 저장.** 도구 출력은 여전히 빼고, 가림과 fail-closed 검사는 그대로.
+2. **암호화 기본 켬.** age, 암호문에서 나온 키. 처음 연결 때 암호문과 복구 코드, 폰 캐시와 새 PC 복원의 키 전달은 §2.4.
+3. **기록은 각 사용자 본인의 개인 GitHub 계정에만.** Scinco 의 GitHub (나중에 조직) 는 공용 기능과 다운로드만 두고 누구의
+   기록도 갖지 않는다. GitHub App 의 *정체* 는 Scinco 것이어도 되지만, 접근은 사용자가 허락한 그 저장소 하나뿐
+   (스파이크에서 확인: 다른 비공개 저장소는 404).
+4. **비공개 Orca Glass (소유자 서버) 도 같은 기능을 쓴다.** 수동 인수인계 저장소는 나중에 이것으로 바뀐다.
+
+남은 질문:
+
+1. 정식 GitHub App 이름과 소유 계정 (지금은 시험 앱 "Scinco Memory Test", 소유자 개인 계정). Scinco 조직을 만들 때 옮길지.
+   정식 앱 권한은 Contents RW + Administration RW (저장소 만들기에 필요; 설치가 그 저장소 하나라서 범위는 같음).
+2. 보존 기본 180일이 맞는지 (대화 전체 저장이라 저장소가 커짐; 암호화 파일은 압축이 안 됨).
+3. 폰 직접 읽기(P3)를 할지 (Even Hub 화이트리스트에 `api.github.com` 추가 심사 포함).
+4. Orca 작업 카드(items): Orca CLI 에 읽기 명령이 없으면 브리지가 아는 결정만. Orca 팀에 내보내기를 요청할지.
+5. 이용약관·개인정보 처리방침 문구 ("Scinco 는 기억 저장소에 접근하지 않는다") 를 사이트에 넣을지.
+
+## 9. P0 스파이크 결과 (2026-12-16)
+
+| 확인한 것 | 결과 |
+|---|---|
+| 디바이스 플로 (GitHub App "Scinco Memory Test", 설치: 저장소 하나만) | 됨. 사용자 토큰 `ghu_…` 8시간, 갱신 토큰 `ghr_…` 약 6개월, scope 없음 (권한은 앱 설정이 정함) |
+| 사용자 토큰으로 비공개 저장소 만들기 (`POST /user/repos`) | 됨 (앱에 Administration write 필요) |
+| 만든 저장소를 설치에 추가 | GitHub 가 **자동으로** "선택한 저장소" 설치에 넣는다. 명시적 `PUT /user/installations/{id}/repositories/{repo}` 는 403 (앱에 설치 접근 권한이 없어서) 이지만 필요 없음 → 코드는 목록을 먼저 확인 |
+| 같은 토큰으로 git push (HTTPS, askpass) | 됨 |
+| 범위: 설치 밖의 다른 비공개 저장소 | API 404, 클론 거부. 토큰이 새도 그 저장소 하나만 |
+| 갱신 (`grant_type=refresh_token`) | **클라이언트 비밀 없이** 됨 → 브리지에 앱 비밀이 필요 없다 (Scinco 서버 없음 유지) |
+| age 를 브리지 런타임에서 | `age.ts`: node:crypto 만으로 age v1 (X25519, scrypt). age 1.2.1 CLI 와 양방향 호환 (X25519·암호문, 64 KiB 경계, 빈 파일). 의존성 0 유지. scrypt 2^18 은 이 서버에서 약 1초 |
+| Even Hub 로컬 저장소 한도 | SDK (`setLocalStorage(key, value): Promise<boolean>`) 문서에 한도 없음. 시뮬레이터는 값을 로그만 함 → 실기기에서 재야 함. 그때까지 키당 64 KB 이하, 총 1 MB |
+| 실제 GitHub 왕복 (gh 토큰과 앱 토큰 둘 다) | `scinco memory connect` → 동기화 → 다른 상태 폴더로 `scinco restore` → 복원된 PC 가 계속 동기화. GitHub 에는 `.age` 파일과 scinco.json·README·감싼 키만 |
+
+시험 저장소 `Imperfective/scinco-memory-test`, `Imperfective/scinco-memory-test-uat` 는 소유자가 웹에서 지운다 (이 서버의
+gh 토큰에는 delete_repo 권한이 없음). 시험 앱도 정식 앱을 만든 뒤 지운다.
