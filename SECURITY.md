@@ -2,6 +2,8 @@
 
 Scinco gives a phone control over coding agents on your PC, so security reports matter a lot to us.
 
+> 한국어: 보안 문제는 공개 이슈에 올리지 말고 **security@scinco.dev** 로 보내거나 GitHub 의 비공개 취약점 신고(Security 탭)를 써 주세요.
+
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for a security problem. Either:

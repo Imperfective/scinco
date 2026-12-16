@@ -27,7 +27,7 @@ curl -fsSL https://scinco.dev/install.sh | sh     # on your PC, then: scinco pai
 ```
 
 
-> Scinco 0.8.1 · one project, one codebase: this repository. Its history: [docs/history.md](docs/history.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+> Maintained by [Imperfective](https://github.com/Imperfective) · releases: [GitHub Releases](../../releases) · history: [docs/history.md](docs/history.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -112,6 +112,9 @@ curl -fsSL https://scinco.dev/install.sh | sh
 2. 첫 화면 "PC에서 scinco 를 실행하고 6자리 코드를 입력하세요" 에 PC 에 나온 **PC 주소**와 **6자리 코드** 입력
 3. 끝. 코드는 5분 동안 한 번만 쓸 수 있습니다. 새 코드: PC 에서 `scinco pair`
 
+Even Hub 에 Scinco 가 아직 공개 등록되지 않았다면(베타 기간) 목록에 보이지 않을 수 있습니다. 등록 소식은
+[Releases](../../releases) 와 scinco.dev 에 올립니다.
+
 폰 브라우저에서도 같은 봇과 이야기할 수 있습니다: PC 에 나온 `…/chat` 주소(또는 QR)를 열고 같은 방식으로 코드를 넣으세요.
 
 ### PC 주소가 바뀌면
@@ -189,6 +192,12 @@ scinco uninstall --purge  # 설정과 연결된 기기 목록까지
 - **음성이 안 됨**: `python3 -m venv` 가 되는지 (Debian/Ubuntu: `sudo apt install python3-venv`), 그다음 `scinco setup`.
   첫 음성 인식은 모델(약 500MB)을 받느라 오래 걸립니다.
 - **봇이 답을 안 함**: Orca 앱에서 그 봇의 채팅을 열어 Claude 로그인·사용량을 확인.
+
+### 무료·오픈 소스
+
+Scinco 는 무료입니다. 연결, 봇, 세션, 승인, 음성, 알림이 모두 이 저장소에 있고 내 PC 에서 돕니다.
+의견과 기여: [이슈](../../issues), [CONTRIBUTING.md](CONTRIBUTING.md), 보안 문제는 공개 이슈 말고
+[SECURITY.md](SECURITY.md) (security@scinco.dev), 행동 강령 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ---
 
@@ -268,6 +277,9 @@ What it does (no sudo):
 1. Install **Scinco** from Even Hub in the Even app and open it
 2. On "Run scinco on your PC and enter the 6-digit code", enter the **PC address** and the **code** your PC shows
 3. Done. A code works once, for 5 minutes. A new one: `scinco pair` on the PC
+
+While Scinco is in beta, it may not be listed in Even Hub yet. Listing news goes to [Releases](../../releases)
+and scinco.dev.
 
 You can also chat with the same bots from a phone browser: open the `…/chat` URL (or QR) your PC prints and pair the same way.
 
@@ -366,6 +378,11 @@ your own PC. Feedback and contributions: [issues](../../issues), [CONTRIBUTING.m
 
 Tests: `cd bridge && npm i && npm test`, `cd plugin && npm i && npm test`, `node relay/test.mjs`.
 
-## License
+## License · 라이선스
 
-MIT, see [LICENSE](LICENSE). "Scinco" and the 신코 mascot are not covered by the code license.
+MIT, see [LICENSE](LICENSE). © 2026 Imperfective and Scinco contributors. "Scinco" and the 신코 mascot are not
+covered by the code license. Even Realities' SDK and tools (`@evenrealities/*`) are their own packages under their
+own terms, installed from npm, not part of this repository.
+
+MIT 라이선스 ([LICENSE](LICENSE)). "Scinco" 이름과 신코 마스코트는 코드 라이선스에 포함되지 않습니다. Even Realities 의
+SDK·도구(`@evenrealities/*`)는 npm 에서 받는 별도 패키지로 각자의 약관을 따르며, 이 저장소에 들어 있지 않습니다.

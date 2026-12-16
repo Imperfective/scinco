@@ -19,6 +19,7 @@ welcome, whatever their experience, background or identity.
 
 This applies in the repository (issues, pull requests, discussions) and wherever someone represents the project.
 Report problems to **conduct@scinco.dev** (or privately to a maintainer). Reports are kept confidential.
+(한국어: 문제는 **conduct@scinco.dev** 로 알려 주세요. 신고 내용은 비밀로 다룹니다.)
 Maintainers may edit or remove content and warn, temporarily ban or permanently ban anyone who breaks this code.
 
 This code is adapted from the [Contributor Covenant](https://www.contributor-covenant.org), version 2.1.
