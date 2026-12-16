@@ -121,15 +121,21 @@ async function forward(request, env, id, rest) {
 // Rate limit per client IP (Workers rate-limiting bindings LIMIT_FORWARD / LIMIT_REGISTER in
 // wrangler.toml; per minute). Without the bindings (local tests) a small per-isolate counter stands in.
 const local = new Map()
+let lastMode = ''
 async function limited(env, binding, fallbackPerMin, key) {
   const rl = env[binding]
+  let bindingSays = false
   if (rl && typeof rl.limit === 'function') {
     try {
-      return !(await rl.limit({ key })).success
-    } catch {
-      return false
+      bindingSays = !(await rl.limit({ key })).success
+      lastMode = 'binding'
+    } catch (err) {
+      lastMode = 'error:' + String(err && err.message || err).slice(0, 60)
     }
-  }
+  } else lastMode = 'local'
+  // Cloudflare's counter is approximate (per location, eventually consistent): the per-isolate
+  // counter below backs it up, so a burst at one edge is cut off either way.
+  if (bindingSays) return true
   const k = binding + ':' + key
   const now = Date.now()
   const e = local.get(k)
@@ -149,7 +155,9 @@ export default {
     if (url.pathname === '/healthz') return json(200, { ok: true })
     if (url.pathname === '/register' && request.method === 'POST') {
       if (await limited(env, 'LIMIT_REGISTER', 20, ip)) return tooMany()
-      return register(request, env)
+      const r = await register(request, env)
+      if (env.RL_DEBUG === '1') r.headers.set('x-relay-rl', lastMode)
+      return r
     }
     const m = /^\/b\/([^/]+)(\/.*)?$/.exec(url.pathname)
     if (m) {
