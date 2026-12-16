@@ -13,7 +13,7 @@ There are three levels: a **bot**, the **sessions** it runs, and **one session**
 
 On the left, the bot’s last answer and its numbered work (● needs answer, ○ working, ■ done). On the right, the menu:
 
-- **Read**: scroll through the whole answer. Tap for a menu.
+- **Read**: scroll through the whole answer. Tap or double tap goes back to the bot.
 - **Talk to it**: speak to the bot. Holding the touchpad does the same.
 - **Status**: the bot sums up what is going on.
 - **All sessions**: opens the session list.

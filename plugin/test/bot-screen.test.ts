@@ -3,14 +3,14 @@
 // 봇 끄기 (a "확인 필요" confirm first, not a delete) are the other three buttons, in that order.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ARMED_ACTIONS, BOT_BUTTONS, buttons, choiceText, fullPages, render, type Ui } from '../src/screens.ts'
+import { ARMED_ACTIONS, BOT_BUTTONS, buttons, choiceText, fullPages, render, gridScreen, type Ui } from '../src/screens.ts'
 import { bot073Screens as s } from '../src/fixtures.ts'
 
-const head = (u: Ui) => render(u).boxes[0].text
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
 const foot = (u: Ui) => render(u).boxes[1].text
 // 0.8.2: the right column only (the numbered work items are drawn on the left).
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
-const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const box = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
 const shown = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('btn')).map((b) => b.text)
 
 test('bot screen: the latest conversation on the left, the four bot buttons in order on the right', () => {
@@ -21,9 +21,10 @@ test('bot screen: the latest conversation on the left, the four bot buttons in o
   assert.deepEqual(BOT_BUTTONS.map((b) => b.action), ['speak', 'status', 'sessions', 'offask'])
   // 0.8.7 (owner): 1 글보기, 2 확인 필요 (n), 3 직접 말하기, 4 작업 현황, 5 전체 세션 보기, 6 설정, numbered.
   assert.deepEqual(labels(u), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
-  assert.equal(box(u, 'col0'), '▶ 1 글보기')
-  assert.equal(box(u, 'col1'), '   2 확인 필요 (1)')
-  assert.match(box(u, 'col2'), /^   3 직접 말하기\n   4 작업 현황\n   5 전체 세션 보기\n   6 설정$/, 'fixed boxes, the first focused')
+  // 0.8.10: each in its own box.
+  assert.equal(box(u, 'key0'), '▶ 1 글보기')
+  assert.equal(box(u, 'key1').trim(), '2 확인 필요 (1)')
+  assert.equal(box(u, 'key5').trim(), '6 설정')
   assert.ok(fullPages(u) > 1)
   assert.match(head(s['bot3-6-page2']), /^◁ Glass  글보기/)
   assert.match(foot(s['bot3-6-page2']), /▲▼ 스크롤/)

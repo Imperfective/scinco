@@ -2,7 +2,7 @@
 // new request by voice, result / failed, stop confirmation, and the other-session banner.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PADDING, buttons, fullLines, isEmptyList, render, resultLines, type Box, type Ui } from '../src/screens.ts'
+import { PADDING, buttons, fullLines, isEmptyList, render, resultLines, type Box, gridScreen, type Ui } from '../src/screens.ts'
 import { extraScreens, fixtureParts } from '../src/fixtures.ts'
 import { px } from '../src/view.ts'
 
@@ -35,8 +35,8 @@ for (const [name, u] of Object.entries(extraScreens)) {
   })
 }
 
-const head = (u: Ui) => render(u).boxes[0].text
-const text = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
+const text = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
 // 0.8.2: the right column only (the numbered work items are drawn on the left).
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 
@@ -98,7 +98,7 @@ test('stop: 계속하기 focused, 작업 멈추기 needs a second tap; working o
 
 test('banner: another session needing an answer replaces the footer, not on the list', () => {
   const b = extraScreens['extra-12-banner']
-  assert.match(text(b, 'banner'), /^● Glass › 결제 모듈  답변 필요 +●● 세션 목록에서$/)
+  assert.match(text(b, 'banner'), /^● Glass › 결제 모듈  답변 필요 +확인 필요에서$/)
   assert.equal(text(b, 'footer'), '')
   assert.equal(text({ ...b, screen: 'list' }, 'banner'), '')
 })

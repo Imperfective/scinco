@@ -328,7 +328,6 @@ Object.assign(itemScreens, {
   'items-5-long-bot': { ...longView, focus: 0 },
   'items-5b-long-read-top': { ...longView, screen: 'full', page: 0 },
   'items-5c-long-read-end': { ...longView, screen: 'full', page: readerLast({ ...longView, screen: 'full' }) },
-  'items-5d-long-menu': { ...longView, screen: 'readmenu', page: 2, focus: 0 },
   'items-5e-long-bot-item': { ...longView, focus: buttons(longView).findIndex((b) => b.action === 'item:w1') },
 })
 // 0.8.7: the owner's numbered order (1 글보기 … 6 설정), 확인 필요 (0) dim, the 설정 level, a session's 설정.
@@ -342,5 +341,24 @@ Object.assign(itemScreens, {
   'v087-3-session': { ...sessView, focus: 6 },
   'v087-4-session-set': { ...sessView, screen: 'botset', focus: 0 },
   'v087-4b-session-set-armed': { ...sessView, screen: 'botset', focus: 1, armed: true },
+})
+Object.assign(extraScreens, itemScreens)
+// 0.8.10: every button in its own box (six slots), also with a seventh one, a group, a long option list.
+const w4 = { ...wSet, summary: '어느 쪽으로 할까요?', text: '어느 쪽으로 할까요?\n1. 카드만\n2. 계좌만\n3. 둘 다 (추천)\n4. 나중에' }
+Object.assign(itemScreens, {
+  'v0810-1-bot': { ...longView, version: '0.8.10', focus: 0 },
+  'v0810-2-bot-asks0': { ...longView, version: '0.8.10', sessions: calm, focus: 1 },
+  'v0810-3-bot-noitems': { ...longView, version: '0.8.10', sessions: orchSessions.filter((x) => x.main), focus: 3 },
+  'v0810-4-working': { ...longView, version: '0.8.10', screen: 'convo', active: true, prompt: '로그인 화면 다크 모드도 해 줘', reply: '어디에 맡길지 보고 있어요. 비슷한 세션이 없어 새로 띄울게요.\n', lastTool: 'orca orchestration worker-start', done: undefined, focus: 0 },
+  'v0810-4b-working-last': { ...longView, version: '0.8.10', screen: 'convo', active: true, prompt: '로그인 화면 다크 모드도 해 줘', reply: '어디에 맡길지 보고 있어요.\n', done: undefined, focus: 6 },
+  'v0810-5-session': { ...sessView, version: '0.8.10', focus: 1 },
+  'v0810-5b-session-long': { ...sessView, version: '0.8.10', session: w4, sessions: orchSessions.map((x) => (x.id === 'w1' ? w4 : x)), focus: 3 },
+  'v0810-5c-session-long-end': { ...sessView, version: '0.8.10', session: w4, sessions: orchSessions.map((x) => (x.id === 'w1' ? w4 : x)), focus: 7 },
+  'v0810-5d-session-plain': { ...sessView, version: '0.8.10', session: { ...wSet, state: 'working', summary: '테스트 실행 중', text: '경계값 테스트를 돌리고 있어요.\n[2/4] 경계값 테스트 작성' }, focus: 0 },
+  'v0810-6-set': { ...longView, version: '0.8.10', screen: 'botset', focus: 0 },
+  'v0810-7-reader': { ...longView, version: '0.8.10', screen: 'full', page: 1 },
+  'v0810-8-group': { ...v074Screens['v4-2-group-blocked'], version: '0.8.10' },
+  'v0810-9-toast': { ...longView, version: '0.8.10', toast: '보냈어요', focus: 2 },
+  'v0810-9b-banner': { ...longView, version: '0.8.10', banner: { id: 'r', name: 'Research', bot: 'research', botName: 'Research' }, focus: 2 },
 })
 Object.assign(extraScreens, itemScreens)

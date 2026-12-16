@@ -1,13 +1,13 @@
 // 0.7.1: "봇 삭제" (a warning with 취소 focused, then 삭제, then one more tap) and "연결된 기기".
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ARMED_ACTIONS, botItems, buttons, deleteWarning, render, type Ui } from '../src/screens.ts'
+import { ARMED_ACTIONS, botItems, buttons, deleteWarning, render, gridScreen, type Ui } from '../src/screens.ts'
 import { secureScreens as s, botScreens } from '../src/fixtures.ts'
 
-const head = (u: Ui) => render(u).boxes[0].text
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
 const foot = (u: Ui) => render(u).boxes[1].text
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
-const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const box = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
 
 test('봇 삭제: at the end of a made bot\'s buttons (봇 끄기 is in the top four), never for Glass', () => {
   // 0.8.7: 봇 삭제 is the last action of 설정 (before 돌아가기).

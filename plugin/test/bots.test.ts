@@ -2,16 +2,16 @@
 // Level 1 with its own name and model, "봇 끄기" on the second tap, banners that name the bot.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bannerText, botItems, buttons, choiceText, render, type Ui } from '../src/screens.ts'
+import { bannerText, botItems, buttons, choiceText, render, gridScreen, type Ui } from '../src/screens.ts'
 import { botScreens, orchScreens } from '../src/fixtures.ts'
 
 const s = botScreens
-const head = (u: Ui) => render(u).boxes[0].text
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
 const foot = (u: Ui) => render(u).boxes[1].text
 const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('bot')).map((b) => b.text)
 // 0.8.2: the right column only (the numbered work items are drawn on the left).
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
-const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const box = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
 const texts = (u: Ui) => render(u).boxes.map((b) => b.text).join('\n')
 
 test('bot list: every bot with its state, live sessions, purpose and last words; + 새 봇 last', () => {
@@ -56,20 +56,19 @@ test('another bot\'s Level 1: its name, its model with the version, its sessions
   assert.match(texts(off).replace(/\n/g, ' '), /같은 이름으로 만들면 돌아와요/)
   const res = { ...off, screen: 'result' as const, focus: 0 }
   assert.match(head(res), /^■ Research  완료 +Sonnet 5\.5$/, 'the current model with its version in the header')
-  // 0.8.6: past 7 lines the last is "더 보기": the menu with every action, ●● back here.
   // 0.8.7 (owner): numbered 1-6; 설정 holds 모델·노력, 봇 끄기 and (a made bot) 봇 삭제.
   assert.deepEqual(labels(res), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
   assert.deepEqual(buttons({ ...res, screen: 'botset', focus: 0 }).map((b) => b.label), ['모델·노력', '봇 끄기', '봇 삭제', '돌아가기'])
-  assert.match(head(s['bots-12-model']), /모델·노력 +Sonnet 5\.5 · high$/)
+  assert.match(render(s['bots-12-model']).boxes.slice(0, 2).map((b) => b.text).join('\n'), /Sonnet 5\.5 · high/)
   assert.deepEqual(labels(s['bots-12-model']).slice(0, 4), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5'])
   assert.match(head(s['bots-7-made']), /^■ 문서 정리  완료 +Opus 5\.5$/)
   assert.deepEqual(labels({ ...orchScreens['lv3-session'], bot: { id: 'research', name: 'Research' } }).slice(1, 3), ['직접 지시', 'Research에게 묻기'])
 })
 
-test('banners name the bot: another bot asks (●● 가기), a session of this bot asks (●● 세션 목록에서)', () => {
+test('banners name the bot: another bot asks (봇 목록에서), a session of this bot asks (확인 필요에서)', () => {
   const b = s['bots-10-banner']
-  assert.match(box(b, 'banner'), /^● Research  답변 필요 +●● 가기$/)
-  assert.match(bannerText({ id: 'r', name: 'Research', bot: 'research', botName: 'Research', kind: 'notice' }), /^■ Research  새 알림 +●● 가기$/)
-  assert.match(bannerText({ id: 'w1', name: '결제 모듈', botName: 'Glass' }), /^● Glass › 결제 모듈  답변 필요 +●● 세션 목록에서$/)
+  assert.match(box(b, 'banner'), /^● Research  답변 필요 +봇 목록에서$/)
+  assert.match(bannerText({ id: 'r', name: 'Research', bot: 'research', botName: 'Research', kind: 'notice' }), /^■ Research  새 알림 +봇 목록에서$/)
+  assert.match(bannerText({ id: 'w1', name: '결제 모듈', botName: 'Glass' }), /^● Glass › 결제 모듈  답변 필요 +확인 필요에서$/)
   assert.equal(render({ ...b, screen: 'bots' }).boxes.find((x) => x.name === 'banner'), undefined, 'not on the bot list itself')
 })

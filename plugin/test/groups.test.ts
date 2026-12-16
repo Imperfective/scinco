@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { botItems, buttons, homeItems, render, type Ui } from '../src/screens.ts'
 import { groupScreens as g } from '../src/fixtures.ts'
 
-const head = (u: Ui) => render(u).boxes[0].text
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
 const foot = (u: Ui) => render(u).boxes[1].text
 const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('bot') || b.name.startsWith('card')).map((b) => b.text)
 const labels = (u: Ui) => buttons(u).map((b) => b.label)

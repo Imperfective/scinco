@@ -2,14 +2,14 @@
 // bot screen: the four buttons, a one-line reason when the bot cannot be reached, its sessions readable.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buttons, groupBlocked, render, type Ui } from '../src/screens.ts'
+import { buttons, groupBlocked, render, gridScreen, type Ui } from '../src/screens.ts'
 import { v074Screens as s } from '../src/fixtures.ts'
 
-const head = (u: Ui) => render(u).boxes[0].text
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
 const foot = (u: Ui) => render(u).boxes[1].text
 // 0.8.2: the right column only (the numbered work items are drawn on the left).
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
-const box = (u: Ui, name: string) => render(u).boxes.find((b) => b.name === name)?.text ?? ''
+const box = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
 
 test('the version shows on the bot screen header (with the model)', () => {
   assert.match(head(s['v4-1-glass']), /^■ Glass  완료 +Opus 5\.5 · v0\.7\.4$/)

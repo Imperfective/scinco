@@ -45,7 +45,7 @@ export interface Session {
   settings?: 'chat' | 'terminal'
 }
 
-export type ScreenId = 'pcs' | 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'readmenu' | 'botset'
+export type ScreenId = 'pcs' | 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'botset'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -205,8 +205,6 @@ export interface Ui {
   focus: number
   /** Full-view page (0-based). */
   page: number
-  /** 0.8.6: where ●● in the menu ('readmenu') goes: back to the reader, or to the screen ("더 보기"). */
-  menuBack?: 'full' | 'origin'
   /** Second confirm: the dangerous button was tapped once. */
   armed: boolean
   // The Glass conversation (main session).
@@ -333,14 +331,33 @@ const OPT_TEXT_W = OPT.w - 2 * (1 + OPT_PAD) - 6
 const optH = (lines: number) => lines * 27 + 2 * (1 + OPT_PAD)
 
 /** Border/padding of bordered boxes, by container role (glasses.ts). */
-export const PADDING: Record<string, number> = { col: 2, bubble: 4, btn: 10, card: 7, bot: 7, box: 6, banner: 0, opt: OPT_PAD, menu: 2 }
+export const PADDING: Record<string, number> = { col: 2, bubble: 4, btn: 10, card: 7, bot: 7, box: 6, banner: 0, opt: OPT_PAD, key: 4 }
 
-// 0.8.5: a fixed right column. Up to 4 buttons keep the owner's 50 px buttons; more become one
-// bordered menu box (the firmware draws at most 8 containers) with one line per button, so ▲▼
-// only moves ▶ and nothing slides; more than MENU_LINES turn over a whole box.
-const MENU = { x: BTN.x, y: 34, w: BTN.w, h: 222 }
-export const MENU_LINES = 8
-const MENU_TEXT_W = MENU.w - 2 * (1 + 2) - 6
+// 0.8.10 (owner): every button is its own bordered box, always in the same six slots. The G2 draws at
+// most MAX_BOXES text containers per page (Even docs, Display), so on these screens the header and
+// the left text share one container ('left'); with the footer that leaves six for the buttons.
+// More than six: a window of six that follows ▶, with "▼ 더" under the column.
+export const MAX_BOXES = 8
+export const KEYS = 6
+const KEY = { x: BTN.x, y: 4, w: BTN.w, h: 38, gap: 4 }
+const KEY_TEXT_W = KEY.w - 2 * (1 + 4) - 6
+/** The shared header + text container: the header line, an empty line, then up to GRID_LINES lines. */
+const SIDE = { x: LEFT_X, y: 0, w: LEFT_W, h: 258 }
+export const GRID_LINES = 7
+
+/** Screens drawn with the six button slots (by screen, never by how many buttons there are now). */
+export function gridScreen(ui: Ui): boolean {
+  if (ui.screen === 'history') return ui.history?.level !== 'read'
+  if (!ui.connected) return false
+  if (ui.screen === 'convo') return convoKind(ui) === 'work' || (convoKind(ui) === 'ask' && askLayout(ui) === 'column')
+  return ['result', 'session', 'botset', 'asks', 'status', 'model', 'devices', 'editor', 'where'].includes(ui.screen)
+}
+
+/** First button shown in the six slots: the one after ▶ stays visible; on a left item, the last six. */
+export function keysTop(count: number, focus: number): number {
+  const last = Math.max(0, count - KEYS)
+  return focus < 0 ? last : Math.max(0, Math.min(focus - (KEYS - 2), last))
+}
 
 const BRIGHT = 4
 const DIM = 2
@@ -495,18 +512,13 @@ export const BOT_BUTTONS: readonly Button[] = [
 /** 0.8.5 "글보기": the reader (the latest reply, scrolled to the end); always the first button. */
 export const READ_BUTTON: Button = { label: tr('글보기'), action: 'full' }
 
-/** 0.8.6: the most lines of the fixed column before "더 보기" (the menu with every action) takes the last. */
-export const COLUMN_LINES = 7
-const MORE_BUTTON: Button = { label: tr('더 보기'), action: 'more' }
-const column = (list: Button[]): Button[] => list.length <= COLUMN_LINES ? list : [...list.slice(0, COLUMN_LINES - 1), MORE_BUTTON]
-
 /** 0.8.7 "설정": the second level of the bot screen (모델·노력, 봇 끄기, 봇 삭제) and of a session (모델·노력). */
 export const SET_BUTTON: Button = { label: tr('설정'), action: 'botset' }
 
 /**
  * 0.8.7 (owner): the bot screen's fixed order, numbered: 1 글보기, 2 확인 필요 (n) (always there,
  * dim at 0, so nothing shifts), 3 직접 말하기, 4 작업 현황, 5 전체 세션 보기, 6 설정; then 7 작업 멈추기
- * while it works or 7 다시 시도 after a failure. `first` replaces 1 (the menu: 계속 읽기); a group has no 1.
+ * while it works or 7 다시 시도 after a failure. A group has no 1 (글보기).
  */
 export function botColumn(ui: Ui, first: Button | null): Button[] {
   const n = askItems(ui).length
@@ -601,10 +613,10 @@ export function botLeft(ui: Ui): { top: string[]; items: Session[]; more: number
       ...wrap(blocked ? tr('말하기 불가: {0}', blocked) : tr('직접 말하면 그 봇에게 질문으로 가요'), LEFT_TEXT_W).slice(0, 2)]
   } else if (ui.done) {
     const lines = resultAll(ui.done).filter((l) => l)
-    const n = all.length ? 3 : 7
+    const n = all.length ? 2 : GRID_LINES
     top = lines.length > n ? [...lines.slice(0, n - 1), fit(lines[n - 1] + ' …', LEFT_TEXT_W)] : lines
   }
-  const room = Math.floor((258 - 38) / 27) - top.length - (top.length && all.length ? 1 : 0)
+  const room = GRID_LINES - top.length - (top.length && all.length ? 1 : 0)
   const fits = all.length <= room ? all.length : Math.max(0, room - 1)
   return { top, items: all.slice(0, fits), more: all.length - fits }
 }
@@ -820,17 +832,8 @@ export function buttons(ui: Ui): Button[] {
       // 0.8.5: 글보기 first, then the actions (a fixed column), then the numbered items on the left.
       // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
       // first), in this order; 0.8.2: "확인 필요 (n)", the work items; then the rest further down.
-      // 0.8.6: past 7 lines the last one is "더 보기" (확인 필요 stays in the first six).
       // 0.8.7: the owner's numbered order, 글보기 always first (the order never shifts).
       return [...botColumn(ui, READ_BUTTON), ...itemButtons(ui)]
-    case 'readmenu': {
-      // 0.8.5: the reader's menu (●● while reading): back to reading first, then the actions.
-      // 0.8.6: also "더 보기" (menuBack 'origin'); a session's menu has the session's actions.
-      const session = !!ui.session && !ui.session.main && !ui.session.test
-      const back: Button = ui.menuBack === 'origin' ? { label: tr('돌아가기'), action: 'menu-back' } : { label: tr('계속 읽기'), action: 'resume-read' }
-      // 0.8.7: the bot's menu in the bot screen's numbered order (계속 읽기 in 글보기's place).
-      return session ? [back, ...sessionActions(ui)] : botColumn(ui, back)
-    }
     case 'botset':
       return setButtons(ui)
     case 'asks':
@@ -864,8 +867,8 @@ export function buttons(ui: Ui): Button[] {
         { label: tr('닫기'), action: 'devclose' },
       ]
     case 'session': {
-      // 0.8.5: 글보기 first, like the bot screen; 0.8.6: "더 보기" past 7 lines.
-      return column([READ_BUTTON, ...sessionActions(ui)])
+      // 0.8.5: 글보기 first, like the bot screen.
+      return [READ_BUTTON, ...sessionActions(ui)]
     }
     case 'editor': {
       const ed = ui.editor
@@ -1105,7 +1108,11 @@ export function fullPages(ui: Ui): number {
   return Math.max(1, Math.ceil(fullLines(ui).length / BODY_LINES))
 }
 
-function header(left: string, right = ''): string {
+/** A header line: `left`, then (after a tab) `right`; render() places the two parts. */
+const header = (left: string, right = ''): string => (right ? `${left}\t${right}` : left)
+
+function headerLine(head: string): string {
+  const [left, right = ''] = head.split('\t')
   if (!right) return fit(left, HEADER.w - 4)
   const r = fit(right, 260)
   let l = fit(left, HEADER.w - 4 - px(r) - 16)
@@ -1190,12 +1197,12 @@ function linkScreen(ui: Ui, add: (b: Box) => void, addButtons: () => void): { he
   return { head, hint }
 }
 
-/** "● Research  답변 필요 ... ●● 가기" / "● Glass › 입력 검증  답변 필요 ... ●● 세션 목록에서". */
+/** "● Research  답변 필요 ... 봇 목록에서" / "● Glass › 입력 검증  답변 필요 ... 확인 필요에서" (where to find it). */
 export function bannerText(b: NonNullable<Ui['banner']>): string {
   const what = b.kind === 'notice' ? tr('새 알림') : tr('답변 필요')
   const icon = b.kind === 'notice' ? '■' : '●'
   const who = b.bot ? clean(b.botName) : `${clean(b.botName)} › ${clean(b.name)}`
-  return spreadIn(`${icon} ${who}  ${what}`, b.bot ? tr('●● 가기') : tr('●● 세션 목록에서'), BANNER.w - 2 - 8)
+  return spreadIn(`${icon} ${who}  ${what}`, b.pc ? tr('PC 목록에서') : b.bot ? tr('봇 목록에서') : tr('확인 필요에서'), BANNER.w - 2 - 8)
 }
 
 export interface Page {
@@ -1211,45 +1218,32 @@ export function render(ui: Ui): Page {
   const name = ui.session?.name ?? bot
   let head = ''
   let hint = tr('▲▼ 이동  ● 선택  ●● 뒤로')
+  const grid = gridScreen(ui)
+  /** The grid screens' left lines (drawn with the header in one container), and "▼" when buttons are hidden. */
+  let side: string[] = []
+  let more = ''
 
   const label = (b: Button, focused: boolean) =>
     focused && ui.armed && b.n ? tr('{0} 한 번 더 누름', b.n) : choiceText(b)
   const addButtons = () => {
-    // Work items (0.8.2) are drawn on the left; the right column keeps the window of the last
-    // button above the focused item.
-    // 0.8.5: a fixed column: all buttons at once (5-7 are shorter); only ▶ moves.
+    // Work items (0.8.2) are drawn on the left, not in the button column.
     const all = buttons(ui)
     const list = all.filter((b) => !b.left)
     const at = all[ui.focus]
     const rf = at && !at.left ? list.findIndex((b) => b.action === at.action && b.label === at.label) : -1
     // 0.8.7: numbered buttons show their number in front ("3 직접 말하기"), also with a short label.
     const text = (b: Button, focused: boolean) => focused && ui.armed && b.n ? label(b, focused) : b.n ? `${b.n} ${b.short ?? b.label}${b.rec ? tr(' (추천)') : ''}` : (b.short ?? label(b, focused))
-    const colScreen = ui.screen === 'result' || (ui.screen === 'convo' && !ui.approval)
-    if (colScreen && list.length > MAX_BUTTONS) {
-      // 0.8.7: the bot screen's column as up to three fixed boxes: 1 글보기 | 2 확인 필요 (dim at 0) |
-      // 3-7, so 확인 필요 (0) can be dimmer; the boxes never move, only ▶ and brightness change.
-      const parts: Button[][] = []
-      let i = 0
-      if (list[i]?.action === READ_BUTTON.action) parts.push([list[i++]])
-      if (list[i]?.action === 'asks') parts.push([list[i++]])
-      parts.push(list.slice(i))
-      let y = MENU.y, k = 0
-      parts.forEach((part, p) => {
-        const last = p === parts.length - 1
-        const h = last ? MENU.y + MENU.h - y : 27 + 2 * (1 + 2)
-        const room = Math.floor((h - 2 * (1 + 2)) / 27)
-        const local = rf - k
-        const on = local >= 0 && local < part.length
-        const top = on && local >= room ? Math.floor(local / room) * room : 0
-        const rows = part.slice(top, top + room).map((b, j) => fit((top + j === local ? '▶ ' : '   ') + clean(text(b, top + j === local)), MENU_TEXT_W))
-        add({ id: 10 + p, name: `col${p}`, x: MENU.x, y, w: MENU.w, h, text: rows.join('\n'), color: on ? BRIGHT : part.every((b) => b.dim) ? 1 : DIM, border: true })
-        y += h + 4
-        k += part.length
+    if (grid) {
+      // 0.8.10: one box per button, in six fixed slots.
+      const top = keysTop(list.length, rf)
+      list.slice(top, top + KEYS).forEach((b, i) => {
+        const focused = top + i === rf
+        add({
+          id: 10 + i, name: `key${i}`, x: KEY.x, y: KEY.y + i * (KEY.h + KEY.gap), w: KEY.w, h: KEY.h,
+          text: fit((focused ? '▶ ' : '   ') + clean(text(b, focused)), KEY_TEXT_W), color: focused ? BRIGHT : b.dim ? 1 : DIM, border: true,
+        })
       })
-    } else if (list.length > MAX_BUTTONS) {
-      const top = rf < 0 ? 0 : Math.floor(rf / MENU_LINES) * MENU_LINES
-      const rows = list.slice(top, top + MENU_LINES).map((b, i) => fit((top + i === rf ? '▶ ' : '   ') + clean(text(b, top + i === rf)), MENU_TEXT_W))
-      add({ id: 10, name: 'menu', ...MENU, text: rows.join('\n'), color: rf >= 0 ? BRIGHT : DIM, border: true })
+      more = [top > 0 ? '▲' : '', top + KEYS < list.length ? '▼' : ''].join('')
     } else list.forEach((b, i) => {
       const focused = i === rf
       add({
@@ -1294,10 +1288,15 @@ export function render(ui: Ui): Page {
   }
   const addBubble = (text?: string) => {
     if (!text || /^\(.*\)$/.test(text.trim())) return false // "(Glass 알림)": no message of mine
+    if (grid) {
+      side.push(fit(tr('나 › ') + clean(text).replace(/\s+/g, ' ').trim(), LEFT_TEXT_W))
+      return true
+    }
     add({ id: 3, name: 'bubble', ...BUBBLE, text: fit(clean(text).replace(/\s+/g, ' ').trim(), BUBBLE_TEXT_W), color: DIM, border: true })
     return true
   }
   const addLeft = (lines: string[], y: number, color = BRIGHT) => {
+    if (grid) return void side.push(...lines)
     const max = Math.floor((258 - y) / 27)
     add({ id: 4, name: 'left', x: LEFT_X, y, w: LEFT_W, h: 258 - y, text: lines.slice(0, max).join('\n'), color })
   }
@@ -1414,8 +1413,9 @@ export function render(ui: Ui): Page {
       // Level 3: one worker Glass started. What it said last on the left, its actions on the right.
       const s = ui.session!
       // 0.8.5: the session's model next to its state, once loaded ("작업 중 · Opus 5.5").
-      head = header(`◁ ${ICON[s.state]} ${name}`, [s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state], sessionModelText(ui)].filter(Boolean).join(' · '))
-      const room = Math.floor((258 - 38) / 27)
+      const state = s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state]
+      head = header(`${fit(`◁ ${ICON[s.state]} ${name}`, LEFT_TEXT_W - px(state) - 14)}  ${state}`, sessionModelText(ui))
+      const room = GRID_LINES
       const said = saidLines(s.text || s.summary || tr('(아직 내용이 없어요)'), LEFT_TEXT_W)
       const prog = s.state === 'done' ? null : progressOf(s.text ?? '')
       const meta = [
@@ -1574,7 +1574,7 @@ export function render(ui: Ui): Page {
       const kind = convoKind(ui)
       const bubble = addBubble(ui.prompt)
       const y = bubble ? 82 : 38
-      const room = Math.floor((258 - y) / 27)
+      const room = grid ? GRID_LINES - (bubble ? 1 : 0) : Math.floor((258 - y) / 27)
       if (kind === 'work') {
         head = header(tr('○ {0}  작업 중', whereName(ui, name)), headRight(ui))
         const said = saidLines(ui.reply, LEFT_TEXT_W)
@@ -1627,7 +1627,7 @@ export function render(ui: Ui): Page {
           fit(tr('세션 {0}{1} · 지난 {2}', live.length, asks ? tr(' · 답변 필요 {0}', asks) : '', pastSessions(ui).length), LEFT_TEXT_W),
           '',
           ...reach,
-          ...(card?.last ? ['', fit(`› ${clean(card.last)}`, LEFT_TEXT_W)] : []),
+          ...(card?.last ? [fit(`› ${clean(card.last)}`, LEFT_TEXT_W)] : []),
         ]
         addLeft(lines, 38)
         addButtons()
@@ -1721,11 +1721,11 @@ export function render(ui: Ui): Page {
     }
     case 'full': {
       // 0.8.5 "글보기": the whole text, scrolled a few lines at a time; the frame never moves, the
-      // header's right side says where you are ("40%" / "끝"), ● or ●● opens the menu.
+      // header's right side says where you are ("40%" / "끝") and ● / ●● both go back.
       const r = readerView(ui)
       head = header(tr('◁ {0}  글보기', name), r.where)
-      // 0.8.6: ● back to the screen it came from, ●● the menu (an open question: ● answers it).
-      hint = ui.approval && onMainSession(ui) ? tr('▲▼ 스크롤  ● 답하러 가기  ●● 메뉴') : tr('▲▼ 스크롤  ● 돌아가기  ●● 메뉴')
+      // 0.8.10 (owner): ●● is always one level back, never a menu.
+      hint = ui.approval && onMainSession(ui) ? tr('▲▼ 스크롤  ● 답하러 가기  ●● 뒤로') : tr('▲▼ 스크롤  ●/●● 돌아가기')
       add({ id: 6, name: 'full', ...FULL, text: r.shown.join('\n'), color: BRIGHT })
       break
     }
@@ -1743,15 +1743,6 @@ export function render(ui: Ui): Page {
         : [...wrap(tr('모델·노력: 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', ...wrap(tr('봇 끄기: 한 번 더 확인한 뒤 꺼요.'), LEFT_TEXT_W)], 38, DIM)
       addButtons()
       hint = ui.armed ? tr('● 한 번 더: 실행   다른 동작: 취소') : tr('▲▼ 이동  ● 선택  ●● 돌아가기')
-      break
-    }
-    case 'readmenu': {
-      // 0.8.5: the reader's menu: where you were on the left, back to reading and the bot's actions on the right.
-      const r = readerView(ui)
-      head = header(tr('◁ {0}  메뉴', name), r.where)
-      addLeft(r.shown.slice(0, 7).map((l) => fit(l, LEFT_TEXT_W)), 38, DIM)
-      addButtons()
-      hint = ui.armed ? tr('● 한 번 더: 실행   다른 동작: 취소') : ui.menuBack === 'origin' ? tr('▲▼ 이동  ● 선택  ●● 돌아가기') : tr('▲▼ 이동  ● 선택  ●● 계속 읽기')
       break
     }
     case 'speak': {
@@ -1792,16 +1783,80 @@ export function render(ui: Ui): Page {
     boxes.length = 0
     ;({ head, hint } = linkScreen(ui, add, addButtons))
   }
-  const footer = ui.toast ? fit(clean(ui.toast), FOOTER.w - 4) : fit(hint, FOOTER.w - 4)
+  // Grid screens: the header line is as wide as the left column. Its right part ("Opus 5.5 · v0.8.10")
+  // stays on it when both fit, else goes to the footer's right end, where "▼ 더" is.
+  const [headLeft, headInfo = ''] = head.split('\t')
+  const infoFits = !!headInfo && px(headLeft) + 16 + px(headInfo) <= LEFT_TEXT_W
+  const footLine = (): string => {
+    const w = FOOTER.w - 4
+    if (ui.toast) return fit(clean(ui.toast), w)
+    if (!grid) return fit(hint, w)
+    const mark = more ? tr('{0} 더', more) : ''
+    const info = infoFits ? '' : headInfo
+    const right = [[info, mark].filter(Boolean).join('  '), mark].find((x) => x && px(hint) + 16 + px(x) <= w)
+    return right ? spreadIn(hint, right, w) : fit(hint, w)
+  }
+  const footer = footLine()
   // Another session needs the owner: a bright bordered banner over the footer (not on the list,
   // which already sorts that session to the top, and not while speaking).
   const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model', 'where', 'botoff'].includes(ui.screen) ? ui.banner : undefined
   boxes.unshift(
-    { id: 1, name: 'header', ...HEADER, text: header(head), color: BRIGHT, capture: true },
+    grid
+      ? { id: 1, name: 'left', ...SIDE, text: [infoFits ? spreadIn(headLeft, headInfo, LEFT_TEXT_W) : fit(headLeft, LEFT_TEXT_W), '', ...side.slice(0, GRID_LINES)].join('\n'), color: BRIGHT }
+      : { id: 1, name: 'header', ...HEADER, text: headerLine(head), color: BRIGHT, capture: true },
+    // The grid's input goes to the one-line footer (a capturing container scrolls its own text).
     banner
-      ? { id: 2, name: 'banner', ...BANNER, color: BRIGHT, border: true, text: bannerText(banner) }
-      : { id: 2, name: 'footer', ...FOOTER, text: footer, color: DIM },
+      ? { id: 2, name: 'banner', ...BANNER, color: BRIGHT, border: true, text: bannerText(banner), ...(grid ? { capture: true } : {}) }
+      : { id: 2, name: 'footer', ...FOOTER, text: footer, color: DIM, ...(grid ? { capture: true } : {}) },
   )
   const mirror = boxes.map((b) => (b.border ? `[${b.text.replace(/\n/g, ' / ')}]` : b.text)).join('\n')
   return { boxes, mirror }
+}
+
+// ── ●● = one level back (0.8.10, owner; Even's convention) ────────────────────────────────────
+/** What a double tap does: 'exit' (the system exit dialog) or the screen it goes back to. */
+export interface BackContext {
+  /** An old bridge without a bot list: the bot screen is the top. */
+  singleBot?: boolean
+  /** The voice screens: where speaking started. */
+  voiceBack?: ScreenId
+}
+
+/** One level up from `ui`: every screen leads to the top in a few double taps, and the top exits. */
+export function backOf(ui: Ui, ctx: BackContext = {}): { to: 'exit' } | { to: ScreenId; patch?: Partial<Ui> } {
+  const worker = !!ui.session && !ui.session.main && !ui.session.test
+  const convo: ScreenId = !isGroup(ui) && (ui.approval || ui.active) ? 'convo' : 'result'
+  const top = ctx.singleBot && !severalPcs(ui) ? { to: 'exit' as const } : { to: 'bots' as const }
+  if (ui.screen === 'history') {
+    const h = ui.history
+    if (h?.level === 'read') return { to: 'history', patch: { history: { ...h, level: 'sessions' } } }
+    if (h?.level === 'sessions') return { to: 'history', patch: { history: { ...h, level: 'bots' } } }
+    return { to: 'bots' }
+  }
+  if (!ui.connected) return { to: 'exit' }
+  switch (ui.screen) {
+    // Several PCs (PC → 봇 → 세션): the PC list is the top; else the bot list is.
+    case 'pcs': return { to: 'exit' }
+    case 'bots': return { to: severalPcs(ui) ? 'pcs' : 'exit' }
+    case 'result':
+    case 'convo': return top
+    case 'session': return { to: 'list' }
+    case 'full':
+    case 'botset': return { to: worker ? 'session' : convo }
+    case 'model':
+      if (ui.pick === 'effort' && pickSettings(ui)?.models.length) return { to: 'model', patch: { pick: 'model' } }
+      return { to: 'botset' }
+    case 'botoff':
+    case 'botdel': return { to: 'botset' }
+    case 'devices': return { to: 'bots' }
+    case 'editor': return ui.editor && ui.editor.mode !== 'menu' ? { to: 'editor', patch: { editor: { ...ui.editor, mode: 'menu' } } } : { to: 'bots' }
+    case 'where': {
+      const w = ui.where
+      if (w?.step === 'folder') return { to: 'where', patch: { where: w.path !== null ? { ...w, path: w.parent ?? null, parent: null } : { ...w, step: 'agent', agent: undefined } } }
+      return w?.for === 'bot' ? { to: 'bots' } : { to: 'list' }
+    }
+    case 'speak':
+    case 'heard': return { to: ctx.voiceBack && ['bots', 'list', 'session', 'full', 'botset', 'status', 'asks', 'editor'].includes(ctx.voiceBack) ? ctx.voiceBack : convo }
+    default: return { to: convo } // list, status, asks, stop
+  }
 }

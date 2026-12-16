@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -1070,9 +1070,8 @@ async function deleteBot(id: string): Promise<void> {
 
 /** Leaves the "봇 삭제" warning without deleting. */
 function cancelDelete(): void {
-  ui.armed = false
   toast(tr('삭제를 취소했어요'))
-  toBot()
+  act('botset')
 }
 
 /** "연결된 기기" on the glasses (from the bot list). */
@@ -1383,11 +1382,10 @@ async function openSessionSettings(): Promise<void> {
   draw()
 }
 
-/** Leaves the model screen: back to the session it was about, else to the bot. */
+/** Leaves the model screen: back to 설정, the bot's or the session's. */
 function modelBack(): void {
-  if (!ui.settingsFor) return toBot()
   ui.settingsFor = undefined
-  ui.screen = ui.session ? 'session' : 'list'
+  ui.screen = 'botset'
   ui.focus = 0
   ui.armed = false
   draw()
@@ -1922,13 +1920,13 @@ async function cancelSpeak(): Promise<void> {
     return toBots()
   }
   if (back === 'list') return toList()
-  if ((back === 'session' || back === 'readmenu') && about && !about.main) {
+  if (about && !about.main && ['session', 'botset', 'full'].includes(back)) {
     ui.session = ui.sessions.find((s) => s.id === about.id) ?? about
-    ui.screen = 'session'
+    ui.screen = back
     return draw()
   }
-  if (back === 'full') {
-    ui.screen = 'full'
+  if (['full', 'botset', 'status', 'asks', 'editor'].includes(back)) {
+    ui.screen = back
     return draw()
   }
   toBot()
@@ -2095,7 +2093,7 @@ async function act(action: string): Promise<void> {
       return draw()
     case 'offcancel':
       toast(tr('그대로 뒀어요'))
-      return toBot()
+      return act('botset')
     case 'botoff':
       return botOff(ui.bot.id)
     case 'botdel':
@@ -2121,17 +2119,8 @@ async function act(action: string): Promise<void> {
       ui.page = 0
       ui.armed = false
       return draw()
-    case 'resume-read':
-      // The reader's menu: back to where the owner was reading.
-      ui.screen = 'full'
-      ui.armed = false
-      return draw()
-    case 'more':
-      // 0.8.6 "더 보기": the menu with every action; ●● comes back to this screen.
-      return openMenu('origin')
-    case 'menu-back':
     case 'setback':
-      return menuOrigin()
+      return toOrigin()
     case 'botset':
       // 0.8.7 "설정": 모델·노력 / 봇 끄기 / 봇 삭제 (a session: its 모델·노력).
       ui.screen = 'botset'
@@ -2218,28 +2207,53 @@ async function act(action: string): Promise<void> {
   }
 }
 
+/** ●● (0.8.10, owner): always one level back, at the top the system exit dialog; see backOf(). */
+function goBack(): Promise<void> | void {
+  const b = backOf(ui, { singleBot, voiceBack: voice?.back })
+  ui.armed = false
+  if (b.to === 'exit') return exitApp()
+  switch (ui.screen) {
+    case 'history': return act('hist:back')
+    case 'speak':
+    case 'heard': return cancelSpeak()
+    case 'where': return whereBack()
+    case 'stop': return act('resume')
+    case 'botoff': return act('offcancel')
+    case 'botdel': return cancelDelete()
+    case 'model': return b.patch?.pick ? act('pick:model') : modelBack()
+    case 'editor': return b.to === 'editor' ? act('ed:menu') : toBots('+editors')
+    case 'devices': return toBots('+devices')
+    case 'session': return toList(ui.session?.id)
+    case 'full':
+    case 'botset': return toOrigin()
+    case 'bots': return toPcs()
+    case 'result':
+    case 'convo': return toBots(ui.banner?.pc && ui.banner.pc !== ui.pc ? undefined : ui.banner?.bot)
+    default: return toBot()
+  }
+}
+
 async function onGesture(g: Gesture): Promise<void> {
   diag('gesture', { g, screen: ui.screen, focus: ui.screen === 'list' ? ui.listFocus : ui.focus })
   console.log('[g2] gesture', g, ui.screen)
   if (g === 'long_release') return
+  if (g === 'double') return goBack()
   if (ui.screen === 'history') {
     // Saved history (Continuity): works the same with the PC off.
     if (ui.history?.level === 'read') {
       if (g === 'up') ui.page = Math.max(0, ui.page - 1)
       if (g === 'down') ui.page = Math.min(historyPages(ui) - 1, ui.page + 1)
-      if (g === 'double' || g === 'tap') return act('hist:back')
+      if (g === 'tap') return act('hist:back')
       return draw()
     }
     const list = buttons(ui)
     if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
     if (g === 'down') ui.focus = Math.min(Math.max(0, list.length - 1), ui.focus + 1)
     if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
-    if (g === 'double') return act('hist:back')
     return draw()
   }
   if (!ui.connected) {
     const list = buttons(ui)
-    if (g === 'double') return exitApp()
     if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
     if (g === 'down') ui.focus = Math.min(Math.max(0, list.length - 1), ui.focus + 1)
     if (g === 'tap') return list[ui.focus] ? act(list[ui.focus].action) : connect()
@@ -2275,11 +2289,10 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'up') ui.pcFocus = Math.max(0, at - 1)
       if (g === 'down') ui.pcFocus = Math.max(0, Math.min(rows.length - 1, at + 1))
       if (g === 'tap' && rows[at]) return void openPc(rows[at].key)
-      if (g === 'double') return exitApp()
       return draw()
     }
     case 'bots': {
-      // The root: every bot. Tap opens one (its Level 1), "+ 새 봇" asks for a name; double tap leaves.
+      // The root: every bot. Tap opens one (its Level 1), "+ 새 봇" asks for a name.
       const rows = botItems(ui)
       if (g === 'up') ui.botFocus = Math.max(0, ui.botFocus - 1)
       if (g === 'down') ui.botFocus = Math.min(rows.length - 1, ui.botFocus + 1)
@@ -2289,11 +2302,9 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'tap' && row?.kind === 'editors') return openEditor()
       if (g === 'tap' && row?.kind === 'history') return act('hist:open')
       if (g === 'tap' && row) return switchBot(row.id)
-      if (g === 'double') return severalPcs(ui) ? toPcs() : exitApp()
       return draw()
     }
     case 'list': {
-      // Level 2. Double tap: back to Glass (Level 1).
       const rows = homeItems(ui)
       if (g === 'up') ui.listFocus = Math.max(0, ui.listFocus - 1)
       if (g === 'down') ui.listFocus = Math.min(rows.length - 1, ui.listFocus + 1)
@@ -2307,23 +2318,20 @@ async function onGesture(g: Gesture): Promise<void> {
         return closeAllPast()
       }
       if (g === 'tap' && row) return open(row)
-      if (g === 'double') return toBot()
       return draw()
     }
     case 'full': {
-      // 0.8.5 reader: ▲▼ scroll a few lines; ● / ●● open the menu (an open question: ● answers it).
       if (g === 'up') ui.page = Math.max(0, Math.min(ui.page, readerLast(ui)) - 1)
       if (g === 'down') ui.page = Math.min(readerLast(ui), ui.page + 1)
-      // 0.8.6: ● back to the screen it came from (an open question: ● answers it); ●● the menu.
+      // ● and ●● both go back to the screen it came from (an open question: ● answers it).
       if (g === 'tap') {
         if (onMain() && ui.approval) {
           ui.screen = 'convo'
           ui.focus = 0
           return draw()
         }
-        return menuOrigin()
+        return toOrigin()
       }
-      if (g === 'double') return openMenu('full')
       return draw()
     }
     case 'botdel':
@@ -2332,7 +2340,6 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
-      if (g === 'double') return ui.screen === 'botdel' ? cancelDelete() : toBots()
       return draw()
     }
     case 'editor': {
@@ -2340,7 +2347,6 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
-      if (g === 'double') return ui.editor && ui.editor.mode !== 'menu' ? act('ed:menu') : toBots('+editors')
       return draw()
     }
     case 'where': {
@@ -2348,7 +2354,6 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
-      if (g === 'double') return whereBack()
       return draw()
     }
     case 'model': {
@@ -2356,17 +2361,12 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
-      if (g === 'double') {
-        if (ui.pick === 'effort' && pickSettings(ui)?.models.length) return act('pick:model')
-        return modelBack()
-      }
       return draw()
     }
     case 'convo':
     case 'result':
     case 'status':
     case 'asks':
-    case 'readmenu':
     case 'botset':
     case 'botoff':
     case 'stop':
@@ -2377,37 +2377,13 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'up') ui.focus = Math.max(0, ui.focus - 1)
       if (g === 'down') ui.focus = Math.min(list.length - 1, ui.focus + 1)
       if (g === 'tap' && list[ui.focus]) return act(list[ui.focus].action)
-      if (g === 'double') {
-        if (ui.screen === 'stop') return act('resume')
-        if (ui.screen === 'botoff') return act('offcancel')
-        if (ui.screen === 'botset') return menuOrigin()
-        if (ui.screen === 'readmenu') return ui.menuBack === 'origin' ? menuOrigin() : act('resume-read')
-        if (ui.screen === 'status' || ui.screen === 'asks') return toBot()
-        if (ui.screen === 'session') return toList(ui.session?.id)
-        if (ui.screen === 'speak' || ui.screen === 'heard') return cancelSpeak()
-        // Level 1: double tap goes up to the bot list, or to what the banner points at (another
-        // bot that asks / sent a notice, or a session of this bot that asks).
-        if (!onMain() && ui.session) return open(ui.session)
-        if (ui.banner?.bot) return switchBot(ui.banner.bot, {}, ui.banner.pc ?? ui.pc)
-        if (ui.banner) return toList()
-        return toBots()
-      }
       return draw()
     }
   }
 }
 
-/** 0.8.6: the menu (screen 'readmenu') of the bot screen or of the open session; `back` = where ●● goes. */
-function openMenu(back: 'full' | 'origin'): void {
-  ui.menuBack = back
-  ui.screen = 'readmenu'
-  ui.focus = 0
-  ui.armed = false
-  draw()
-}
-
-/** Back to the screen the reader or the menu belongs to: the session, or the bot screen. */
-function menuOrigin(): void {
+/** Back to the screen the reader or 설정 belongs to: the session, or the bot screen. */
+function toOrigin(): void {
   if (!onMain() && ui.session) {
     ui.screen = 'session'
     ui.focus = 0
@@ -2419,7 +2395,7 @@ function menuOrigin(): void {
 
 /** Root-page double tap: the system exit confirmation (mode 1), as Even Hub review requires. */
 async function exitApp(): Promise<void> {
-  follower?.abort()
+  // Nothing is stopped here: the owner may answer "no" and stay.
   await sdk.shutDownPageContainer(1)
 }
 
@@ -2521,7 +2497,7 @@ async function connect(): Promise<void> {
     void refreshMemory(true)
     void refreshPcs(true)
     if (ui.screen === 'bots' || ui.screen === 'pcs') draw()
-    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff', 'botset', 'readmenu'].includes(ui.screen)) ui.screen = 'result'
+    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff', 'botset'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
       ui.session = mainSession()
       ui.screen = ui.approval || ui.active ? 'convo' : 'result'

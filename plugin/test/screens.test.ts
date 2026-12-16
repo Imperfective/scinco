@@ -66,7 +66,7 @@ test('session list (level 2): + 새 세션, needs-answer, working, then past; fo
   assert.match(cards[1].text, /^▶ ○ 입력 검증 +작업 중/, 'Glass itself is Level 1, not a card')
   assert.match(cards[2].text, /^■ README 정리 +지난 세션/)
   assert.ok(cards[1].color > cards[0].color, 'focused card is brighter')
-  assert.match(render(base).boxes[0].text, /^◁ Glass  세션 1 +○ 1  ■ 1$/)
+  assert.match(render(base).boxes[0].text.split('\n')[0], /^◁ Glass  세션 1 +○ 1  ■ 1$/)
 })
 
 test('answer screen: numbered options (recommended marked), then 기타 · 말로 답하기 and full view', () => {
@@ -74,17 +74,17 @@ test('answer screen: numbered options (recommended marked), then 기타 · 말�
   assert.equal(convoKind(u), 'ask')
   assert.deepEqual(buttons(u).map(choiceText), ['1 3번 (추천)', '2 5번', '3 재시도 없음', '기타 · 말로 답하기', '글보기', '세션 1 ○'])
   assert.equal(askLayout(u), 'column', 'short labels: right column')
-  // 0.8.5: more than four: one fixed menu box, only ▶ moves.
-  const menu = (x: Ui) => render(x).boxes.find((b) => b.name === 'menu')!.text.split('\n')
+  // 0.8.10: one box per button, only ▶ moves.
+  const menu = (x: Ui) => render(x).boxes.filter((b) => b.name.startsWith('key')).map((b) => b.text)
   assert.deepEqual(menu(u).slice(0, 4), ['▶ 1 3번 (추천)', '   2 5번', '   3 재시도 없음', '   기타 · 말로'])
   assert.equal(menu({ ...u, focus: 4 })[4], '▶ 글보기', 'the menu stays, ▶ moves')
-  assert.match(render(u).boxes[0].text, /^● 결제 모듈  답변 필요/)
+  assert.match(render(u).boxes[0].text.split('\n')[0], /^● 결제 모듈  답변 필요/)
   const long = { ...u, approval: { ...ask, options: ['안경 진동·배너 강화', '휴대폰 푸시 알림', '취소/보류'] } }
   assert.equal(askLayout(long), 'list', 'a label too long for the column: full-width list')
   const rows = render(long).boxes.filter((b) => b.name.startsWith('opt'))
   assert.deepEqual(rows.map((b) => b.text.trim()), ['▶ 1 안경 진동·배너 강화', '2 휴대폰 푸시 알림', '3 취소/보류', '기타 · 말로 답하기', '글보기'], 'first page; 세션 1 ○ on the next')
   const six = { ...long, focus: 6, approval: { ...ask, options: ['안경 진동·배너 강화', '휴대폰 푸시 알림', '2분마다 진행 알림', '매일 아침 요약', '취소/보류'] } }
-  assert.match(render(six).boxes[0].text, /선택지 2\/2$/, 'more rows than fit: paged, the focused row is shown')
+  assert.match(render(six).boxes[0].text.split('\n')[0], /선택지 2\/2$/, 'more rows than fit: paged, the focused row is shown')
   assert.ok(render(six).boxes.filter((b) => b.name.startsWith('opt')).some((b) => /^▶ 글보기/.test(b.text)))
   assert.ok(!render(long).boxes.some((b) => b.name === 'bubble'), 'the list layout drops the bubble')
   assert.ok(!buttons({ ...u, reply: '' }).some((b) => b.label === '글보기'), 'no full view without text before the question')
@@ -111,16 +111,16 @@ test('working: progress bar with n/m and the current step', () => {
   assert.match(left, /payment\.rs를 고치고 있어요\./)
   assert.match(left, /━+─+  3\/5/)
   assert.match(left, /테스트 작성 중$/)
-  assert.match(render(screens['ui-6-working']).boxes[0].text, /^○ 결제 모듈  작업 중/)
+  assert.match(render(screens['ui-6-working']).boxes[0].text.split('\n')[0], /^○ 결제 모듈  작업 중/)
 })
 
 test('voice screens: level bar, live transcript box, confirm before send', () => {
   const sp = render(screens['ui-4-speak'])
-  assert.match(sp.boxes[0].text, /^● 결제 모듈  듣는 중/)
+  assert.match(sp.boxes[0].text.split('\n')[0], /^● 결제 모듈  듣는 중/)
   assert.match(sp.boxes.find((b) => b.name === 'left')!.text, /[▁▂▃▄▅▆▇█]{16}\n편하게 말하세요/)
   assert.deepEqual(buttons(screens['ui-4-speak']).map((b) => b.label), ['다 말했어요', '취소'])
   const he = render(screens['ui-5-heard'])
-  assert.match(he.boxes[0].text, /보내기 전 확인/)
+  assert.match(he.boxes[0].text.split('\n')[0], /보내기 전 확인/)
   assert.match(he.boxes.find((b) => b.name === 'box')!.text, /재시도는 세 번으로/)
   assert.deepEqual(buttons(screens['ui-5-heard']).map((b) => b.label), ['보내기', '다시 말하기', '취소'])
 })

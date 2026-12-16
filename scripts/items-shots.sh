@@ -22,7 +22,7 @@ for _ in $(seq 30); do curl -sf "http://127.0.0.1:$VP/" >/dev/null && break; sle
 shot() { sleep "${2:-1}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/glasses"; echo "saved shots/$1.png"; }
 phone() { sleep "${2:-0.5}"; curl -sf -o "$shots/$1.png" "$SIM/api/screenshot/webview"; echo "saved shots/$1.png"; }
 
-for f in items-1-bot items-1b-focus items-2-asks items-2b-asks-2 items-3-session-options items-4-group items-5-long-bot items-5b-long-read-top items-5c-long-read-end items-5d-long-menu items-5e-long-bot-item v087-1-bot v087-1b-bot-asks0 v087-2-botset v087-3-session v087-4-session-set v087-4b-session-set-armed; do
+for f in items-1-bot items-1b-focus items-2-asks items-2b-asks-2 items-3-session-options items-4-group items-5-long-bot items-5b-long-read-top items-5c-long-read-end items-5e-long-bot-item v087-4-session-set v087-4b-session-set-armed v0810-1-bot v0810-2-bot-asks0 v0810-3-bot-noitems v0810-4-working v0810-4b-working-last v0810-5-session v0810-5b-session-long v0810-5c-session-long-end v0810-5d-session-plain v0810-6-set v0810-7-reader v0810-8-group v0810-9-toast v0810-9b-banner; do
   "$root/scripts/sim.sh" "http://127.0.0.1:$VP/?fixture=$f&lang=ko" >/dev/null
   shot "$f" 4
 done

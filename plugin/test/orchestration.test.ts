@@ -3,16 +3,16 @@
 // 세션 끄기·닫기 with a second tap, 전체 보기). Model / effort picker from Level 1.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buttons, homeItems, relatedSession, render, sessionsLabel, type Ui } from '../src/screens.ts'
+import { buttons, homeItems, relatedSession, render, sessionsLabel, gridScreen, type Ui } from '../src/screens.ts'
 import { orchScreens } from '../src/fixtures.ts'
 
 const s = orchScreens
-const head = (u: Ui) => render(u).boxes[0].text
+const head = (u: Ui) => render(u).boxes[0].text.split('\n')[0]
 const foot = (u: Ui) => render(u).boxes[1].text
 const cards = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('card')).map((b) => b.text)
 // 0.8.2: the right column only (the numbered work items are drawn on the left).
 const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
-const left = (u: Ui) => render(u).boxes.find((b) => b.name === 'left')?.text ?? ''
+const left = (u: Ui) => (render(u).boxes.find((b) => b.name === 'left')?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (gridScreen(u) ? '' : m))
 
 test('level 1 (0.7.3 bot screen): Glass\'s latest reply, 직접 말하기 / 작업 현황 정리 / 전체 보기 / 봇 끄기, then the rest', () => {
   const u = s['lv1-bot']
@@ -94,12 +94,12 @@ test('0.8.5 session model: "모델·노력" on a session that can change, the bo
   const sm = s['lv3-session-model']
   assert.deepEqual(labels(sm), ['글보기', '직접 지시', 'Glass에게 묻기', '설정'])
   assert.deepEqual(labels({ ...sm, screen: 'botset' }), ['모델·노력', '세션 닫기', '돌아가기'], '0.8.7: 설정 holds the session 모델·노력, then the dangerous one')
-  assert.match(head(sm), /지난 세션 · Sonnet 5\.5$/)
+  assert.match(render(sm).boxes.slice(0, 2).map((b) => b.text).join("\n"), /지난 세션[^]*Sonnet 5\.5/)
   assert.ok(!labels({ ...s['lv3-past'], screen: 'botset' }).includes('모델·노력'), 'hidden where it cannot change (a Codex terminal, a closed one)')
   assert.ok(!head(s['lv3-past']).includes('·'), 'no model shown before it is known')
   const m = s['lv3-model']
   assert.deepEqual(labels(m), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5', '노력 high'], 'same list as the bot\'s, current one marked')
-  assert.match(head(m), /^◁ README 정리  모델·노력 +Sonnet 5\.5 · high$/)
+  assert.match(head(m), /^◁ README 정리  모델·노력/)
   assert.match(left(m), /대화는 그대로/)
   assert.deepEqual(labels(s['lv3-effort']), ['low', 'medium', 'high (지금)', 'xhigh', 'max', '모델 고르기'])
   assert.match(left(s['lv3-model-busy']), /지금은 바꿀 수 없어요/)
