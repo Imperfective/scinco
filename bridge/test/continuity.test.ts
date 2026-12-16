@@ -58,7 +58,7 @@ test('redact + scan: secrets are rewritten, leftovers are found, normal text pas
     `token ${gh}`, 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345',
     'CLOUDFLARE_API_TOKEN=' + 'cfut_' + 'abcdefghijklmnopqrstuvwxyz', 'open https://x.dev/pair?tok' + 'en=abcdef1234567890',
     'key sk-' + 'ant-api03-abcdefghijklmnopqrstuvwxyz', 'AWS AK' + 'IAABCDEFGHIJKLMNOP', 'scinco://pair?c=1&t=zzz',
-    '연결 코드 123456 을 입력', '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----',
+    '연결 코드 123456 을 입력', '-----BEGIN OPENSSH PRIVATE ' + 'KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----',
     `sha ${'a'.repeat(64)}`, `random ${RANDOM}`,
   ].join('\n')
   assert.ok(scan(text).length >= 8)
