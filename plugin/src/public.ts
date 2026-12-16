@@ -77,6 +77,46 @@ export function setupPublic(h: PublicHost): void {
   }
 }
 
+/** Trades a 6-digit code for this phone's own token on that PC. */
+export async function claim(addr: string, code: string): Promise<{ url: string; token: string; id: string }> {
+  const target = resolveAddress(addr, RELAY)
+  if (!target) throw new Error(tr('PC 주소를 확인하세요 (PC 화면에 나온 그대로)'))
+  const res = await fetch(`${target.url}/pair/claim`, { method: 'POST', headers: { 'content-type': 'application/json', ...CLIENT_HEADER }, body: JSON.stringify({ code }) })
+  const json = (await res.json().catch(() => ({}))) as { token?: string; bridge?: string; error?: string; code?: string }
+  if (!res.ok || !json.token) throw new Error(json.error ?? `HTTP ${res.status}`)
+  if (target.id && json.bridge && json.bridge !== target.id) throw new Error('bridge id mismatch')
+  return { url: target.url, token: json.token, id: json.bridge ?? '' }
+}
+
+/** "PC 추가": one more PC with its own bridge (docs/design/multi-pc.md, B). */
+export function wireAddPc(add: (pc: { url: string; token: string; id: string; addr: string }) => Promise<string>): void {
+  $('addpc').hidden = false
+  $('pc-go').onclick = async () => {
+    const msg = $('pc-msg')
+    const addr = $<HTMLInputElement>('pc-addr').value.trim()
+    const code = $<HTMLInputElement>('pc-code').value.replace(/\D/g, '')
+    if (!addr) return void (msg.textContent = tr('PC 주소를 확인하세요 (PC 화면에 나온 그대로)'))
+    if (code.length !== 6) return void (msg.textContent = tr('6자리 코드를 넣으세요'))
+    try {
+      const got = await claim(addr, code)
+      // The id is what the saved token is bound to: a PC that gives none cannot be told from another.
+      if (!got.id) throw new Error(tr('그 PC 의 Scinco 를 최신으로 올린 뒤 다시 추가하세요'))
+      $<HTMLInputElement>('pc-addr').value = ''
+      $<HTMLInputElement>('pc-code').value = ''
+      msg.textContent = await add({ ...got, addr })
+    } catch (err) {
+      msg.textContent = tr('PC 추가 실패: {0}', why(err))
+    }
+  }
+  // Simulator tests only, like setup_addr.
+  const q = new URLSearchParams(location.search)
+  if (q.get('add_addr') && q.get('add_code')) {
+    $<HTMLInputElement>('pc-addr').value = q.get('add_addr')!
+    $<HTMLInputElement>('pc-code').value = q.get('add_code')!
+    setTimeout(() => $('pc-go').click(), 4000)
+  }
+}
+
 async function pair(): Promise<void> {
   const msg = $('setup-msg')
   const addr = $<HTMLInputElement>('setup-addr').value
@@ -93,16 +133,13 @@ async function pair(): Promise<void> {
   }
   if (code.length !== 6) return void (msg.textContent = tr('6자리 코드를 넣으세요'))
   try {
-    const res = await fetch(`${target.url}/pair/claim`, { method: 'POST', headers: { 'content-type': 'application/json', ...CLIENT_HEADER }, body: JSON.stringify({ code }) })
-    const json = (await res.json().catch(() => ({}))) as { token?: string; bridge?: string; error?: string; code?: string }
-    if (!res.ok || !json.token) throw new Error(json.error ?? `HTTP ${res.status}`)
-    if (target.id && json.bridge && json.bridge !== target.id) throw new Error('bridge id mismatch')
-    await host.save('bridge_id', json.bridge ?? '')
+    const got = await claim(addr, code)
+    await host.save('bridge_id', got.id)
     await host.save('bridge_addr', addr.trim())
     $<HTMLInputElement>('setup-code').value = ''
     msg.textContent = tr('연결됐어요. 이 기기만의 토큰을 저장했습니다.')
     showSetup(false)
-    await host.use(target.url, json.token)
+    await host.use(got.url, got.token)
   } catch (err) {
     msg.textContent = tr('연결 코드 실패: {0}', why(err))
   }

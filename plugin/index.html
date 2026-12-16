@@ -99,6 +99,19 @@
       <div id="setup-msg"></div>
     </section>
     <div id="nav"></div>
+    <section id="lv-pcs" hidden>
+      <div id="pclist"></div>
+      <div id="addpc" hidden>
+        <label for="pc-addr">+ PC 추가 (그 PC 에도 Scinco 를 설치한 경우)</label>
+        <input id="pc-addr" autocomplete="off" autocapitalize="off" placeholder="PC 주소 (PC 화면에 나온 그대로)" />
+        <div class="row">
+          <input id="pc-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
+          <button id="pc-go">추가</button>
+        </div>
+        <div id="pc-msg"></div>
+        <small>그 PC 에서 scinco pair 를 실행하면 주소와 코드가 나와요.</small>
+      </div>
+    </section>
     <section id="lv-bots" hidden>
       <div id="botdel" hidden></div>
       <div id="blist"></div>

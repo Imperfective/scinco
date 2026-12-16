@@ -12,9 +12,10 @@ import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
-import { checkBridge, setupPublic, showSetup, wakeAudio } from './public.ts'
+import { checkBridge, setupPublic, showSetup, wakeAudio, wireAddPc } from './public.ts'
+import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
-import { historyBot, historyPages } from './screens'
+import { PC_ICON, currentPc, historyBot, historyPages, pcCardLine, pcCardState, remoteBlocked, severalPcs, takesDirect } from './screens'
 
 const PUBLIC = EDITION === 'public'
 
@@ -134,11 +135,12 @@ function phoneAsk(): void {
 }
 
 // ── Phone page: the same levels (bots → a bot → its sessions → one session) ───────────────────
-type PhoneLevel = 'bots' | 'bot' | 'sessions' | 'session'
+type PhoneLevel = 'pcs' | 'bots' | 'bot' | 'sessions' | 'session'
 let phoneLevel: PhoneLevel = 'bot'
 let phoneBotOffArmed: string | null = null
 let phoneNewArmed = false
 let phoneSession: string | null = null
+let phonePcArmed: string | null = null
 /** 0.8.5: the session whose model pickers are open on the phone. */
 let phoneSessSettings: string | null = null
 let phoneKey = ''
@@ -171,6 +173,7 @@ function phoneGo(level: PhoneLevel, session: string | null = null): void {
   phoneCloseAllArmed = false
   phoneBotOffArmed = null
   phoneNewArmed = false
+  phonePcArmed = null
   phoneStatus = undefined
   phoneOffAsk = false
   $('homemsg').textContent = ''
@@ -186,10 +189,11 @@ function phoneHome(): void {
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
     phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
-    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk])
+    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk,
+    ui.pc, ui.pcs?.map((p) => [p.key, p.state, p.live, p.asks, p.bots.length, p.note]), phonePcArmed, links.length])
   if (key === phoneKey) return
   phoneKey = key
-  for (const lv of ['bots', 'bot', 'sessions', 'session'] as const) $(`lv-${lv}`).hidden = !ui.connected || lv !== phoneLevel
+  for (const lv of ['pcs', 'bots', 'bot', 'sessions', 'session'] as const) $(`lv-${lv}`).hidden = !ui.connected || lv !== phoneLevel
   const nav = $('nav')
   nav.replaceChildren()
   if (!ui.connected) return
@@ -202,7 +206,10 @@ function phoneHome(): void {
   }
   const bot = botName(ui)
   const nBots = ui.bots.filter((b) => !b.group).length
-  if (!singleBot) crumb(tr('봇 {0}', nBots), phoneLevel === 'bots' ? undefined : () => toBots())
+  if (severalPcs(ui) || PUBLIC) crumb(`PC ${Math.max(1, ui.pcs?.length ?? 1)}`, phoneLevel === 'pcs' ? undefined : () => toPcs())
+  if (phoneLevel === 'pcs') return phonePcs()
+  if (severalPcs(ui)) crumb(currentPc(ui)?.name ?? 'PC', phoneLevel === 'bots' ? undefined : () => toBots())
+  else if (!singleBot) crumb(tr('봇 {0}', nBots), phoneLevel === 'bots' ? undefined : () => toBots())
   // A group (0.7.2): bots › Even2 (Mac) › <session>; its name stands for its session list.
   if (phoneLevel !== 'bots') crumb(bot, phoneLevel === 'bot' ? undefined : () => phoneGo('bot'))
   if (phoneLevel !== 'bot' && phoneLevel !== 'bots') crumb(sessionsLabel(ui), phoneLevel === 'sessions' ? undefined : () => phoneGo('sessions'))
@@ -217,6 +224,8 @@ function phoneHome(): void {
   if (phoneLevel === 'bots') {
     const list = $('blist')
     list.replaceChildren()
+    const pc = currentPc(ui)
+    if (pc && pc.state !== 'on') list.appendChild(el('div', 'empty', pc.note ?? pcCardState(pc)))
     const BI = { answer: '●', working: '●', idle: '○' } as const
     const BL = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
     for (const b of ui.bots) {
@@ -227,7 +236,7 @@ function phoneHome(): void {
       c.onclick = () => void switchBot(b.id)
       list.appendChild(c)
       // Groups (0.7.2) cannot be turned off or deleted: they are not bots.
-      if (!b.default && !b.group) {
+      if (!b.default && !b.group && !b.remote) {
         const off = el('button', 'kill small', phoneBotOffArmed === b.id ? tr('한 번 더 눌러 {0} 끄기', b.name) : tr('봇 끄기'))
         off.onclick = async () => {
           if (phoneBotOffArmed !== b.id) {
@@ -252,7 +261,7 @@ function phoneHome(): void {
       }
     }
     phoneBotDelete()
-    $('newbot').hidden = ui.canCreate === false
+    $('newbot').hidden = ui.canCreate === false || !ownPc(pc)
     $<HTMLButtonElement>('botmake').textContent = phoneNewArmed ? tr('한 번 더 눌러 만들기') : tr('+ 새 봇 만들기')
     return
   }
@@ -276,7 +285,7 @@ function phoneHome(): void {
     // 0.7.3: the bot's own four buttons, in the glasses' order.
     const talk = el('button', '', tr('직접 말하기'))
     talk.onclick = () => {
-      const blocked = groupBlocked(ui)
+      const blocked = groupBlocked(ui) ?? remoteBlocked(ui)
       if (blocked) return void ($('homemsg').textContent = blocked)
       $('prompt').scrollIntoView({ block: 'center' })
       $<HTMLTextAreaElement>('prompt').focus()
@@ -299,7 +308,8 @@ function phoneHome(): void {
       phoneOffAsk = true
       phoneHome()
     }
-    acts.append(talk, sum, go, off)
+    acts.append(talk, sum, go)
+    if (!ui.bot.remote && ownPc(currentPc(ui))) acts.append(off)
     if (phoneStatus !== undefined) {
       const box = el('div', 'status')
       box.append(el('b', '', tr('{0} 작업 현황', bot)), el('div', '', phoneStatus ? phoneStatus.join('\n') : tr('정리하는 중…')))
@@ -334,6 +344,7 @@ function phoneHome(): void {
       b.onclick = () => phoneGo('session', rel.id)
       acts.appendChild(b)
     }
+    if (ui.bot.remote) return void ($('settingsbox').hidden = true)
     const st = el('button', 'alt', tr('모델·노력{0}', ui.settings ? ` · ${settingsText(ui.settings)}` : ''))
     st.onclick = async () => {
       phoneSettingsOpen = !phoneSettingsOpen
@@ -408,12 +419,51 @@ function phoneHome(): void {
     })
   }
   $('stext').textContent = s.text || s.summary || tr('(아직 내용이 없어요)')
-  $('sdirect').hidden = !s.dispatchId
+  $('sdirect').hidden = !takesDirect(s)
   const live = s.state !== 'done'
   const kill = $<HTMLButtonElement>('skill')
   kill.hidden = live && !s.canStop
   const word = live ? tr('끄기') : tr('닫기')
   kill.textContent = phoneKillArmed === s.id ? tr('한 번 더 눌러 {0}', word) : tr('세션 {0}', word)
+}
+
+/** The phone's PC list: tap opens that PC's bots; one that is off can be taken from the list. */
+function phonePcs(): void {
+  const list = $('pclist')
+  list.replaceChildren()
+  for (const p of ui.pcs ?? []) {
+    const c = el('button', p.key === ui.pc ? 'card here' : 'card')
+    const t = el('div', 't')
+    t.append(el('b', '', `${PC_ICON[p.state]} ${p.name}`), el('small', '', pcCardState(p)))
+    c.append(t, el('div', 's', pcCardLine(p)))
+    if (p.note && p.bots.length) c.append(el('div', 's', p.note))
+    c.onclick = () => void openPc(p.key)
+    list.appendChild(c)
+    const extra = p.kind === 'direct' ? links.slice(1).find((l) => l.id === p.link) : undefined
+    const forget = p.state === 'off' && !ownPc(p) && p.up
+    if (!extra && !forget) continue
+    const what = extra ? tr('이 폰에서 PC 빼기') : tr('목록에서 지우기')
+    const b = el('button', 'kill small', phonePcArmed === p.key ? tr('한 번 더: {0}', what) : what)
+    b.onclick = async () => {
+      if (phonePcArmed !== p.key) {
+        phonePcArmed = p.key
+        phoneKey = ''
+        return phoneHome()
+      }
+      phonePcArmed = null
+      b.disabled = true
+      try {
+        if (extra) await removeLink(extra)
+        else await linkClient(p.link).forgetPc(p.id)
+        $('homemsg').textContent = tr('{0} 을(를) 목록에서 뺐어요', p.name)
+      } catch (err) {
+        $('homemsg').textContent = errText(err)
+      }
+      phoneKey = ''
+      await refreshPcs(true)
+    }
+    list.appendChild(b)
+  }
 }
 
 /** "봇 삭제" on the phone: the warning (취소 focused), 삭제, then one more tap. Anything else cancels. */
@@ -630,12 +680,13 @@ let singleBot = false
 let noEditors = false
 
 async function refreshBots(): Promise<void> {
-  if (singleBot) return
+  if (singleBot || !ownPc(currentPc(ui)) || currentPc(ui)?.up === false) return // another PC's bots come with the PC list
+  const at = ui.pc
   const r = await client.bots().catch((err) => {
     if (/404|no route/.test(String(err))) singleBot = true
     return null
   })
-  if (!r) return
+  if (!r || at !== ui.pc) return
   void deviceState(r.device)
   ui.bots = r.bots.length ? r.bots : [GLASS]
   ui.canCreate = r.canCreate
@@ -662,9 +713,259 @@ async function refreshBots(): Promise<void> {
   draw()
 }
 
+// ── PCs (0.8.7, docs/design/multi-pc.md) ──────────────────────────────────────────────────────
+// `client` talks to the active link (the bridge of the PC that is open). links[0] is the bridge this
+// phone was paired with first, kept under the old keys; the others are under `bridge_links`.
+let links: PcLink[] = []
+let active = 'main'
+const reports = new Map<string, LinkReport>()
+const others = new Map<string, BridgeClient>()
+/** Bridges without GET /pcs (before 0.8.7). */
+const oldLinks = new Set<string>()
+let pcsAt = 0
+let pcsBusy = false
+let pcsSaved = ''
+
+const activeLink = (): PcLink | undefined => links.find((l) => l.id === active)
+const hereKey = (link = active) => `${link}:here`
+
+async function loadLinks(): Promise<void> {
+  links = [{ id: 'main', name: '', ...client.settings }, ...(PUBLIC ? parseLinks(await load('bridge_links')) : [])]
+  try {
+    for (const r of JSON.parse((await load('pcs_last')) || '[]') as LinkReport[]) {
+      if (links.some((l) => l.id === r.link) && Array.isArray(r.cards)) reports.set(r.link, { ...r, up: false })
+    }
+  } catch {
+    // no last known PCs
+  }
+}
+
+/** Keeps the active link's url and token (a new token, a new address) where it belongs. */
+async function saveActive(): Promise<void> {
+  const l = activeLink()
+  if (l) Object.assign(l, client.settings)
+  if (active === 'main') {
+    await save('bridge_url', client.settings.url)
+    await save('bridge_token', client.settings.token)
+  } else await saveLinks()
+}
+
+const saveLinks = () => save('bridge_links', JSON.stringify(links.slice(1)))
+
+/** A client for a link that is not the open one; its token goes only to its own url. */
+function linkClient(id: string): BridgeClient {
+  if (id === active) return client
+  const l = links.find((x) => x.id === id)!
+  let c = others.get(id)
+  if (!c) others.set(id, (c = new BridgeClient({ url: l.url, token: l.token })))
+  c.settings = { url: l.url, token: l.token }
+  c.onUnauthorized = () => {
+    diag('link-unauthorized', { link: id })
+    l.token = ''
+    void (id === 'main' ? save('bridge_token', '') : saveLinks())
+  }
+  return c
+}
+
+const linkId = async (l: PcLink) => (l.id === 'main' ? (await load('bridge_id')) : l.id)
+const within = <T>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error('timeout')), ms))])
+
+/** Asks one bridge for its PCs. Not the open one: first checks it is still the PC that was paired. */
+async function askLink(l: PcLink): Promise<void> {
+  const was = reports.get(l.id)
+  const down = () => void (was && reports.set(l.id, { ...was, up: false }))
+  if (!l.token) return down()
+  try {
+    if (PUBLIC && l.id !== active) {
+      const bad = await within(checkBridge(l.url, await linkId(l)), 8000)
+      if (bad) return down()
+    }
+    const c = linkClient(l.id)
+    let cards
+    if (!oldLinks.has(l.id)) {
+      cards = await within(c.pcs(), 12_000).then((r) => r.pcs, (err) => {
+        if (!/404|no route/.test(String(err))) throw err
+        oldLinks.add(l.id)
+      })
+    }
+    if (!cards) {
+      const { bots, last } = await within(c.bots(), 12_000)
+      cards = [{ id: 'here', name: l.name || new URL(l.url).hostname, kind: 'here' as const, state: 'on' as const, bots, lastBot: last, live: bots.reduce((n, b) => n + b.live, 0), asks: bots.reduce((n, b) => n + (b.asks ?? 0), 0) }]
+    }
+    reports.set(l.id, { link: l.id, up: true, at: Date.now(), cards })
+    l.name = cards[0]?.name ?? l.name
+  } catch (err) {
+    diag('pcs-error', { link: l.id, err: errText(err) })
+    down()
+  }
+}
+
+function mergeNow(): MergedPc[] {
+  return mergePcs(links.flatMap((l) => reports.get(l.id) ?? []))
+}
+
+/** Every 15 s (5 s while the PC list or another PC is open). */
+async function refreshPcs(force = false): Promise<void> {
+  const often = ui.screen === 'pcs' || !ownPc(currentPc(ui))
+  if (pcsBusy || (!force && Date.now() - pcsAt < (often ? 4000 : 14_000))) return
+  pcsBusy = true
+  pcsAt = Date.now()
+  try {
+    await Promise.all(links.map(askLink))
+    const prev = ui.pcs
+    const focused = prev?.[ui.pcFocus ?? 0]?.key
+    const open = currentPc(ui)
+    ui.pcs = mergeNow()
+    // The PC that is open may have moved to its other link: the same name is the same PC.
+    if (!currentPc(ui) && open && !ownPc(open)) {
+      const same = ui.pcs.find((p) => pcKey(p.name) === pcKey(open.name) && p.link === active)
+      if (same) ui.pc = same.key
+    }
+    ui.pcFocus = Math.max(0, ui.pcs.findIndex((p) => p.key === focused))
+    const pc = currentPc(ui)
+    if (pc && !ownPc(pc)) setBots(pc.bots)
+    if (ui.screen !== 'pcs' && ui.screen !== 'bots') {
+      for (const n of pcNews(prev, ui.pcs)) {
+        // This PC's own bots are announced by refreshBots; the open bot needs no banner.
+        if (n.pc.key === ui.pc && (ownPc(n.pc) || n.bot.id === ui.bot.id)) continue
+        showBanner({ id: n.bot.id, name: n.bot.name, bot: n.bot.id, pc: n.pc.key, botName: `${n.bot.name} · ${n.pc.name}`, kind: n.kind })
+      }
+    }
+    // Last known state for the next start without the bridge (tokens are not in it).
+    const keep = JSON.stringify([...reports.values()].map((r) => ({ ...r, cards: r.cards.map((c) => ({ ...c, bots: c.bots.map((b) => ({ ...b, last: b.last?.slice(0, 80) ?? '' })) })) })))
+    if (keep.replace(/"at":\d+/g, '') !== pcsSaved && keep.length < 60_000) {
+      pcsSaved = keep.replace(/"at":\d+/g, '')
+      await save('pcs_last', keep)
+    }
+  } finally {
+    pcsBusy = false
+  }
+  draw()
+}
+
+/** Replaces the listed bots and keeps the cursor on the same one. */
+function setBots(bots: BotCard[]): void {
+  const focused = botItems(ui)[ui.botFocus]?.id
+  ui.bots = bots
+  ui.botFocus = Math.max(0, botItems(ui).findIndex((b) => b.id === focused))
+}
+
+/** The PC list: the root when there is more than one PC. */
+function toPcs(): void {
+  ui.screen = 'pcs'
+  ui.armed = false
+  ui.banner = undefined
+  ui.pcFocus = Math.max(0, (ui.pcs ?? []).findIndex((p) => p.key === ui.pc))
+  phoneGo('pcs')
+  draw()
+  void refreshPcs(true)
+}
+
+/** Makes another paired bridge the one `client` talks to; false when it does not answer. */
+async function useLink(id: string): Promise<boolean> {
+  if (id === active) return true
+  const l = links.find((x) => x.id === id)
+  if (!l?.token) return false
+  if (PUBLIC && (await within(checkBridge(l.url, await linkId(l)), 8000).catch(() => 'down'))) return false
+  follower?.abort()
+  following = null
+  testTurn = null
+  turnPrompt = undefined
+  active = id
+  client.settings = { url: l.url, token: l.token }
+  client.bot = ''
+  singleBot = false
+  noEditors = false
+  upgrading = false
+  botSeen = null
+  Object.assign(ui, { reply: '', done: undefined, approval: undefined, active: false, lastTool: undefined, prompt: undefined, settings: undefined, sessionSettings: undefined, editors: undefined, armed: false, pc: hereKey(), host: l.url })
+  diag('link', { link: id })
+  return true
+}
+
+/** Opens a PC: its bots, the cursor on the one used there last (the owner picks; nothing is fixed). */
+async function openPc(key: string): Promise<boolean> {
+  const pc = ui.pcs?.find((p) => p.key === key)
+  if (!pc) return false
+  if (pc.up && pc.link !== active) {
+    toast(tr('{0} 에 연결 중…', pc.name), 10_000)
+    if (!(await useLink(pc.link))) {
+      toast(tr('{0} 에 연결할 수 없어요', pc.name))
+      void refreshPcs(true)
+      return false
+    }
+    ui.screen = 'bots'
+    await connect()
+    if (!ui.connected) return false
+    ui.toast = undefined
+  }
+  ui.pc = key
+  if (!ownPc(pc) || !pc.up) ui.bots = pc.bots
+  diag('pc', { kind: pc.kind, state: pc.state, bots: pc.bots.length })
+  toBots(pc.lastBot ?? ui.bot.id)
+  return true
+}
+
+/** "PC 추가": one more bridge, or a new token / address for one that is there. */
+async function addLink(pc: { url: string; token: string; id: string; addr: string }): Promise<string> {
+  if (pc.id === (await load('bridge_id'))) return tr('이미 연결된 PC 예요')
+  const was = links.find((l) => l.id === pc.id)
+  if (was) Object.assign(was, pc)
+  else links.push({ name: '', ...pc })
+  await saveLinks()
+  if (active === pc.id) client.settings = { url: pc.url, token: pc.token }
+  await askLink(links.find((l) => l.id === pc.id)!)
+  await refreshPcs(true)
+  ui.pcs = mergeNow()
+  phoneKey = ''
+  draw()
+  return tr('{0} 을(를) 추가했어요', links.find((l) => l.id === pc.id)?.name || 'PC')
+}
+
+/** Takes a directly registered PC off this phone, and this phone off that PC when it answers. */
+async function removeLink(l: PcLink): Promise<void> {
+  if (l.token) {
+    const c = linkClient(l.id)
+    const bad = PUBLIC ? await within(checkBridge(l.url, l.id), 5000).catch(() => 'down') : null
+    if (!bad) await within(c.devices().then((r) => c.revokeDevice(r.self)), 8000).catch(() => {})
+  }
+  const here = active === l.id
+  links = links.filter((x) => x.id !== l.id)
+  reports.delete(l.id)
+  others.delete(l.id)
+  await saveLinks()
+  if (here) {
+    active = ''
+    if (await useLink('main')) await connect()
+    else {
+      active = 'main'
+      client.settings = { url: links[0].url, token: links[0].token }
+      await connect()
+    }
+    toPcs()
+  }
+}
+
+/** The open bridge is gone: another paired PC that answers takes over. */
+async function tryOtherLink(): Promise<boolean> {
+  for (const l of links) {
+    if (l.id === active || !l.token) continue
+    if (await useLink(l.id)) {
+      if (!(await client.health().then(() => true, () => false))) continue
+      diag('link-fallback', { link: l.id })
+      return true
+    }
+  }
+  return false
+}
+
 /** Opens a bot's conversation (Level 1): its turns, sessions and settings replace the last bot's. */
-async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: string } } = {}): Promise<void> {
+async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: string } } = {}, pcKeyOf = ui.pc): Promise<void> {
+  if (pcKeyOf !== ui.pc && !(await openPc(pcKeyOf!))) return
   const card = ui.bots.find((b) => b.id === id)
+  // Its bridge does not answer: there is nothing to open, only the saved history.
+  const pc = currentPc(ui)
+  if (pc && !pc.up) return toast(tr('{0} 은(는) 꺼져 있어요. 기록에서 지난 대화를 볼 수 있어요', pc.name), 5000)
   const changed = id !== ui.bot.id
   if (changed) {
     follower?.abort()
@@ -672,7 +973,7 @@ async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: 
     testTurn = null
     turnPrompt = undefined
     Object.assign(ui, { reply: '', done: undefined, approval: undefined, active: false, lastTool: undefined, prompt: undefined, settings: undefined, armed: false })
-    ui.bot = { id, name: card?.name ?? id, default: card?.default, group: card?.group }
+    ui.bot = { id, name: card?.name ?? id, default: card?.default, group: card?.group, remote: card?.remote }
     client.bot = id
     ui.sessions = card?.group ? [] : [mainStub()]
     ui.listFocus = 0
@@ -709,7 +1010,7 @@ async function loadSettings(): Promise<void> {
 
 /** The bot list (root). The cursor lands on the bot that is open (or `focusId`). */
 function toBots(focusId?: string): void {
-  if (singleBot) return void exitApp()
+  if (singleBot && !severalPcs(ui)) return void exitApp()
   ui.screen = 'bots'
   ui.armed = false
   ui.banner = undefined
@@ -718,6 +1019,7 @@ function toBots(focusId?: string): void {
   phoneGo('bots')
   draw()
   void refreshBots()
+  if (severalPcs(ui)) void refreshPcs()
 }
 
 /** "+ 새 봇" after the purpose was heard: the bridge makes it, and the app opens it. */
@@ -797,10 +1099,22 @@ async function revokeDevice(d: DeviceInfo): Promise<void> {
 /** The bridge refused our token: it was cut off (or is wrong). Forget it and ask for a code. */
 async function unauthorized(): Promise<void> {
   if (!client.settings.token) return
-  diag('unauthorized', {})
+  diag('unauthorized', { link: active })
   client.settings = { ...client.settings, token: '' }
+  if (active !== 'main') {
+    // A directly registered PC cut this phone off: back to the first one; add it again with a code.
+    const name = activeLink()?.name || 'PC'
+    await saveActive()
+    if (!(await useLink('main'))) {
+      active = 'main'
+      client.settings = { url: links[0].url, token: links[0].token }
+      ui.pc = hereKey()
+    }
+    await connect()
+    return toast(tr('{0} 이(가) 이 폰의 연결을 끊었어요. 새 코드로 다시 추가하세요', name), 6000)
+  }
   $<HTMLInputElement>('token').value = ''
-  await save('bridge_token', '')
+  await saveActive()
   follower?.abort()
   following = null
   $<HTMLDetailsElement>('settings').open = !PUBLIC
@@ -822,7 +1136,7 @@ async function deviceState(d?: DeviceState): Promise<void> {
       const r = await client.upgrade()
       client.settings = { ...client.settings, token: r.token }
       $<HTMLInputElement>('token').value = r.token
-      await save('bridge_token', r.token)
+      await saveActive()
       diag('device-upgrade', { id: r.id })
     } catch (err) {
       diag('device-upgrade-error', { err: errText(err) })
@@ -1317,12 +1631,21 @@ async function answer(option: string | undefined, choice: 'once' | 'deny'): Prom
  * `about`. All of these land on Level 1 to show Glass's reply. `direct` ("직접 지시"): straight to
  * the worker, and the owner stays on its Level 3.
  */
+/** The listed PC a `pc-…` reference (a PC or one of its bots) belongs to. */
+function pcOf(ref: string): string | undefined {
+  const key = `${active}:${ref.split('.')[0]}`
+  return ui.pcs?.some((p) => p.key === key) ? key : undefined
+}
+
 async function sendText(text: string, about?: Session, intent: Intent = 'glass'): Promise<void> {
   const worker = about && !about.main && !about.test ? about : undefined
   if (isGroup(ui) && intent !== 'direct') {
     // 0.7.4: to the bot behind the group (a question in its own chat elsewhere); its reply is not shown here.
     try {
-      await client.turn(text)
+      const r = await client.turn(text)
+      // The answer comes in that bot's own conversation, on its PC: open it there.
+      const at = r.open && r.turnId ? pcOf(r.open) : undefined
+      if (at) return switchBot(r.open!, { follow: { turnId: r.turnId, prompt: text } }, at)
       toast(tr('{0} 에게 보냈어요. 답은 그 봇 쪽에서 와요', botName(ui)), 5000)
     } catch (err) {
       toast(errText(err), 6000)
@@ -1476,17 +1799,25 @@ async function startSpeak(want?: Intent): Promise<void> {
   const row = back === 'list' && !again ? homeItems(ui)[ui.listFocus] : undefined
   let about = again ? voice?.about : row && !row.kind ? row : back === 'list' ? undefined : ui.session
   const worker = about && !about.main && !about.test
-  let intent: Intent = want ?? (again ? (voice?.intent ?? 'glass') : row?.kind === 'new' ? 'new' : worker ? (about!.dispatchId ? 'direct' : 'tell') : 'glass')
+  let intent: Intent = want ?? (again ? (voice?.intent ?? 'glass') : row?.kind === 'new' ? 'new' : worker ? (takesDirect(about) ? 'direct' : 'tell') : 'glass')
   if ((intent === 'tell' || intent === 'direct') && !worker) intent = 'glass'
-  if (intent === 'direct' && !about?.dispatchId) intent = 'tell'
+  if (intent === 'direct' && !takesDirect(about)) intent = 'tell'
   // A group: a direct instruction to one of its sessions, or (0.7.4) words to its bot when it can be
   // reached from here; otherwise the one-line reason.
   if (isGroup(ui) && intent !== 'direct') {
-    if (about && !about.main && !about.dispatchId) return toast(tr('이 세션에는 직접 보낼 수 없어요'))
+    if (about && !about.main && !takesDirect(about)) return toast(tr('이 세션에는 직접 보낼 수 없어요'))
     const blocked = groupBlocked(ui)
-    if (blocked) return toast(blocked, 6000)
+    if (blocked) {
+      // Its PC has bots to choose from, or says what to turn on there.
+      const ref = ui.bots.find((b) => b.id === ui.bot.id)?.reach?.open
+      const at = ref ? pcOf(ref) : undefined
+      if (at) await openPc(at)
+      return toast(blocked, 6000)
+    }
     intent = 'glass'
   }
+  const off = remoteBlocked(ui)
+  if (off) return toast(off, 6000)
   if (intent === 'glass' || intent === 'new') about = mainSession()
   ui.fresh = false
   ui.intent = intent
@@ -1899,8 +2230,26 @@ async function onGesture(g: Gesture): Promise<void> {
     }
   }
   if (g === 'long' && ui.screen === 'botdel') return cancelDelete()
+  if (g === 'long' && ui.screen === 'pcs') return onGesture('tap')
+  // On another PC's bot list a long press talks to the bot under the cursor (new bots are made there).
+  if (g === 'long' && ui.screen === 'bots' && !ownPc(currentPc(ui))) {
+    const row = ui.bots[ui.botFocus]
+    if (!row) return
+    await switchBot(row.id)
+    return ui.screen === 'bots' ? undefined : startSpeak()
+  }
   if (g === 'long') return ui.screen === 'speak' ? finishSpeak() : startSpeak()
   switch (ui.screen) {
+    case 'pcs': {
+      // The root with several PCs. Tap opens a PC (its bots); double tap leaves.
+      const rows = ui.pcs ?? []
+      const at = Math.min(ui.pcFocus ?? 0, Math.max(0, rows.length - 1))
+      if (g === 'up') ui.pcFocus = Math.max(0, at - 1)
+      if (g === 'down') ui.pcFocus = Math.max(0, Math.min(rows.length - 1, at + 1))
+      if (g === 'tap' && rows[at]) return void openPc(rows[at].key)
+      if (g === 'double') return exitApp()
+      return draw()
+    }
     case 'bots': {
       // The root: every bot. Tap opens one (its Level 1), "+ 새 봇" asks for a name; double tap leaves.
       const rows = botItems(ui)
@@ -1912,7 +2261,7 @@ async function onGesture(g: Gesture): Promise<void> {
       if (g === 'tap' && row?.kind === 'editors') return openEditor()
       if (g === 'tap' && row?.kind === 'history') return act('hist:open')
       if (g === 'tap' && row) return switchBot(row.id)
-      if (g === 'double') return exitApp()
+      if (g === 'double') return severalPcs(ui) ? toPcs() : exitApp()
       return draw()
     }
     case 'list': {
@@ -2020,7 +2369,7 @@ async function onGesture(g: Gesture): Promise<void> {
         // Level 1: double tap goes up to the bot list, or to what the banner points at (another
         // bot that asks / sent a notice, or a session of this bot that asks).
         if (!onMain() && ui.session) return open(ui.session)
-        if (ui.banner?.bot) return switchBot(ui.banner.bot)
+        if (ui.banner?.bot) return switchBot(ui.banner.bot, {}, ui.banner.pc ?? ui.pc)
         if (ui.banner) return toList()
         return toBots()
       }
@@ -2075,7 +2424,7 @@ function scheduleRetry(): void {
 async function connect(): Promise<void> {
   clearInterval(countdown)
   ui.host = client.settings.url
-  if (!client.settings.token) {
+  if (!client.settings.token && !(await tryOtherLink())) {
     if (PUBLIC) showSetup(true)
     else $<HTMLDetailsElement>('settings').open = true
     ui.error = undefined
@@ -2090,7 +2439,7 @@ async function connect(): Promise<void> {
   try {
     // Public: the token only goes to the PC this phone paired with (its bridge id).
     if (PUBLIC) {
-      const bad = await checkBridge(client.settings.url, await load('bridge_id'))
+      const bad = await checkBridge(client.settings.url, await linkId(activeLink()!))
       if (bad) {
         showSetup(true, bad)
         throw new Error(bad)
@@ -2113,17 +2462,26 @@ async function connect(): Promise<void> {
       ui.bots = list.bots.length ? list.bots : [GLASS]
       ui.canCreate = list.canCreate
       botSeen = new Map(ui.bots.map((b) => [b.id, { state: b.state, notice: b.notice?.turnId }]))
+      ui.pc ??= hereKey()
       const want = first ? list.last : ui.bot.id
-      const card = ui.bots.find((b) => b.id === want) ?? ui.bots[0]
-      ui.bot = { id: card.id, name: card.name, default: card.default, group: card.group }
-      client.bot = card.id
-      if (first) diag('bot', { bot: card.id, start: true })
+      if (!first && ui.bot.remote) {
+        // A bot on another PC stays open over a reconnect; its card comes with the PC list.
+        const pc = currentPc(ui)
+        if (pc) ui.bots = pc.bots
+      } else {
+        const card = ui.bots.find((b) => b.id === want) ?? ui.bots[0]
+        ui.bot = { id: card.id, name: card.name, default: card.default, group: card.group, remote: card.remote }
+        client.bot = card.id
+        ui.pc = hereKey()
+      }
+      if (first) diag('bot', { bot: ui.bot.id, start: true })
     }
     await syncMain()
     await refreshSessions()
     void loadSettings()
     void refreshMemory(true)
-    if (ui.screen === 'bots') draw()
+    void refreshPcs(true)
+    if (ui.screen === 'bots' || ui.screen === 'pcs') draw()
     else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
       ui.session = mainSession()
@@ -2132,6 +2490,13 @@ async function connect(): Promise<void> {
     if (retrying) toast(tr('다시 연결됐어요'))
   } catch (err) {
     ui.error = errText(err)
+    // A short drop is waited out; then another paired PC that answers takes over.
+    if ((!retrying || (ui.attempt ?? 0) >= 3) && (await tryOtherLink())) {
+      ui.link = undefined
+      await connect()
+      if (ui.connected) toast(tr('{0} 로 연결했어요', activeLink()?.name || 'PC'), 5000)
+      return
+    }
     if (retrying) return scheduleRetry()
     if (PUBLIC) showSetup(true)
     else $<HTMLDetailsElement>('settings').open = true
@@ -2147,8 +2512,7 @@ function wirePhoneUi(settings: Settings): void {
     const url = pickBridgeUrl({ param: params.get('bridge'), saved: $<HTMLInputElement>('url').value.trim() })
     $<HTMLInputElement>('url').value = url
     client.settings = { url, token: $<HTMLInputElement>('token').value.trim() }
-    await save('bridge_url', client.settings.url)
-    await save('bridge_token', client.settings.token)
+    await saveActive()
     await connect()
   }
   // iOS WebViews may not show the paste callout: read the clipboard on an explicit tap instead.
@@ -2174,8 +2538,7 @@ function wirePhoneUi(settings: Settings): void {
       $<HTMLInputElement>('url').value = url
       $<HTMLInputElement>('token').value = json.token
       $<HTMLInputElement>('pair-code').value = ''
-      await save('bridge_url', url)
-      await save('bridge_token', json.token)
+      await saveActive()
       $('pair-msg').textContent = tr('연결됐어요. 이 기기만의 토큰을 저장했습니다.')
       await connect()
     } catch (err) {
@@ -2336,20 +2699,26 @@ async function main(): Promise<void> {
   const settings = await resolveSettings()
   client = new BridgeClient(settings)
   client.poll = PUBLIC
+  await loadLinks()
+  ui.pcs = mergeNow()
   // Continuity: the saved history is readable before (and without) any connection.
   ui.memory = await loadMemory(load).catch(() => undefined)
   client.onUnauthorized = () => void unauthorized()
   wirePhoneUi(settings)
   if (PUBLIC) {
     translateDom()
+    wireAddPc(addLink)
     setupPublic({
       load, save,
       async use(url, token) {
         client.settings = { url, token }
         $<HTMLInputElement>('url').value = url
         $<HTMLInputElement>('token').value = token
-        await save('bridge_url', url)
-        await save('bridge_token', token)
+        // The setup card is about the PC paired first.
+        active = 'main'
+        ui.pc = hereKey()
+        client.bot = ''
+        await saveActive()
         await connect()
       },
       token: () => client.settings.token,
@@ -2420,6 +2789,7 @@ async function main(): Promise<void> {
     if (ui.connected && ui.screen !== 'speak' && ui.screen !== 'heard') {
       void refreshSessions()
       void refreshBots()
+      void refreshPcs()
     }
   }, 5000)
 }

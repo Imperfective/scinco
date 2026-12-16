@@ -2,6 +2,7 @@
 // header (EventSource cannot set headers); the stream resumes from the last seq on reconnect.
 
 import type { SummaryView } from './view'
+import type { PcCard } from './pcs'
 import type { AgentChoice, EditorInfo, AgentSettings, BotCard, BotStatus, DeviceInfo, Session } from './screens'
 
 export interface BridgeEvent {
@@ -40,7 +41,7 @@ export class BridgeClient {
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
     // The version also rides in the query: a WebView that drops custom headers still reports it.
-    const bot = this.bot && !path.startsWith('/bots') && !path.startsWith('/healthz') ? `&bot=${encodeURIComponent(this.bot)}` : ''
+    const bot = this.bot && !path.startsWith('/bots') && !path.startsWith('/pcs') && !path.startsWith('/healthz') ? `&bot=${encodeURIComponent(this.bot)}` : ''
     const q = `${path.includes('?') ? '&' : '?'}glass_client=${encodeURIComponent(CLIENT_HEADER['x-glass-client'])}${bot}`
     const res = await fetch(this.settings.url.replace(/\/+$/, '') + path + q, {
       method,
@@ -60,6 +61,10 @@ export class BridgeClient {
   health = () => this.call<{ ok: boolean; adapter: string }>('GET', '/healthz')
   /** 0.7.0: the bot list, the bot the owner used last, whether "+ 새 봇" works on this backend. */
   bots = () => this.call<{ bots: BotCard[]; last: string; canCreate: boolean; device?: DeviceState }>('GET', '/bots')
+  /** Every PC this bridge reaches, its own first (404 on bridges before 0.8.7). */
+  pcs = () => this.call<{ pcs: PcCard[] }>('GET', '/pcs')
+  /** Takes a PC that is off from that list. */
+  forgetPc = (id: string) => this.call<{ ok: boolean; name: string }>('POST', '/pcs/forget', { id })
   /** "봇 삭제" (0.7.1): stops its sessions, closes its chat, its folder goes to the trash (7 days). */
   deleteBot = (id: string) => this.call<{ ok: boolean; id: string; stopped: number; trash?: string; warnings: string[] }>('POST', '/bots/delete', { id })
   /** Continuity: the saved history the phone keeps for when the PC is off (404 when off on the bridge). */
@@ -89,7 +94,8 @@ export class BridgeClient {
   botStatus = () => this.call<BotStatus>('GET', `/bots/status${this.bot ? `?bot=${encodeURIComponent(this.bot)}` : ''}`)
   /** The owner opened this bot: the app opens there next time. */
   openBot = (id: string) => this.call<{ ok: boolean; last: string }>('POST', '/bots/open', { id })
-  turn = (text: string) => this.call<{ turnId: string }>('POST', '/turn', { text })
+  /** A group also says which bot got it (`open`: `pc-<id>.<bot>`), so its answer can be followed. */
+  turn = (text: string) => this.call<{ turnId: string; open?: string }>('POST', '/turn', { text })
   approve = (id: string, choice: string, option?: string) =>
     this.call<{ ok: boolean; turnId?: string }>('POST', '/approve', option === undefined ? { id, choice } : { id, option })
   /** The owner's own (spoken) words as the answer to a confirm question. */

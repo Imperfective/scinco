@@ -14,6 +14,7 @@
 
 import { BODY_LINES, META, clean, fit, px, replyLines, window, wrap, type Approval } from './view.ts'
 import { EDITION, t as tr } from './i18n.ts'
+import { ownPc, type MergedPc } from './pcs.ts'
 import { sessionText, stamp, type MemBot, type MemSession, type MemorySnapshot } from './memory.ts'
 
 export type SessionState = 'answer' | 'working' | 'done'
@@ -30,6 +31,8 @@ export interface Session {
   updatedAt?: number
   /** A worker Glass started (orchestration Dispatch). */
   dispatchId?: string
+  /** A session on another PC that takes a direct instruction without being a worker (pcs.ts). */
+  canDirect?: boolean
   /** Can be stopped/closed from here (bridge POST /sessions/stop). */
   canStop?: boolean
   /** Finished hours ago (bridge flag; 0.6.0 lists every finished session as past). */
@@ -42,7 +45,7 @@ export interface Session {
   settings?: 'chat' | 'terminal'
 }
 
-export type ScreenId = 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'readmenu'
+export type ScreenId = 'pcs' | 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'readmenu'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -114,7 +117,10 @@ export interface BotCard {
   /** Scinco integrations: the agent the bot runs on (`claude-code`, `codex`, `acp:<agent>`). */
   agent?: string
   /** Groups (0.7.4): can its bot be talked to from this server; `reason` (one line) when not. */
-  reach?: { ok: boolean; reason?: string }
+  /** `open`: the PC or bot (`pc-…`) to open instead. */
+  reach?: { ok: boolean; reason?: string; open?: string }
+  /** A bot on another PC: talked to from here, turned off / deleted / set up on that PC. */
+  remote?: boolean
 }
 
 /**
@@ -181,7 +187,11 @@ export interface Ui {
   connected: boolean
   /** 0.7.0: the bots on the list, the one open now, and the cursor on the bot list. */
   bots: BotCard[]
-  bot: { id: string; name: string; default?: boolean; group?: boolean }
+  bot: { id: string; name: string; default?: boolean; group?: boolean; remote?: boolean }
+  /** Every PC (one level above the bots), the one `bots` belongs to (its key), the cursor. */
+  pcs?: MergedPc[]
+  pc?: string
+  pcFocus?: number
   botFocus: number
   /** "+ 새 봇" in progress: the spoken name, then the purpose. */
   newBot?: { name?: string; purpose?: string }
@@ -217,7 +227,7 @@ export interface Ui {
    * Something needs the owner elsewhere: a bordered banner replaces the footer for a few seconds.
    * `bot` = it comes from that bot (another bot asks / sent a notice); else a session of this bot.
    */
-  banner?: { id: string; name: string; bot?: string; botName: string; kind?: 'answer' | 'notice' }
+  banner?: { id: string; name: string; bot?: string; botName: string; kind?: 'answer' | 'notice'; pc?: string }
   /** The voice screens start a new request from the list instead of replying in a session. */
   fresh?: boolean
   /** Voice: new worker session / instruction about `session` (default: talk to Glass). */
@@ -478,6 +488,9 @@ export const BOT_BUTTONS: readonly Button[] = [
   { label: tr('봇 끄기'), action: 'offask' },
 ]
 
+/** A bot (or the sessions) of another PC is not turned off from here: its PC does that. */
+const botButtons = (ui: Ui): Button[] => BOT_BUTTONS.filter((b) => b.action !== 'offask' || (!ui.bot?.remote && ownPc(currentPc(ui))))
+
 /** 0.8.5 "글보기": the reader (the latest reply, scrolled to the end); always the first button. */
 export const READ_BUTTON: Button = { label: tr('글보기'), action: 'full' }
 
@@ -547,7 +560,7 @@ export function sessionOptions(s?: Session): string[] {
 /** The options and the recommended one ("(추천)") of a worker's question; bullets only right under a "?" line. */
 export function sessionChoices(s?: Session): { options: string[]; recommended?: number } {
   const none = { options: [] }
-  if (!s || s.state !== 'answer' || !s.dispatchId) return none
+  if (!s || s.state !== 'answer' || !takesDirect(s)) return none
   const lines = (s.text || s.summary || '').split('\n').map((l) => l.trim())
   while (lines.length && !lines.at(-1)) lines.pop()
   const out: string[] = []
@@ -596,6 +609,42 @@ function readMore(ui: Ui): Button[] {
   return said.trim() ? [{ label: tr('대화 넘겨보기{0}', n > 1 ? tr(' ({0}쪽)', n) : ''), short: n > 1 ? tr('대화 {0}쪽 보기', n) : tr('대화 보기'), action: 'full' }] : []
 }
 
+/** "직접 지시" works on it: a worker, or any session of a paired PC. */
+export const takesDirect = (s?: Session): boolean => !!(s?.dispatchId || s?.canDirect)
+
+// ── PCs (one level above the bots) ──────────────────────────────────────────────────────────
+/** There is more than this PC: the PC list is the root. */
+export const severalPcs = (ui: Pick<Ui, 'pcs'>): boolean => (ui.pcs?.length ?? 0) > 1
+/** The PC whose bots are listed. */
+export const currentPc = (ui: Pick<Ui, 'pcs' | 'pc'>): MergedPc | undefined => ui.pcs?.find((p) => p.key === ui.pc)
+export const PC_ICON = { on: '●', limited: '◇', off: '○' } as const
+const PC_WORD = { on: tr('켜짐'), limited: tr('말하기만'), off: tr('꺼짐') } as const
+
+/** "켜짐 · 답변 필요 1 · 세션 2" / "꺼짐 · 12/14 09:10". */
+export function pcCardState(p: MergedPc): string {
+  return [PC_WORD[p.state], p.asks ? tr('답변 필요 {0}', p.asks) : '', p.live ? tr('세션 {0}', p.live) : '', p.state === 'off' && p.lastSeen ? shortTime(p.lastSeen) : ''].filter(Boolean).join(' · ')
+}
+
+/** The second line of a PC card: its bots, or why there are none. */
+export function pcCardLine(p: MergedPc): string {
+  const bots = p.bots.filter((b) => !b.group)
+  if (bots.length) return tr('봇 {0}', bots.length) + ' · ' + bots.map((b) => b.name).join(', ')
+  return p.note ?? (p.bots.length ? tr('봇 없음 · 세션만') : tr('봇 없음'))
+}
+
+/** Why nothing can be said to the open bot (its PC is off), or null. Groups: groupBlocked. */
+export function remoteBlocked(ui: Ui): string | null {
+  if (!ui.bot?.remote || isGroup(ui)) return null
+  const r = ui.bots.find((b) => b.id === ui.bot.id)?.reach
+  return r && !r.ok ? (r.reason ?? tr('이 PC 는 꺼져 있어요')) : null
+}
+
+/** "집사 · 집 PC": the open bot's name with its PC when that is not the first one. */
+function whereName(ui: Ui, name: string): string {
+  const p = severalPcs(ui) ? currentPc(ui) : undefined
+  return p && p.kind !== 'here' ? `${name} · ${clean(p.name)}` : name
+}
+
 /** The open entry is a group of other sessions (0.7.2), not a bot. */
 export function isGroup(ui: Pick<Ui, 'bot'>): boolean {
   return !!ui.bot?.group
@@ -630,6 +679,8 @@ const BOT_STATE: Record<BotCard['state'], string> = { answer: tr('답변 필요'
 
 /** Bot list rows: the bots (Glass first, then in the order they were made), then "+ 새 봇". */
 export function botItems(ui: Ui): BotCard[] {
+  // Another PC's bots are made, and its devices listed, on that PC.
+  if (!ownPc(currentPc(ui))) return [...ui.bots]
   return [
     ...ui.bots,
     ...(ui.canCreate === false ? [] : [{ id: '+newbot', kind: 'new' as const, name: tr('새 봇'), purpose: '', state: 'idle' as const, live: 0, last: tr('이름과 할 일을 말하면 봇을 만들어요') }]),
@@ -694,7 +745,7 @@ export function buttons(ui: Ui): Button[] {
       // 0.8.5: 글보기 first, the bot buttons, then stop; a fixed column (no paging entries).
       return [
         READ_BUTTON,
-        ...BOT_BUTTONS,
+        ...botButtons(ui),
         ...asksButton(ui),
         ...(ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
       ]
@@ -702,27 +753,27 @@ export function buttons(ui: Ui): Button[] {
     case 'result':
       // 0.7.4: a group (a bot elsewhere, e.g. on the Mac) gets the same four buttons; nothing else.
       // 0.8.2: then "확인 필요 (n)" and the numbered work items (the left list, ▼ past the buttons).
-      if (isGroup(ui)) return [...BOT_BUTTONS, ...asksButton(ui), ...itemButtons(ui)]
+      if (isGroup(ui)) return [...botButtons(ui), ...asksButton(ui), ...itemButtons(ui)]
       // 0.8.5: 글보기 first, then the actions (a fixed column), then the numbered items on the left.
       // 0.7.3 bot screen: 직접 말하기, 작업 현황 정리, 전체 보기 (its sessions), 봇 끄기 (a confirm
       // first), in this order; 0.8.2: "확인 필요 (n)", the work items; then the rest further down.
       return [
         ...(ui.done ? [READ_BUTTON] : []),
-        ...BOT_BUTTONS,
+        ...botButtons(ui),
         ...asksButton(ui),
-        SETTINGS_BTN,
+        ...(ui.bot?.remote ? [] : [SETTINGS_BTN]),
         ...(ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
         // 0.7.1: delete for good (a warning screen first); never Glass.
-        ...(ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
+        ...(ui.bot && !ui.bot.default && !ui.bot.remote ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
         ...itemButtons(ui),
       ]
     case 'readmenu':
       // 0.8.5: the reader's menu (●● while reading): back to reading first, then the bot's actions.
       return [
         { label: tr('계속 읽기'), action: 'resume-read' },
-        ...BOT_BUTTONS,
+        ...botButtons(ui),
         ...asksButton(ui),
-        SETTINGS_BTN,
+        ...(ui.bot?.remote ? [] : [SETTINGS_BTN]),
       ]
     case 'asks':
       // 0.8.2 "확인 필요": only the items waiting on the owner, numbered as on the bot screen.
@@ -764,7 +815,7 @@ export function buttons(ui: Ui): Button[] {
         // 0.8.5: 글보기 first, like the bot screen.
         READ_BUTTON,
         ...c.options.map((o, i) => ({ label: o, action: `sopt:${i}`, n: i + 1, rec: i === c.recommended, arm: riskyOption(a!, o) })),
-        ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
+        ...(takesDirect(s) ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
         // A group has no bot to ask.
         ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
         // 0.8.5: the same "모델·노력" entry as the bot's, where this session's model can change.
@@ -1187,16 +1238,37 @@ export function render(ui: Ui): Page {
     if (k >= 0) hint = tr('#{0}/{1}  ▲▼ 이동  ● 열기  ●● 봇 목록', k + 1, items.length + more)
   }
   switch (ui.screen) {
+    case 'pcs': {
+      // The root with several PCs: each PC, its state, its bots. Session-sized cards, three at a time.
+      const list = ui.pcs ?? []
+      const at = Math.min(ui.pcFocus ?? 0, Math.max(0, list.length - 1))
+      const asks = list.reduce((n, p) => n + p.asks, 0)
+      head = header(`Scinco  PC ${list.length}`, [asks ? tr('● {0} 답변 필요', asks) : '', tr('켜짐 {0}', list.filter((p) => p.state !== 'off').length)].filter(Boolean).join('  '))
+      hint = tr('▲▼ 이동{0}  ● 열기  ●● {1}', list.length > CARDS ? ` ${at + 1}/${list.length}` : '', tr('나가기'))
+      const top = Math.max(0, Math.min(at - 1, list.length - CARDS))
+      list.slice(top, top + CARDS).forEach((p, i) => {
+        const focused = top + i === at
+        const right = pcCardState(p)
+        add({
+          id: 20 + i, name: `card${i}`, x: CARD.x, y: CARD.y + i * (CARD.h + CARD.gap), w: CARD.w, h: CARD.h,
+          text: `${fit(`${focused ? '▶ ' : ''}${PC_ICON[p.state]} ${clean(p.name)}${p.key === ui.pc ? ' ◀' : ''}`, CARD_TEXT_W - px(right) - 14)}  ${right}\n${fit(clean(pcCardLine(p)).replace(/\s+/g, ' '), CARD_TEXT_W)}`,
+          color: focused ? BRIGHT : DIM, border: true,
+        })
+      })
+      break
+    }
     case 'bots': {
       // The root (0.7.0): every bot, what it is for, whether it works, its live sessions, its last words.
       const list = botItems(ui)
       const working = ui.bots.filter((b) => b.state !== 'idle').length
       const asks = ui.bots.filter((b) => b.state === 'answer').length
       const groups = ui.bots.filter((b) => b.group).length
-      head = header(tr('Orca Glass  봇 {0}{1}', ui.bots.length - groups, groups ? tr(' · 다른 곳 {0}', groups) : ''), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : ''].filter(Boolean).join('  '))
+      const here = severalPcs(ui) ? currentPc(ui) : undefined
+      const out = severalPcs(ui) ? tr('PC 목록') : tr('나가기')
+      head = header(here ? tr('◁ {0}  봇 {1}', clean(here.name), ui.bots.length - groups) : tr('Orca Glass  봇 {0}{1}', ui.bots.length - groups, groups ? tr(' · 다른 곳 {0}', groups) : ''), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : '', here && here.state !== 'on' ? PC_WORD[here.state] : ''].filter(Boolean).join('  '))
       const at = list[ui.botFocus]
       const pos = list.length > BOT_CARDS ? ` ${ui.botFocus + 1}/${list.length}` : ''
-      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'history' ? tr('● 기록 보기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : at?.kind === 'editors' ? tr('● 에디터 열기  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
+      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● {1}{0}', pos, out) : at?.kind === 'history' ? tr('● 기록 보기  ●● {1}{0}', pos, out) : at?.kind === 'devices' ? tr('● 기기 목록  ●● {1}{0}', pos, out) : at?.kind === 'editors' ? tr('● 에디터 열기  ●● {1}{0}', pos, out) : tr('▲▼ 이동{0}  ● 열기  ●● {1}', pos, out)
       // Keep the card above the cursor in view when there is one (like the session list).
       const top = Math.max(0, Math.min(ui.botFocus - 1, list.length - BOT_CARDS))
       list.slice(top, top + BOT_CARDS).forEach((b, i) => {
@@ -1221,6 +1293,11 @@ export function render(ui: Ui): Page {
           text: lines.join('\n'), color: focused ? BRIGHT : DIM, border: true,
         })
       })
+      // A PC that lists no bots says why (and what to turn on there).
+      if (!list.length) {
+        add({ id: 20, name: 'bot0', x: CARD.x, y: CARD.y, w: CARD.w, h: 5 * 27 + 16, text: wrap(clean(here?.note ?? tr('이 PC 에는 열 수 있는 봇이 없어요')), CARD_TEXT_W).slice(0, 5).join('\n'), color: BRIGHT, border: true })
+        hint = `●● ${out}`
+      }
       break
     }
     case 'list': {
@@ -1424,7 +1501,7 @@ export function render(ui: Ui): Page {
       const y = bubble ? 82 : 38
       const room = Math.floor((258 - y) / 27)
       if (kind === 'work') {
-        head = header(tr('○ {0}  작업 중', name), headRight(ui))
+        head = header(tr('○ {0}  작업 중', whereName(ui, name)), headRight(ui))
         const said = saidLines(ui.reply, LEFT_TEXT_W)
         const prog = progressOf(ui.reply)
         const tool = ui.lastTool ? [fit('· ' + clean(ui.lastTool), LEFT_TEXT_W)] : []
@@ -1462,7 +1539,7 @@ export function render(ui: Ui): Page {
         const card = groupCard(ui)
         const live = liveSessions(ui)
         const asks = live.filter((x) => x.state === 'answer').length
-        head = header(`${asks ? '●' : live.length ? '○' : '■'} ${bot}  ${asks ? tr('답변 필요') : live.length ? tr('작업 중') : tr('쉬는 중')}`, headRight(ui))
+        head = header(`${asks ? '●' : live.length ? '○' : '■'} ${whereName(ui, bot)}  ${asks ? tr('답변 필요') : live.length ? tr('작업 중') : tr('쉬는 중')}`, headRight(ui))
         const blocked = groupBlocked(ui)
         hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록')
         if (workItems(ui).length) {
@@ -1483,7 +1560,7 @@ export function render(ui: Ui): Page {
         break
       }
       if (!ui.done) {
-        head = header(tr('■ {0}  봇', name), headRight(ui))
+        head = header(tr('■ {0}  봇', whereName(ui, name)), headRight(ui))
         hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
         if (workItems(ui).length) {
           addBotLeft()
@@ -1497,7 +1574,7 @@ export function render(ui: Ui): Page {
       const d = ui.done
       const st = d.status ?? 'completed'
       // A failure needs the owner (●); a finished or stopped task is done (■).
-      head = header(`${st === 'failed' ? '●' : '■'} ${name}  ${DONE_TITLE[st]}`, headRight(ui))
+      head = header(`${st === 'failed' ? '●' : '■'} ${whereName(ui, name)}  ${DONE_TITLE[st]}`, headRight(ui))
       // 0.8.5: a fixed screen: the reply's start (글보기 reads it all), the numbered items below.
       hint = tr('▲▼ 이동  ● 선택  ●● 봇 목록  길게: 말하기')
       addBotLeft()
