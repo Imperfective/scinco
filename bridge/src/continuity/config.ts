@@ -10,7 +10,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { hostname } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { randomBytes } from 'node:crypto'
@@ -89,8 +89,12 @@ export function tokenSource(stateDir: string, from: ContinuityConfig['tokenFrom'
   return async () => {
     if (from === 'env' || process.env.SCINCO_GITHUB_TOKEN) return process.env.SCINCO_GITHUB_TOKEN
     if (from === 'gh') {
-      const r = await promisify(execFile)('gh', ['auth', 'token']).catch(() => null)
-      return r?.stdout.trim() || undefined
+      // Services often run without ~/.local/bin on PATH: try GH_BIN, then gh on PATH, then ~/.local/bin/gh.
+      for (const bin of [process.env.GH_BIN, 'gh', join(homedir(), '.local', 'bin', 'gh')].filter(Boolean) as string[]) {
+        const r = await promisify(execFile)(bin, ['auth', 'token']).catch(() => null)
+        if (r?.stdout.trim()) return r.stdout.trim()
+      }
+      return undefined
     }
     const t = readJson<{ access_token?: string } | null>(paths(stateDir).token, null)
     return t?.access_token
