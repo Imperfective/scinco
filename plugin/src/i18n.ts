@@ -62,7 +62,7 @@ export function translateDom(root: ParentNode = document): void {
 }
 
 export const EN: Record<string, string> = {
-  // 0.8.7: every PC in one place.
+  // 0.8.8: every PC in one place.
   'PC 목록': 'PCs',
   '나가기': 'exit',
   '켜짐': 'on',

@@ -41,7 +41,7 @@ export class BridgeClient {
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
     // The version also rides in the query: a WebView that drops custom headers still reports it.
-    const bot = this.bot && !path.startsWith('/bots') && !path.startsWith('/pcs') && !path.startsWith('/healthz') ? `&bot=${encodeURIComponent(this.bot)}` : ''
+    const bot = this.bot && !/^\/(bots|pcs|healthz|devices|memory|agents|folders|editors|pair|client-log|clients|voice)\b/.test(path) ? `&bot=${encodeURIComponent(this.bot)}` : ''
     const q = `${path.includes('?') ? '&' : '?'}glass_client=${encodeURIComponent(CLIENT_HEADER['x-glass-client'])}${bot}`
     const res = await fetch(this.settings.url.replace(/\/+$/, '') + path + q, {
       method,
@@ -61,7 +61,7 @@ export class BridgeClient {
   health = () => this.call<{ ok: boolean; adapter: string }>('GET', '/healthz')
   /** 0.7.0: the bot list, the bot the owner used last, whether "+ 새 봇" works on this backend. */
   bots = () => this.call<{ bots: BotCard[]; last: string; canCreate: boolean; device?: DeviceState }>('GET', '/bots')
-  /** Every PC this bridge reaches, its own first (404 on bridges before 0.8.7). */
+  /** Every PC this bridge reaches, its own first (404 on bridges before 0.8.8). */
   pcs = () => this.call<{ pcs: PcCard[] }>('GET', '/pcs')
   /** Takes a PC that is off from that list. */
   forgetPc = (id: string) => this.call<{ ok: boolean; name: string }>('POST', '/pcs/forget', { id })

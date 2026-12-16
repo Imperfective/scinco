@@ -113,6 +113,7 @@
 <div id="editor" hidden></div>
 <div id="log" class="view"></div>
 <div id="sessions" class="view" hidden></div>
+<div id="pcs" class="view" hidden></div>
 <div id="bots" class="view" hidden><div id="blist"></div><div id="edlist"></div>
   <div id="newbot"><b>+ 새 봇</b> <small>자기 폴더·규칙으로 따로 도는 채팅. Glass 의 규칙을 복사해 이름과 할 일을 넣어요.</small>
     <input id="nbname" maxlength="24" placeholder="이름 (예: 리서치)" />
@@ -135,6 +136,11 @@ let bot = ''
 let botLabel = 'Glass'
 let bots = []
 let botsSeen = null
+// 0.8.8: every PC in one place (GET /pcs): one level above the bots. `bots` = the bots of the open PC.
+let pcs = []
+let pcId = 'here'
+let hereBots = []
+let pcForget = null
 let gen = 0
 let ready = false
 // Deep links: #bot=<id> opens that bot, #view=bots the bot list. (Tokens never travel in URLs.)
@@ -168,7 +174,8 @@ function add(cls, text) {
 }
 
 function scoped(path) {
-  if (!bot || path.startsWith('/bots') || path.startsWith('/pair')) return path
+  // What belongs to the whole bridge is never asked about one bot.
+  if (!bot || /^\/(bots|pcs|healthz|devices|memory|agents|folders|editors|pair|client-log|clients|voice)\b/.test(path)) return path
   return path + (path.includes('?') ? '&' : '?') + 'bot=' + encodeURIComponent(bot)
 }
 async function api(method, path, body) {
@@ -413,7 +420,7 @@ function renderItems(show) {
 }
 /** Numbered options at the end of a worker's question ("1. 진행" / "- 보류" under a "?" line). */
 function sessionChoices(s) {
-  if (!s || s.state !== 'answer' || !s.dispatchId) return { options: [] }
+  if (!s || s.state !== 'answer' || !(s.dispatchId || s.canDirect)) return { options: [] }
   const lines = (s.text || s.summary || '').split('\n').map((l) => l.trim())
   while (lines.length && !lines[lines.length - 1]) lines.pop()
   const out = []; let bullets = false; let i = lines.length - 1
@@ -461,23 +468,27 @@ function render() {
   if (!barHere) closePanel()
   renderItems(barHere && !group) // a group's bar sits above its session list already
   $('bb-all').textContent = '전체 보기 · ' + sessionsLabel()
-  $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
+  $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'; $('pcs').hidden = level !== 'pcs'
   // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
-  $('f').hidden = level === 'bots' || (group && level !== 'session')
+  $('f').hidden = level === 'bots' || level === 'pcs' || (group && level !== 'session')
   $('send').hidden = level !== 'bot'; $('newsess').hidden = level !== 'sessions' || group
   $('wherebtn').hidden = level !== 'sessions' || group || !(agentsCache && agentsCache.length)
   $('newsess').textContent = sessWhere && sessWhere.agent !== 'orca' ? '새 세션 · ' + sessWhere.label + ' · ' + baseName(sessWhere.cwd) : '새 세션'
-  $('direct').hidden = level !== 'session' || !(s && s.dispatchId); $('askglass').hidden = level !== 'session' || group
-  $('setbtn').hidden = group
-  $('askglass').textContent = botLabel + '에게 묻기'; $('botname').textContent = level === 'bots' ? 'Orca Glass' : botLabel
+  $('direct').hidden = level !== 'session' || !(s && (s.dispatchId || s.canDirect)); $('askglass').hidden = level !== 'session' || group
+  $('setbtn').hidden = group || pcId !== 'here' || level === 'pcs'
+  $('bb-off').hidden = pcId !== 'here'
+  $('askglass').textContent = botLabel + '에게 묻기'; $('botname').textContent = level === 'bots' || level === 'pcs' ? 'Orca Glass' : botLabel + (thisPc() && pcId !== 'here' ? ' · ' + thisPc().name : '')
   $('text').placeholder = level === 'bot' ? (pendingAsk ? '답을 입력하고 보내기' : botLabel + ' 에게 요청…') : level === 'sessions' ? '새 세션에서 할 일…' : (s ? s.name + ' 에게…' : '')
   // Breadcrumb: 봇 N › <bot> › 세션 N › name
   const nav = $('nav'); nav.hidden = false; nav.replaceChildren()
   const crumb = (label, lv, here) => {
     const b = document.createElement('button'); b.textContent = label; b.className = here ? 'here' : 'alt'
-    b.onclick = () => (lv === 'bots' ? showBots() : go(lv, lv === 'session' ? openId : null)); nav.appendChild(b)
+    b.onclick = () => (lv === 'pcs' ? showPcs() : lv === 'bots' ? showBots() : go(lv, lv === 'session' ? openId : null)); nav.appendChild(b)
   }
-  if (bots.length) crumb('봇 ' + bots.filter((b) => !b.group).length, 'bots', level === 'bots')
+  if (several()) crumb('PC ' + pcs.length, 'pcs', level === 'pcs')
+  if (level === 'pcs') return renderPcs()
+  if (several()) crumb((thisPc() || {}).name || 'PC', 'bots', level === 'bots')
+  else if (bots.length) crumb('봇 ' + bots.filter((b) => !b.group).length, 'bots', level === 'bots')
   if (level === 'bots') return renderBots()
   if (group) crumb(botLabel, 'sessions', level === 'sessions')
   else {
@@ -632,6 +643,66 @@ const BI = { answer: '●', working: '●', idle: '○' }
 const BL = { answer: '답변 필요', working: '작업 중', idle: '쉬는 중' }
 let offArmed = null
 let makeArmed = false
+// ── PCs (0.8.8, docs/design/multi-pc.md): PC → 봇 → 세션 ──
+const PI = { on: '●', limited: '◇', off: '○' }
+const PL = { on: '켜짐', limited: '말하기만', off: '꺼짐' }
+const several = () => pcs.length > 1
+const thisPc = () => pcs.find((p) => p.id === pcId)
+const pcOf = (id) => (/^pc-/.test(id) ? id.split('.')[0] : 'here')
+let noPcs = false
+async function loadPcs() {
+  if (noPcs || !token) return
+  try {
+    const now = (await api('GET', '/pcs')).pcs
+    // A bot on another PC starts asking, or says something on its own.
+    for (const p of now) {
+      const old = pcs.find((x) => x.id === p.id)
+      if (p.id === 'here' || p.state === 'off' || !old || old.state === 'off') continue
+      for (const b of p.bots) {
+        const was = old.bots.find((x) => x.id === b.id)
+        if (b.id === bot) continue
+        if (b.state === 'answer' && (!was || was.state !== 'answer')) banner({ ...b, name: b.name + ' (' + p.name + ')' }, '답변 필요')
+        else if (was && b.notice && b.notice.turnId !== (was.notice || {}).turnId) banner({ ...b, name: b.name + ' (' + p.name + ')' }, '새 알림')
+      }
+    }
+    pcs = now
+    if (pcId !== 'here') bots = (thisPc() || { bots: [] }).bots
+    if (level === 'pcs' || level === 'bots') render()
+  } catch (e) { if (/no route|404/.test(e.message)) noPcs = true }
+}
+/** `bots` follows the PC that is open. */
+function usePc(id) { pcId = id; bots = id === 'here' ? hereBots : (thisPc() || { bots: [] }).bots }
+function showPcs() { level = 'pcs'; pcForget = null; msg(''); render(); loadPcs() }
+function openPc(id) { usePc(id); showBots() }
+const pcState = (p) => [PL[p.state], p.asks ? '답변 필요 ' + p.asks : '', p.live ? '세션 ' + p.live : '', p.state === 'off' && p.lastSeen ? '마지막 ' + when(p.lastSeen) : ''].filter(Boolean).join(' · ')
+function renderPcs() {
+  const box = $('pcs'); box.replaceChildren()
+  for (const p of pcs) {
+    const row = document.createElement('div'); row.className = 'botrow'
+    const c = document.createElement('button'); c.className = 'card' + (p.id === pcId ? ' here' : '')
+    const t = document.createElement('div'); t.className = 't'
+    const n = document.createElement('b'); n.textContent = PI[p.state] + ' ' + p.name
+    const st = document.createElement('small'); st.textContent = pcState(p)
+    t.append(n, st)
+    const names = p.bots.filter((b) => !b.group).map((b) => b.name)
+    const l = document.createElement('div'); l.className = 'p'; l.textContent = names.length ? '봇 ' + names.length + ' · ' + names.join(', ') : p.bots.length ? '봇 없음 · 세션만' : '봇 없음'
+    c.append(t, l)
+    if (p.note) { const k = document.createElement('div'); k.className = 's'; k.textContent = p.note; c.appendChild(k) }
+    c.onclick = () => openPc(p.id)
+    row.appendChild(c)
+    if (p.id !== 'here' && p.state === 'off') {
+      const k = document.createElement('button'); k.className = 'kill'; k.textContent = pcForget === p.id ? '한 번 더 눌러 지우기' : '목록에서 지우기'
+      k.onclick = async () => {
+        if (pcForget !== p.id) { pcForget = p.id; return render() }
+        pcForget = null; k.disabled = true
+        try { await api('POST', '/pcs/forget', { id: p.id }); if (pcId === p.id) usePc('here'); msg(p.name + ' 을(를) 목록에서 지웠어요. 다시 연결되면 돌아와요') } catch (e) { if (e.message !== '401') msg('지우지 못했어요: ' + e.message) }
+        loadPcs()
+      }
+      row.appendChild(k)
+    }
+    box.appendChild(row)
+  }
+}
 function showBots() { level = 'bots'; offArmed = null; makeArmed = false; msg(''); loadBots().then(render); render() }
 function renderBots() {
   const box = $('blist'); box.replaceChildren()
@@ -647,7 +718,7 @@ function renderBots() {
     c.append(t, p, l); c.onclick = () => openBot(b.id)
     row.appendChild(c)
     // Groups (0.7.2) are not bots: nothing to turn off or delete.
-    if (!b.default && !b.group) {
+    if (!b.default && !b.group && !b.remote) {
       const k = document.createElement('button'); k.className = 'kill'
       k.textContent = offArmed === b.id ? '한 번 더 눌러 끄기' : '봇 끄기'
       k.onclick = async () => {
@@ -664,7 +735,9 @@ function renderBots() {
     }
     box.appendChild(row)
   }
-  $('newbot').hidden = !canCreate
+  const pc = thisPc()
+  if (pc && pc.id !== 'here' && (pc.state !== 'on' || !bots.length)) { const n = document.createElement('p'); n.textContent = pc.note || (pc.state === 'off' ? pc.name + ' 이(가) 꺼져 있어요. 마지막 상태만 볼 수 있어요' : '이 PC 에는 열 수 있는 봇이 없어요'); box.prepend(n) }
+  $('newbot').hidden = !canCreate || pcId !== 'here'
   renderEditorsList()
   $('nbwhere').hidden = !(agentsCache && agentsCache.length)
   $('nbwl').textContent = botWhere ? botWhere.label + ' · ' + baseName(botWhere.cwd) : 'Orca 봇 (기본)'
@@ -707,9 +780,12 @@ document.addEventListener('click', (e) => { if (delBot && !$('botdel').contains(
 document.addEventListener('keydown', (e) => { if (delBot && e.key === 'Escape') closeBotDelete('삭제를 취소했어요') })
 let canCreate = false
 async function loadBots() {
+  if (pcId !== 'here') { await loadPcs(); return null }
   try {
     const r = await api('GET', '/bots')
     deviceNotice(r)
+    hereBots = r.bots
+    if (pcId !== 'here') return r // another PC was opened meanwhile
     bots = r.bots; canCreate = r.canCreate
     loadAgents(); loadEditors()
     // Another bot starts asking or says something on its own: a banner that names it, with 가기.
@@ -745,13 +821,22 @@ function panel(title, body, cls) {
 }
 $('bb-talk').onclick = async () => {
   closePanel()
-  if (!isGroup()) return $('text').focus()
+  if (!isGroup()) {
+    const r = (bots.find((x) => x.id === bot) || {}).reach
+    if (pcId !== 'here' && r && !r.ok) return panel(botLabel + ': 말하기 불가', r.reason || '이 PC 는 꺼져 있어요', 'confirm')
+    return $('text').focus()
+  }
   // A bot elsewhere: only when it can be reached from this server; otherwise the one-line reason.
   const b = bots.find((x) => x.id === bot) || {}
+  if (b.reach && !b.reach.ok && b.reach.open && pcs.some((p) => p.id === b.reach.open)) { const why = b.reach.reason; openPc(b.reach.open); return msg(why) }
   if (!b.reach || !b.reach.ok) return panel(botLabel + ': 말하기 불가', (b.reach && b.reach.reason) || '이 봇은 이 서버에서 닿지 않아요. 세션은 그대로 볼 수 있어요', 'confirm')
   const t = window.prompt(botLabel + ' 에게 (그 봇에게 질문으로 가요)')
   if (!t || !t.trim()) return
-  try { await api('POST', '/turn', { text: t.trim() }); msg(botLabel + ' 에게 보냈어요. 답은 그 봇 쪽에서 와요') }
+  try {
+    const r = await api('POST', '/turn', { text: t.trim() })
+    // The answer comes in that bot's own conversation on its PC.
+    if (r.open && r.turnId && pcs.some((p) => p.id === pcOf(r.open))) return openBot(r.open, { turnId: r.turnId, prompt: t.trim() })
+    msg(botLabel + ' 에게 보냈어요. 답은 그 봇 쪽에서 와요') }
   catch (e) { if (e.message !== '401') msg('보내지 못했어요: ' + e.message) }
 }
 $('bb-all').onclick = () => go('sessions')
@@ -800,6 +885,7 @@ function setBot(b) {
 }
 /** Opens a bot: its last answer (or the running turn), its sessions. */
 async function openBot(id, opts) {
+  if (pcOf(id) !== pcId) usePc(pcOf(id))
   const b = bots.find((x) => x.id === id) || { id, name: id }
   if (b.id !== bot || (opts && opts.fresh)) setBot(b)
   api('POST', '/bots/open', { id }).catch(() => {})
@@ -833,6 +919,7 @@ $('nbmake').onclick = async () => {
   $('nbmake').disabled = false
 }
 setInterval(loadBots, 10000)
+setInterval(() => { if (pcId === 'here') loadPcs() }, 15000)
 setInterval(loadSessions, 10000)
 $('newsess').onclick = () => {
   const t = $('text').value.trim()
@@ -885,7 +972,7 @@ $('stop').onclick = () => api('POST', '/stop', {}).catch(() => {})
 // Glass also writes on its own (worker reports): the bridge keeps them as "(Glass 알림)" turns.
 let knownTurns = null
 async function pollNotices() {
-  if (!token || current || level === 'bots' || isGroup()) return
+  if (!token || current || level === 'bots' || level === 'pcs' || isGroup()) return
   try {
     const { turns } = await api('GET', '/turns')
     // Glass asked something on its own: follow the open notice to show its buttons.
@@ -1070,10 +1157,15 @@ async function start() {
     $('status').textContent = '연결됨 · ' + st.adapter
     // Several bots: open the one used last on any device (else this browser's last, else Glass).
     const r = await loadBots()
+    await Promise.race([loadPcs(), new Promise((x) => setTimeout(x, 4000))])
     if (r && r.bots.length) {
       const want = r.bots.find((b) => b.id === wantBot) || r.bots.find((b) => b.id === r.last) || r.bots.find((b) => b.id === localStorage.getItem('glass_bot')) || r.bots[0]
       bot = ''
       await openBot(want.id, { fresh: true })
+      // #view=pcs the PC list; #bot=pc-<id>.<bot> a bot on another PC; #pc=<id> that PC's bots.
+      if (/^pc-/.test(wantBot || '')) await openBot(wantBot, { fresh: true })
+      if (wantView === 'pcs') showPcs()
+      if (hashParams.get('pc')) openPc(hashParams.get('pc'))
       if (wantView === 'bots' || wantDelete) showBots()
       if (wantView === 'devices') { devOpen = true; renderDevices() }
       const del = wantDelete && bots.find((b) => b.id === wantDelete && !b.default)

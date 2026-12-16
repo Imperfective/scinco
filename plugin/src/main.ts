@@ -713,14 +713,14 @@ async function refreshBots(): Promise<void> {
   draw()
 }
 
-// ── PCs (0.8.7, docs/design/multi-pc.md) ──────────────────────────────────────────────────────
+// ── PCs (0.8.8, docs/design/multi-pc.md) ──────────────────────────────────────────────────────
 // `client` talks to the active link (the bridge of the PC that is open). links[0] is the bridge this
 // phone was paired with first, kept under the old keys; the others are under `bridge_links`.
 let links: PcLink[] = []
 let active = 'main'
 const reports = new Map<string, LinkReport>()
 const others = new Map<string, BridgeClient>()
-/** Bridges without GET /pcs (before 0.8.7). */
+/** Bridges without GET /pcs (before 0.8.8). */
 const oldLinks = new Set<string>()
 let pcsAt = 0
 let pcsBusy = false
