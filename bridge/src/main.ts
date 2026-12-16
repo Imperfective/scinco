@@ -33,6 +33,9 @@
 //                      place the master token works. The TCP port (what the tunnel reaches) is never local.
 //   TUNNEL_METRICS / TUNNEL_LOG  cloudflared metrics address / log (finds the quick-tunnel URL)
 //   BRIDGE_PUBLIC_URL  a fixed URL instead (own named tunnel, LAN)
+//   BRIDGE_SHARED_ORCA=1  this Orca also runs another Orca Glass bridge (e.g. a test install next to the
+//                      owner's): the default bot owns only Runs tagged [bot:<BOT_RUN_TAG>] (default scinco-main),
+//                      new bots' ids start with "sc", and no "other sessions" groups are listed
 //   RELAY_URL          relay origin the plugin talks to (registered with this bridge's id + secret)
 //   BRIDGE_TRASH_DIR   where "봇 삭제" moves a bot's folder for 7 days (default ~/.local/share/orca-glass/trash)
 //   (devices.json in the state dir: paired devices, their tokens hashed)
@@ -89,6 +92,8 @@ const run = cliRunner(env.ORCA_BIN ?? 'orca')
 // One Orca directory for every bot: agents / workers / Runs are read once, not once per bot.
 const directory = new OrcaDirectory(run)
 let registry: BotRegistry
+const shared = env.BRIDGE_SHARED_ORCA === '1'
+const runTag = env.BOT_RUN_TAG || 'scinco-main'
 
 function adapterFor(bot: BotSpec): Adapter {
   if (kind === 'fake') {
@@ -104,7 +109,9 @@ function adapterFor(bot: BotSpec): Adapter {
     sessionFile: bot.isDefault ? env.ORCA_SESSION_FILE : join(stateDir, `session-${bot.id}`),
     agent: env.ORCA_AGENT,
     watchMs: Number(env.ORCA_WATCH_S ?? 15) * 1000,
-    owner: { bot: bot.id, isDefault: !!bot.isDefault, known: () => registry.known() },
+    owner: shared
+      ? { bot: bot.isDefault ? runTag : bot.id, isDefault: false, known: () => registry.known() }
+      : { bot: bot.id, isDefault: !!bot.isDefault, known: () => registry.known() },
   })
 }
 
@@ -130,7 +137,7 @@ setInterval(purge, 6 * 3600_000).unref()
 
 // 0.7.2: workers no bot on the list started (a coordinator elsewhere, e.g. the owner's Mac-side bot)
 // as group cards. Fake backend: demo groups unless FAKE_OTHERS=0 (or FAKE_WORKERS=0).
-const others = kind === 'orca'
+const others = shared ? undefined : kind === 'orca'
   ? new OtherSessions(orcaGroups({
       directory, run, names: parseCoordinatorNames(env.GLASS_COORDINATOR_NAMES),
       bots: () => ({ on: new Set(registry.list().map((b) => b.id)), known: registry.known() }),
@@ -142,6 +149,7 @@ const others = kind === 'orca'
 registry = new BotRegistry({
   backend,
   others,
+  ...(shared ? { idPrefix: 'sc' } : {}),
   defaultBot: { id: 'glass', name: env.BOT_NAME || 'Glass', purpose: env.BOT_PURPOSE ?? env.GLASS_PURPOSE ?? '기본 봇 · 코딩 요청과 워커 세션 관리', ...(glassHome ? { home: glassHome } : {}) },
   file: join(stateDir, 'bots.json'),
   trashDir,

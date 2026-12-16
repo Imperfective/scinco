@@ -68,6 +68,8 @@ export interface RegistryOptions {
   defaultBot: Omit<BotSpec, 'createdAt' | 'isDefault'>
   /** bots.json (optional: without it the list is in memory only). */
   file?: string
+  /** New bots' ids start with this (shared Orca: never the same run tag as another bridge's bot). */
+  idPrefix?: string
   /** Builds the conversation of one bot (its adapter, state files). */
   make: (bot: BotSpec) => TurnManager
   /** "봇 삭제" moves the bot's folder and these files to `<trashDir>/<id>-<time>/` (kept 7 days). */
@@ -242,7 +244,7 @@ export class BotRegistry {
     const old = this.bots.find((b) => b.off && same(b))
     const draft: BotSpec = old
       ? { ...old, purpose, off: false }
-      : { id: botId(name, this.known()), name, purpose, createdAt: Date.now() }
+      : { id: botId(this.opts.idPrefix ? `${this.opts.idPrefix} ${name}` : name, this.known()), name, purpose, createdAt: Date.now() }
     let bot: BotSpec
     try {
       bot = await this.opts.backend.prepare(draft)

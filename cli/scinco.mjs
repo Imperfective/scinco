@@ -64,14 +64,15 @@ function readEnv() {
   const env = {}
   for (const line of readFileSync(ENV_FILE, 'utf8').split('\n')) {
     const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim())
-    if (m) env[m[1]] = m[2]
+    if (m) env[m[1]] = /^'.*'$/.test(m[2]) ? m[2].slice(1, -1).replaceAll("'\\''", "'") : m[2]
   }
   return env
 }
 
 function writeEnv(env) {
   const lines = ['# Scinco bridge settings (scinco setup). Secret: keep this file private.']
-  for (const [k, v] of Object.entries(env)) lines.push(`${k}=${v}`)
+  // Sourced by /bin/sh (run-bridge.sh): single-quote every value.
+  for (const [k, v] of Object.entries(env)) lines.push(`${k}='${String(v).replaceAll("'", "'\\''")}'`)
   writeFileSync(ENV_FILE, lines.join('\n') + '\n', { mode: 0o600 })
   chmodSync(ENV_FILE, 0o600)
 }
@@ -177,17 +178,24 @@ function ensureVoice(skip) {
 
 // ---------- default bot ----------
 
-function renderRules(template, bot) {
-  return template.replaceAll('{{BOT_NAME}}', bot.name).replaceAll('{{BOT_ID}}', bot.id).replaceAll('{{PURPOSE}}', bot.purpose).replaceAll('{{RUN_RULE}}', '')
+/** Shared Orca (--shared): the default bot tags its Run too, so another bridge on this Orca never takes its workers. */
+function runRule(tag, name) {
+  if (!tag) return ''
+  return T(`워커를 띄우기 전에 한 번: \`orca orchestration run-current --json\` 의 objective 에 \`[bot:${tag}]\` 가 없으면 \`orca orchestration run-create --objective "[bot:${tag}] ${name}"\` 로 네 Run 을 만든다. 브리지는 이 표시로 네 워커만 안경의 네 세션 목록에 보여 준다. 다른 봇의 워커는 건드리지 않는다.`,
+    `Before you start a worker, once: if the objective of \`orca orchestration run-current --json\` has no \`[bot:${tag}]\`, create your Run with \`orca orchestration run-create --objective "[bot:${tag}] ${name}"\`. The bridge uses this tag to show only your workers in your session list. Never touch other bots' workers.`)
 }
 
-function ensureDefaultBot(orca, name, purpose) {
+function renderRules(template, bot, tag = '') {
+  return template.replaceAll('{{BOT_NAME}}', bot.name).replaceAll('{{BOT_ID}}', bot.id).replaceAll('{{PURPOSE}}', bot.purpose).replaceAll('{{RUN_RULE}}', runRule(tag, bot.name))
+}
+
+function ensureDefaultBot(orca, name, purpose, tag = '') {
   const home = join(BOTS_ROOT, name.replace(/[^\w.-]+/g, '-'))
   mkdirSync(home, { recursive: true })
   const rules = join(home, 'CLAUDE.md')
   if (!existsSync(rules)) {
     const tpl = readFileSync(join(APP, 'templates', `rules.${LANG}.md`), 'utf8')
-    writeFileSync(rules, renderRules(tpl, { id: 'glass', name, purpose }))
+    writeFileSync(rules, renderRules(tpl, { id: 'glass', name, purpose }, tag))
   }
   const notes = join(home, 'NOTES.md')
   if (!existsSync(notes)) writeFileSync(notes, T(`# ${name} 메모\n\n- ${new Date().toISOString().slice(0, 10)}: scinco setup 으로 만듦.\n`, `# ${name} notes\n\n- ${new Date().toISOString().slice(0, 10)}: made by scinco setup.\n`))
@@ -414,7 +422,8 @@ async function setup(args) {
   const py = ensureVoice(args.includes('--no-voice'))
   const name = args.find((a) => a.startsWith('--bot-name='))?.slice(11) ?? EDITION.defaultBotName ?? 'Orca'
   const purpose = T('기본 봇 · 코딩 요청과 워커 세션 관리', 'Default bot · coding requests and worker sessions')
-  const home = ensureDefaultBot(orca, name, purpose)
+  const shared = args.includes('--shared') || old?.BRIDGE_SHARED_ORCA === '1'
+  const home = ensureDefaultBot(orca, name, purpose, shared ? 'scinco-main' : '')
   const relay = args.includes('--no-relay') ? '' : (args.find((a) => a.startsWith('--relay='))?.slice(8) ?? old?.RELAY_URL ?? EDITION.relayOrigin ?? '')
   const env = {
     BRIDGE_PUBLIC: '1',
@@ -440,6 +449,7 @@ async function setup(args) {
     TUNNEL_LOG: join(CONF, 'cloudflared.log'),
     BRIDGE_PUBLIC_URL: ownUrl,
     RELAY_URL: relay,
+    ...(shared ? { BRIDGE_SHARED_ORCA: '1', BOT_RUN_TAG: 'scinco-main' } : {}),
     ...(py ? { BRIDGE_STT_PYTHON: py, BRIDGE_STT_MODEL: old?.BRIDGE_STT_MODEL || 'small', BRIDGE_STT_MODEL_DIR: join(DATA, 'models'), STT_LANGUAGE: LANG } : {}),
   }
   writeEnv(env)
@@ -559,7 +569,8 @@ function uninstall(args) {
 function help() {
   console.log(`${EDITION.appName} — scinco <command>
 
-  setup [--no-voice] [--url=https://my.own.url] [--relay=<origin>|--no-relay] [--bot-name=Orca] [--no-service]
+  setup [--no-voice] [--url=https://my.own.url] [--relay=<origin>|--no-relay] [--bot-name=Scinco] [--no-service]
+        [--shared]   (this Orca also runs another Orca Glass bridge: keep their workers apart)
   pair                     ${T('새 6자리 연결 코드', 'a new 6-digit pairing code')}
   status | url | devices | revoke <id> | logs
   start | stop | restart | run
