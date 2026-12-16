@@ -113,7 +113,7 @@ ${alternates((l) => l.path)}
 
   <div class="wrap stage rise">
     <ul class="pcs-col">${t.hero.pcs.map((name, i) => `<li class="pc pc-${['answer', 'working', 'working', 'done'][i]}"><i aria-hidden="true"></i><b>${esc(name)}</b><span>${esc(t.hero.states[i])}</span></li>`).join('')}</ul>
-    <svg class="wires" viewBox="0 0 100 400" preserveAspectRatio="none" aria-hidden="true">${[50, 150, 250, 350].map((y, i) => `<path d="M0 ${y} H50 V200 H100"/><path class="pulse" style="animation-delay:${-i * 0.7}s" d="M0 ${y} H50 V200 H100" pathLength="100"/>`).join('')}</svg>
+    <svg class="wires" viewBox="0 0 100 400" preserveAspectRatio="none" aria-hidden="true">${[50, 150, 250, 350].map((y, i) => `<path d="M0 ${y} H50 V200 H100"/><path class="pulse p${i}" d="M0 ${y} H50 V200 H100" pathLength="100"/>`).join('')}</svg>
     <div class="glasses">
       <div class="walker">${sprite('bob')}</div>
       <div class="g2" role="img" aria-label="${esc(t.hero.alt)}">

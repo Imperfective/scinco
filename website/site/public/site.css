@@ -75,6 +75,7 @@ p { text-wrap: pretty; }
 .wires { width: 100%; height: calc(100% - 70px); overflow: visible; }
 .wires path { fill: none; stroke: var(--border); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .wires .pulse { stroke: #39FF5C; stroke-dasharray: 7 93; animation: pulse 2.8s linear infinite; }
+.wires .p1 { animation-delay: -.7s; } .wires .p2 { animation-delay: -1.4s; } .wires .p3 { animation-delay: -2.1s; }
 @keyframes pulse { from { stroke-dashoffset: 107; } to { stroke-dashoffset: 7; } }
 .glasses { position: relative; min-width: 0; }
 .walker { position: absolute; top: -63px; right: 9%; z-index: 1; } .walker .sprite { width: 64px; height: 64px; }
