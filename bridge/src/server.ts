@@ -75,7 +75,8 @@ import { Pairing } from './pair.ts'
 import { Devices, type Who } from './devices.ts'
 import { Guard, clientIp } from './guard.ts'
 import type { VoiceManager } from './voice.ts'
-import { APPROVAL_CHOICES, HttpError, type ApprovalChoice, type BridgeEvent } from './types.ts'
+import type { UsageReader } from './usage.ts'
+import { APPROVAL_CHOICES, HttpError, type AgentSettings, type ApprovalChoice, type BridgeEvent } from './types.ts'
 
 /** `?id=` of a session route (400 without one). */
 function sessionId(url: URL): string {
@@ -128,6 +129,8 @@ export interface ServerOptions {
   agents?: AgentHub
   /** The other PCs this bridge's Orca is paired with (absent: only this PC is listed). */
   pcs?: PcHub
+  /** What is left of the AI accounts' limits, shown with the model (absent: the model name only). */
+  usage?: Pick<UsageReader, 'get'>
   /** This PC's name on the PC list. */
   pcName?: () => string
   /** Continuity: GET /memory/snapshot, what the phone caches to read history with the PC off. */
@@ -330,6 +333,11 @@ export function createBridgeServer(opts: ServerOptions): Server {
       // A bot or the sessions of another PC; a PC that is off is read-only.
       const remote = PcHub.isRef(botParam) && !turnParam && !url.pathname.startsWith('/bots') ? await pc(botParam) : undefined
       if (remote && !remote.online && req.method !== 'GET' && !url.pathname.startsWith('/voice')) throw new HttpError(409, OFF(remote.name))
+      // This PC's accounts: never shown for a bot or session that runs on another PC.
+      const withUsage = async (st: AgentSettings): Promise<AgentSettings> => {
+        const usage = opts.usage && st.agent && !remote ? await opts.usage.get(st.agent, [st.model, st.modelLabel]).catch(() => undefined) : undefined
+        return usage ? { ...st, usage } : st
+      }
       const bot = () => (picked ??= registry.forTurn(turnParam) ?? opts.pcs?.forTurn(turnParam) ?? remote?.manager ?? registry.manager(botParam))
       // 0.7.2: ?bot=<group> (sessions no bot started) has sessions only, no conversation.
       const groupParam = botParam
@@ -354,12 +362,12 @@ export function createBridgeServer(opts: ServerOptions): Server {
             return send(res, 202, { ok: true, ...(await group.direct(id, text.trim())) })
           }
           case 'GET /sessions/settings':
-            return send(res, 200, await group.sessionSettings(sessionId(url)))
+            return send(res, 200, await withUsage(await group.sessionSettings(sessionId(url))))
           case 'POST /sessions/settings': {
             const { id, model, effort } = settingsChange(await readJson(req), true)
             const r = await group.setSessionSettings(id!, { model, effort })
             console.log(`group-session-settings group=${group.id} id=${id} model=${r.model} effort=${r.effort} by=${who.id}`)
-            return send(res, 200, r)
+            return send(res, 200, await withUsage(r))
           }
           // Clients load these for every bot they open: an empty conversation.
           case 'GET /state':
@@ -521,18 +529,18 @@ export function createBridgeServer(opts: ServerOptions): Server {
           return send(res, 202, { ok: true, ...(await bot().direct(id, text.trim())) })
         }
         case 'GET /agent-settings':
-          return send(res, 200, await bot().agentSettings())
+          return send(res, 200, await withUsage(await bot().agentSettings()))
         case 'POST /agent-settings': {
           const { model, effort } = settingsChange(await readJson(req), false)
-          return send(res, 200, await bot().setAgentSettings({ model, effort }))
+          return send(res, 200, await withUsage(await bot().setAgentSettings({ model, effort })))
         }
         case 'GET /sessions/settings':
-          return send(res, 200, await bot().sessionSettings(sessionId(url)))
+          return send(res, 200, await withUsage(await bot().sessionSettings(sessionId(url))))
         case 'POST /sessions/settings': {
           const { id, model, effort } = settingsChange(await readJson(req), true)
           const r = await bot().setSessionSettings(id!, { model, effort })
           console.log(`session-settings id=${id} model=${r.model} effort=${r.effort} by=${who.id}`)
-          return send(res, 200, r)
+          return send(res, 200, await withUsage(r))
         }
         case 'POST /sessions/new': {
           const { text } = await readJson(req)

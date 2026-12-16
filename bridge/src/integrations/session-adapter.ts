@@ -124,7 +124,7 @@ export class SessionAdapter implements Adapter {
 
   private toAgent(x: { model: string | null; effort: string | null; models: Array<{ id: string; label: string }>; efforts: string[] }): AgentSettings {
     const label = x.model ? (x.models.find((m) => m.id === x.model)?.label ?? modelLabel(x.model)) : null
-    return { ...x, modelLabel: label, how: `${this.opts.provider.label}: 다음 메시지부터 적용` }
+    return { ...x, modelLabel: label, agent: this.opts.provider.id, how: `${this.opts.provider.label}: 다음 메시지부터 적용` }
   }
 
   async closeBot(): Promise<{ warning?: string }> {

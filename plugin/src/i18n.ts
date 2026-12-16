@@ -62,6 +62,16 @@ export function translateDom(root: ParentNode = document): void {
 }
 
 export const EN: Record<string, string> = {
+  // What is left of the AI account (header, 설정, phone page).
+  '{0}시간': '{0}h',
+  '세션': 'session',
+  '주간': 'week',
+  '월간': 'month',
+  '{0} 주간': '{0} week',
+  '{0} {1}% 남음': '{0} {1}% left',
+  '{0} · {1} 리셋': '{0} · resets {1}',
+  '한도 ?': 'limit ?',
+  '남은 한도: 알 수 없음 (오래된 정보)': 'Usage left: unknown (old data)',
   // 0.8.9: every PC in one place.
   '모델·노력과 끄기는 {0} 에서 해요.': 'Model, effort and turning off: on {0}.',
   '그 PC': 'that PC',
