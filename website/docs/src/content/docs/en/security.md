@@ -48,6 +48,17 @@ By default requests pass through the **relay** (a Cloudflare Worker), which lets
 
 Bots act **with your permissions** inside your agent tool. Their rules (`CLAUDE.md`) make them ask before push, deploy, delete and similar, but rules are rules: protect important repositories with your agent tool's own permission settings too.
 
+## Commands that run without asking
+
+When an agent asks to run a command, the bridge allows it by itself only if the command **certainly just reads**. Everything else is asked on your glasses.
+
+- Allowed right away: `ls`, `cat`, `head`, `tail`, `grep`, `rg`, `find`, `wc`, `pwd`, and `git status`, `diff`, `log` and `show`. `2>&1` and `2>/dev/null` are fine.
+- Asked: sending output to a file (`>`), `$( )`, backticks, `&`, options that write or run something such as `find -delete`, secret files such as `.env` and keys, tests, builds and commits, and any command that cannot be read with certainty.
+
+Set `BRIDGE_ALLOWLIST` on the bridge to a comma-separated list of command beginnings to use it instead of the default list (for example `ls,cat,git status,npm test`). `none` asks for everything. Even when listed, the shell syntax above, secret files, `rm -rf`, force push, `sudo`, and commands that run other commands (`xargs`, `env`, `bash -c` and so on) are always asked. Listing `npm test` runs your project's test code without asking.
+
+Commands that the agent tool allows by itself never reach the bridge. Those follow that tool's own permission settings.
+
 ## Reporting a vulnerability
 
 Do not open a GitHub issue for security problems. Email **%SECURITY%** instead.

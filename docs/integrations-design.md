@@ -241,7 +241,9 @@ command text for the allowlist) than their ACP adapters.
 - Child processes get the bridge's environment minus `ORCA_*` (so the user's Orca hooks don't report
   bridge-run sessions as Orca panes).
 - Approvals default to asking (Claude `acceptEdits` = shell asks; Codex `untrusted` + `workspace-write`
-  sandbox). The bridge allowlist auto-approves only commands that certainly just read (rules at the top of
+  sandbox, sent again on every thread/resume; OpenCode: `opencode-rules.ts`, the user's own rules with
+  blanket allows turned into ask). Not checked live: codex-acp (its Codex default, on-request, runs
+  sandboxed commands without asking), Copilot CLI and `agy`. The bridge allowlist auto-approves only commands that certainly just read (rules at the top of
   `policy.ts`); tests, builds and commits are asked unless the owner lists them in `BRIDGE_ALLOWLIST`;
   unanswered approvals are denied after `BRIDGE_APPROVAL_TIMEOUT_S`.
 - The VS Code extension connects *out* to the bridge with a paired-device token (0.7.1 device model),
