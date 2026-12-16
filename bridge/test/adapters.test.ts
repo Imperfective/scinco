@@ -28,7 +28,7 @@ function mockHermes(key: string) {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       frame(1, { event: 'message.delta', delta: 'Looking. ' })
       frame(2, { event: 'tool.started', tool: 'terminal', preview: 'npm test' })
-      frame(3, { event: 'approval.request', command: 'npm test', description: 'run tests', choices: ['once', 'session', 'deny'], request_id: 'req-a' })
+      frame(3, { event: 'approval.request', command: 'git status', description: 'look at the changes', choices: ['once', 'session', 'deny'], request_id: 'req-a' })
       await new Promise<string>((r) => (approve = r))
       frame(4, { event: 'tool.completed', tool: 'terminal', preview: '5 passed, 1 failed' })
       frame(5, { event: 'approval.request', command: 'git push --force', description: 'force push', choices: ['once', 'deny'], request_id: 'req-b' })
@@ -58,7 +58,7 @@ test('hermes adapter: runs, SSE translation, request_id-scoped approvals, auto-a
     assert.deepEqual(h.calls.find((c) => c.path === '/v1/runs')?.body, { input: 'fix it', session_id: 'glasses' })
     const approvals = h.calls.filter((c) => c.path.endsWith('/approval')).map((c) => c.body)
     assert.deepEqual(approvals, [
-      { choice: 'once', request_id: 'req-a' }, // npm test: allowlisted, answered by the bridge
+      { choice: 'once', request_id: 'req-a' }, // git status only reads: answered by the bridge
       { choice: 'deny', request_id: 'req-b' }, // force push: the owner said no
     ])
     const asked = evs.filter((e) => e.type === 'approval_request') as any[]

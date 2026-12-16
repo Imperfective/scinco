@@ -14,7 +14,8 @@
 //   AGENT_MODEL / AGENT_EFFORT  claude-code / codex: initial model and effort
 //   CLAUDE_BIN / CLAUDE_PERMISSION_MODE (default acceptEdits)   CODEX_BIN / CODEX_APPROVAL_POLICY
 //                      (default untrusted) / CODEX_SANDBOX (default workspace-write)
-//   BRIDGE_ALLOWLIST   comma list of command prefixes auto-approved; "none" to ask for everything
+//   BRIDGE_ALLOWLIST   comma list of command prefixes auto-approved instead of the read-only default (what still
+//                      always asks: src/policy.ts); "none" to ask for everything
 //   BRIDGE_APPROVAL_TIMEOUT_S  deny unanswered approvals after N seconds (default 600, 0 = never)
 //   BRIDGE_WORKDIR     optional git dir; summary reads changed files + diff lines from it
 //   FAKE_STEP_MS       fake adapter pacing

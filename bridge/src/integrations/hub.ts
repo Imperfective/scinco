@@ -158,7 +158,7 @@ export class AgentHub {
         this.owned.set(key, o)
       }
       if (ev.type === 'approval_request' && !ev.options && classify(ev.command, this.allowlist) === 'auto-approve') {
-        // Same rule as the bot conversations: allowlisted commands (npm test, git status) just run.
+        // Same rule as the bot conversations: commands that only read (git status) or that the owner listed just run.
         void o.session.answer(ev.id, { choice: 'once' }).catch(() => {})
         return
       }

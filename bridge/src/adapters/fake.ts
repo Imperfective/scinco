@@ -110,7 +110,7 @@ export class FakeAdapter implements Adapter {
       () => emit({ type: 'tool', name: 'read_file', detail: 'src/auth/login.ts', phase: 'start' }),
       () => emit({ type: 'delta', text: 'login.ts 에서 null 체크 버그를 찾았습니다. ' }),
       () => emit({ type: 'tool', name: 'patch', detail: 'src/auth/login.ts', phase: 'end' }),
-      () => emit({ type: 'approval_request', id: `${turnId}-a1`, summary: 'npm test', choices: ['once', 'deny'], command: 'npm test' }),
+      () => emit({ type: 'approval_request', id: `${turnId}-a1`, summary: 'git status --short', choices: ['once', 'deny'], command: 'git status --short' }),
       () => emit({ type: 'tool', name: 'terminal', detail: 'npm test: 42 passed, 0 failed', phase: 'end' }),
       () => emit({ type: 'delta', text: '테스트 통과. ' }),
     ]
@@ -337,7 +337,7 @@ export class FakeAdapter implements Adapter {
   async steer(_turnId: string, _text: string): Promise<void> {}
 
   async approve(turnId: string, approvalId: string, choice: ApprovalChoice, option?: string): Promise<void> {
-    // a1 is answered by the bridge policy (npm test is allowlisted); it needs no wake-up here.
+    // a1 is answered by the bridge policy (git status only reads); it needs no wake-up here.
     this.turns.get(turnId)?.approvals.get(approvalId)?.({ choice, option })
   }
 
