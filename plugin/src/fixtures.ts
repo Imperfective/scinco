@@ -1,6 +1,6 @@
 // Fixture states for the extra screens (tests, and `?fixture=<name>` in the simulator for the
 // design mockups under design/extra/). Not used on the phone.
-import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type DeviceInfo, type Ui, type UsageWindow } from './screens.ts'
+import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type DeviceInfo, type Session, type Ui, type UsageWindow } from './screens.ts'
 
 const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
 const sessions = sortSessions([
@@ -304,6 +304,40 @@ export const itemScreens: Record<string, Ui> = {
   'items-3-session-options': { ...orch, settings, version: '0.8.2', screen: 'session', session: w1, focus: 1 },
   'items-4-group': { ...v074Screens['v4-2-group-blocked'], version: '0.8.2' },
 }
+// Orca Items in "Needs you" beside the sessions that ask: options, plain words, two questions.
+const orcaItem = (id: string, number: number, name: string, age: number, item: Omit<NonNullable<Session['item']>, 'number'>): Session => ({
+  id: `item:${id}:e${number}`, name, state: 'answer', summary: item.decisions[0]?.question ?? item.body.split('\n').at(-1)!, canDirect: true, updatedAt: now - age,
+  text: [`#${number} ${name}`, item.body, ...item.decisions.map((d) => [d.question, ...d.options.map((o, i) => `${i + 1}. ${o.label}`)].join('\n'))].join('\n\n'), item: { number, ...item },
+})
+const lamp = orcaItem('lamp', 12, '거실 조명 자동화', 5 * 60_000, {
+  body: '조명 3개를 연결했고 손으로 켜고 끄는 건 잘 돼요.\n저녁에 깜빡하고 안 켜는 날이 많아서 자동화 규칙을 만들어 봤어요.',
+  decisions: [{ question: '해가 진 뒤 조명을 자동으로 켤까요?', recommended: 0, options: [
+    { label: '켜기', detail: '해 지고 10분 뒤에 세 개를 모두 켜고, 밤 12시에 꺼요' }, { label: '거실만 켜고 다른 방은 지금처럼 손으로 켜기', detail: '부엌과 복도는 그대로예요' }, { label: '자동화 삭제', detail: '만든 규칙을 모두 지워요' },
+  ] }],
+})
+const album = orcaItem('album', 15, '가족 앨범 이름', 15 * 60_000, { body: '사진 240장을 골라 앨범으로 묶었어요.\n표지는 바닷가 사진으로 골랐어요.\n\n앨범 이름을 무엇으로 할지 알려 주세요.', decisions: [] })
+const menu = orcaItem('menu', 18, '주간 식단표', 30 * 60_000, { body: '이번 주 식단표 초안이 있어요.', decisions: [
+  { question: '며칠 치를 만들까요?', recommended: 1, options: [{ label: '5일' }, { label: '7일' }] },
+  { question: '장보기 목록도 같이 만들까요?', options: [{ label: '네' }, { label: '아니요' }] },
+] })
+const withOrca: Ui = { ...orch, settings, version: '0.8.10', sessions: sortSessions([...orchSessions, lamp, album, menu]), focus: 0 }
+const openOrca = (session: Session, focus: number, more: Partial<Ui> = {}): Ui => ({ ...withOrca, screen: 'session', session, focus, ...more })
+export const orcaItemScreens: Record<string, Ui> = {
+  'oi-1-bot': withOrca,
+  'oi-2-asks': { ...withOrca, screen: 'asks', focus: 1 },
+  'oi-3-options': openOrca(lamp, 1),
+  'oi-3b-long-option': openOrca(lamp, 2),
+  'oi-3c-risky-armed': openOrca(lamp, 3, { armed: true }),
+  'oi-3d-read': openOrca(lamp, 0),
+  'oi-4-plain': openOrca(album, 1),
+  'oi-5-two-first': openOrca(menu, 1),
+  'oi-5b-two-second': openOrca(menu, 1, { picks: { id: menu.id, list: ['7일'] } }),
+  'oi-6-speak': openOrca(album, 0, { screen: 'speak', intent: 'direct', heard: '' }),
+  'oi-7-heard': openOrca(album, 0, { screen: 'heard', intent: 'direct', heard: '여름 바다로 해 줘' }),
+  'oi-8-note': { ...withOrca, screen: 'asks', sessions: orchSessions.map((x) => (x.state === 'answer' ? { ...x, state: 'working' as const } : x)),
+    bots: [{ id: withOrca.bot.id, name: withOrca.bot.name, purpose: '', state: 'idle', live: 0, last: '', itemsNote: '이 PC 의 Orca 항목은 여기서 안 보여요. 그 PC 의 Orca 에서 확인하세요' }] },
+}
+Object.assign(itemScreens, orcaItemScreens)
 // 0.8.3: a long Korean reply on the bot screen is paged, never cut ("…" was a regression).
 const longReply = {
   prompt: 'CLAUDE.md 정리 상태 알려줘', status: 'completed' as const,

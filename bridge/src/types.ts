@@ -153,6 +153,20 @@ export interface SessionInfo {
    * Claude Code terminal (/model, /effort). Absent where it cannot (a Codex terminal, a closed one).
    */
   settings?: 'chat' | 'terminal'
+  /**
+   * An Orca Item in "Needs you" (items.ts), not a session: POST /sessions/direct with its id sends
+   * the owner's answer to the bot that owns it.
+   */
+  item?: ItemRef
+}
+
+export interface ItemRef {
+  /** Its number in Orca ("#12"). */
+  number: number
+  /** Its questions with their options; none: answered in the owner's own words. */
+  decisions: Array<{ question: string; options: Array<{ label: string; detail?: string }>; recommended?: number; multi?: boolean }>
+  /** What it says before the question, without the options. */
+  body: string
 }
 
 /** Finished sessions older than this go behind the "지난 세션" entry. */

@@ -43,6 +43,23 @@ export interface Session {
   agent?: string
   /** 0.8.5: its model / effort can be changed here (bridge GET/POST /sessions/settings). */
   settings?: 'chat' | 'terminal'
+  /** Not a session: an Orca Item in "Needs you" (bridge items.ts), answered like a question. */
+  item?: OrcaItem
+}
+
+export interface ItemDecision {
+  question: string
+  options: Array<{ label: string; detail?: string }>
+  recommended?: number
+  /** Several options may be chosen: said, not tapped. */
+  multi?: boolean
+}
+export interface OrcaItem {
+  number: number
+  /** None: the item is answered in the owner's own words. */
+  decisions: ItemDecision[]
+  /** What it says before the question. */
+  body: string
 }
 
 export type ScreenId = 'pcs' | 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'botset'
@@ -121,6 +138,8 @@ export interface BotCard {
   reach?: { ok: boolean; reason?: string; open?: string }
   /** A bot on another PC: talked to from here, turned off / deleted / set up on that PC. */
   remote?: boolean
+  /** Why its Orca Items may be missing from 확인 필요 (an older Orca, a PC that only shares its bots). */
+  itemsNote?: string
 }
 
 /**
@@ -241,6 +260,8 @@ export interface Ui {
    * `bot` = it comes from that bot (another bot asks / sent a notice); else a session of this bot.
    */
   banner?: { id: string; name: string; bot?: string; botName: string; kind?: 'answer' | 'notice'; pc?: string }
+  /** An open Orca Item with several questions: the answers so far (`id`: the item's row). */
+  picks?: { id: string; list: string[] }
   /** The voice screens start a new request from the list instead of replying in a session. */
   fresh?: boolean
   /** Voice: new worker session / instruction about `session` (default: talk to Glass). */
@@ -461,14 +482,17 @@ function historyButtons(ui: Ui): Button[] {
   return []
 }
 
+/** A session of its own: not the bot's conversation, the button test or an Orca Item. */
+const isSession = (s: Session): boolean => !s.main && !s.test && !s.item
+
 /** Live (needs-answer or working) sessions Glass started. */
 export function liveSessions(ui: Ui): Session[] {
-  return ui.sessions.filter((s) => !s.main && !s.test && s.state !== 'done')
+  return ui.sessions.filter((s) => isSession(s) && s.state !== 'done')
 }
 
 /** Finished sessions ("지난 세션"), newest first. */
 export function pastSessions(ui: Ui): Session[] {
-  return ui.sessions.filter((s) => !s.main && !s.test && s.state === 'done').sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+  return ui.sessions.filter((s) => isSession(s) && s.state === 'done').sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
 }
 
 /** "세션 2 ●": live sessions, ● when one needs an answer, ○ when they only work. */
@@ -485,7 +509,7 @@ export function sessionsLabel(ui: Ui): string {
 export function relatedSession(ui: Ui): Session | undefined {
   const text = ui.active || ui.approval ? `${ui.reply}\n${ui.approval?.summary ?? ''}` : (ui.done?.text ?? '')
   if (!text.trim()) return undefined
-  const others = ui.sessions.filter((s) => !s.main && !s.test).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+  const others = ui.sessions.filter(isSession).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
   return others.find((s) => s.dispatchId && text.includes(s.dispatchId))
     ?? others.find((s) => s.name.trim().length >= 2 && text.includes(s.name.trim()))
 }
@@ -618,6 +642,13 @@ export function setButtons(ui: Ui): Button[] {
 /** One session's actions: the numbered options of its question, 직접 지시, 묻기, 끄기·닫기 (second tap). */
 function sessionActions(ui: Ui): Button[] {
   const s = ui.session
+  if (s?.item) {
+    const d = itemQuestion(ui)
+    return [
+      ...(d?.options ?? []).map((o, i) => ({ label: o.label, action: `sopt:${i}`, n: i + 1, rec: i === d!.recommended, arm: riskyPick(s, d!, o) })),
+      d ? { label: tr('기타 · 말로 답하기'), short: tr('기타 · 말로'), action: 'direct' } : { label: tr('말로 답하기'), action: 'direct' },
+    ]
+  }
   const live = s && s.state !== 'done'
   // 0.8.2: a worker's question with numbered options gets the numbered choice buttons first.
   const c = sessionChoices(s)
@@ -630,6 +661,44 @@ function sessionActions(ui: Ui): Button[] {
     // 0.8.7: the last is 설정 (this session's 모델·노력 and 세션 끄기·닫기), like the bot's.
     ...(s && (s.settings || !live || s.canStop) ? [SET_BUTTON] : []),
   ]
+}
+
+// ── Orca Items in "Needs you": answered on the session screen, one question after another ───────
+/** How many of the open item's questions are answered already. */
+export const itemStep = (ui: Ui): number => (ui.picks && ui.picks.id === ui.session?.id ? ui.picks.list.length : 0)
+
+/** The question the open item asks now (none: it is answered in the owner's own words). */
+export function itemQuestion(ui: Ui): ItemDecision | undefined {
+  return ui.session?.item?.decisions[itemStep(ui)]
+}
+
+/** An option that deletes, ships or overwrites something, going by everything said about it. */
+function riskyPick(s: Session, d: ItemDecision, o: { label: string; detail?: string }): boolean {
+  return DANGER.test([s.name, d.question, o.label, o.detail ?? ''].join(' ')) && !SAFE_OPTION.test(o.label)
+}
+
+/** One answer to the open item: more questions to go (`picks`), or everything to send (`text`). */
+export function itemAnswer(ui: Ui, s: Session, answer: string): { picks: NonNullable<Ui['picks']> } | { text: string } {
+  const ds = s.item?.decisions ?? []
+  const list = [...(ui.picks?.id === s.id ? ui.picks.list : []), answer]
+  if (list.length < ds.length) return { picks: { id: s.id, list } }
+  return { text: ds.length > 1 ? ds.map((d, i) => `${d.question} → ${list[i]}`).join('\n') : answer }
+}
+
+/** The item screen's left side: the question, then what it says, or the whole option under ▶. */
+function itemLeft(ui: Ui, s: Session): string[] {
+  const d = itemQuestion(ui)
+  const n = s.item!.decisions.length
+  const q = d ? `${n > 1 ? `${itemStep(ui) + 1}/${n} ` : ''}${d.question}${d.multi ? ` ${tr('(여러 개면 말로)')}` : ''}` : s.summary
+  const cutTo = (lines: string[], max: number) => (lines.length > max ? [...lines.slice(0, max - 1), fit(lines[max - 1] + ' …', LEFT_TEXT_W)] : lines)
+  const top = cutTo(wrap(clean(q).replace(/\s+/g, ' '), LEFT_TEXT_W), 3)
+  const at = buttons(ui)[ui.focus]
+  const o = at?.action.startsWith('sopt:') ? d?.options[Number(at.action.slice(5))] : undefined
+  const more = o
+    ? [...wrap(`${at!.n} ${clean(o.label)}${at!.rec ? tr(' (추천)') : ''}`, LEFT_TEXT_W), ...(o.detail ? wrap(clean(o.detail), LEFT_TEXT_W) : [])]
+    // The question is on top already: not once more as the text's last line.
+    : saidLines((s.item!.body || s.text || '').split('\n').filter((l, i, all) => i < all.length - 1 || clean(l).trim() !== clean(q).trim()).join('\n'), LEFT_TEXT_W).filter((l) => l)
+  return [...top, '', ...cutTo(more, GRID_LINES - top.length - 1)]
 }
 
 // ── Work items (0.8.2): the bot's sessions as a numbered list "#1 …", like the status summary ──
@@ -698,6 +767,10 @@ export function sessionOptions(s?: Session): string[] {
 /** The options and the recommended one ("(추천)") of a worker's question; bullets only right under a "?" line. */
 export function sessionChoices(s?: Session): { options: string[]; recommended?: number } {
   const none = { options: [] }
+  if (s?.item) {
+    const d = s.item.decisions[0]
+    return d ? { options: d.options.map((o) => o.label), ...(d.recommended !== undefined ? { recommended: d.recommended } : {}) } : none
+  }
   if (!s || s.state !== 'answer' || !takesDirect(s)) return none
   const lines = (s.text || s.summary || '').split('\n').map((l) => l.trim())
   while (lines.length && !lines.at(-1)) lines.pop()
@@ -1002,7 +1075,7 @@ export function buttons(ui: Ui): Button[] {
     case 'heard':
       return [
         {
-          label: ui.intent === 'new' ? tr('새 세션 시작') : ui.intent === 'tell' ? tr('{0}에게 묻기', botName(ui)) : ui.intent === 'direct' ? tr('세션에 보내기')
+          label: ui.intent === 'new' ? tr('새 세션 시작') : ui.intent === 'tell' ? tr('{0}에게 묻기', botName(ui)) : ui.intent === 'direct' ? (ui.session?.item ? tr('답 보내기') : tr('세션에 보내기'))
             : ui.intent === 'botname' ? tr('다음: 할 일 말하기') : ui.intent === 'botpurpose' ? tr('봇 만들기') : ui.fresh ? tr('새 요청 보내기') : tr('보내기'),
           action: 'send',
         },
@@ -1036,7 +1109,7 @@ export function homeItems(ui: Ui): Session[] {
 
 /** Worker sessions on the list (not Glass, not the extra rows). */
 export function workerCount(ui: Ui): number {
-  return ui.sessions.filter((s) => !s.main && !s.test).length
+  return ui.sessions.filter(isSession).length
 }
 
 /** Glass has said nothing yet and no session exists. */
@@ -1500,6 +1573,15 @@ export function render(ui: Ui): Page {
     case 'session': {
       // Level 3: one worker Glass started. What it said last on the left, its actions on the right.
       const s = ui.session!
+      if (s.item) {
+        head = header(`${fit(`◁ ${ICON.answer} ${clean(name)}`, LEFT_TEXT_W - px(`  #${s.item.number}`) - 14)}  #${s.item.number}`, '')
+        addLeft(itemLeft(ui, s), 38)
+        addButtons()
+        const n = buttons(ui)[ui.focus]?.n
+        hint = ui.armed && n ? tr('● 한 번 더: {0}번 보내기   다른 동작: 취소', n)
+          : itemStep(ui) ? tr('▲▼ 이동  ● 선택  ●● 앞 질문  길게: 말로 답하기') : tr('▲▼ 이동  ● 선택  ●● 확인 필요  길게: 말로 답하기')
+        break
+      }
       // 0.8.5: the session's model next to its state, once loaded ("작업 중 · Opus 5.5").
       const state = s.state === 'done' ? tr('지난 세션') : STATE_LABEL[s.state]
       head = header(`${fit(`◁ ${ICON[s.state]} ${name}`, LEFT_TEXT_W - px(state) - 14)}  ${state}`, sessionModelText(ui))
@@ -1747,13 +1829,14 @@ export function render(ui: Ui): Page {
       // 0.8.2 "확인 필요": the items waiting on the owner, numbered as on the bot screen.
       const list = askItems(ui)
       const s = list[ui.focus]
+      const note = ui.bots?.find((b) => b.id === ui.bot?.id)?.itemsNote
       head = header(tr('● {0}  확인 필요 {1}', bot, list.length), '')
       addLeft(s ? [
         fit(`● #${ui.focus + 1} ${clean(s.main ? bot : s.name)}`, LEFT_TEXT_W),
         ...wrap(clean(s.summary || tr('답변 기다림')).replace(/\s+/g, ' '), LEFT_TEXT_W).slice(0, 4),
         '',
-        ...wrap(s.main || sessionOptions(s).length ? tr('● 열면 질문과 번호 선택지가 나와요') : tr('● 열어서 직접 지시로 답해요'), LEFT_TEXT_W),
-      ] : [tr('확인할 것이 없어요')], 38, s ? BRIGHT : DIM)
+        ...wrap(s.main || sessionOptions(s).length ? tr('● 열면 질문과 번호 선택지가 나와요') : s.item ? tr('● 열어서 말로 답해요') : tr('● 열어서 직접 지시로 답해요'), LEFT_TEXT_W),
+      ] : [tr('확인할 것이 없어요'), ...(note ? ['', ...wrap(clean(note), LEFT_TEXT_W).slice(0, 4)] : [])], 38, s ? BRIGHT : DIM)
       addButtons()
       hint = tr('▲▼ 이동  ● 열기  ●● 뒤로')
       break
@@ -1839,9 +1922,9 @@ export function render(ui: Ui): Page {
       break
     }
     case 'speak': {
-      head = ui.intent === 'notify' ? tr('● 에디터  알림 듣는 중') : ui.intent === 'new' ? tr('● 새 세션  듣는 중') : ui.intent === 'tell' ? tr('● {0}  {1}에게 묻기', name, bot) : ui.intent === 'direct' ? tr('● {0}  직접 지시 듣는 중', name)
+      head = ui.intent === 'notify' ? tr('● 에디터  알림 듣는 중') : ui.intent === 'new' ? tr('● 새 세션  듣는 중') : ui.intent === 'tell' ? tr('● {0}  {1}에게 묻기', name, bot) : ui.intent === 'direct' ? (ui.session?.item ? tr('● {0}  답 듣는 중', name) : tr('● {0}  직접 지시 듣는 중', name))
         : ui.intent === 'botname' ? tr('● 새 봇  이름 듣는 중') : ui.intent === 'botpurpose' ? tr('● 새 봇 {0}  할 일 듣는 중', clean(ui.newBot?.name ?? '')) : ui.fresh ? tr('● 새 요청  듣는 중') : tr('● {0}  듣는 중', name)
-      const say = ui.intent === 'notify' ? tr('에디터에 띄울 알림을 말하세요') : ui.intent === 'new' ? tr('새 세션에서 할 일을 말하세요') : ui.intent === 'tell' ? tr('이 세션에 대해 {0} 에게 물어보세요', bot) : ui.intent === 'direct' ? tr('세션에 바로 보낼 지시를 말하세요')
+      const say = ui.intent === 'notify' ? tr('에디터에 띄울 알림을 말하세요') : ui.intent === 'new' ? tr('새 세션에서 할 일을 말하세요') : ui.intent === 'tell' ? tr('이 세션에 대해 {0} 에게 물어보세요', bot) : ui.intent === 'direct' ? (ui.session?.item ? tr('답을 말하세요') : tr('세션에 바로 보낼 지시를 말하세요'))
         : ui.intent === 'botname' ? tr('새 봇의 이름을 말하세요 (예: 리서치)') : ui.intent === 'botpurpose' ? tr('이 봇이 할 일을 한 문장으로 말하세요') : ui.fresh ? tr('할 일을 말하세요') : tr('편하게 말하세요')
       addLeft([levelBar(ui.levels), fit(ui.voiceNote ?? say, LEFT_TEXT_W)], 38)
       boxes.at(-1)!.h = 60
@@ -1858,6 +1941,7 @@ export function render(ui: Ui): Page {
         : ui.intent === 'new' && ui.where?.cwd ? tr('{0} 로 {1} 에서 새 세션을 시작할까요?', agentLabel, folderName(ui.where.cwd))
         : ui.intent === 'new' ? tr('이 일로 새 세션을 시작할까요? {0} 가 워커를 띄워요.', bot)
         : ui.intent === 'tell' ? tr('{0} 에게 {1} 에 대해 물을까요?', bot, name)
+        : ui.intent === 'direct' && ui.session?.item ? tr('{0} 에게 이 답을 보낼까요?', bot)
         : ui.intent === 'direct' ? tr('{0} 에 바로 보낼까요? {1} 를 거치지 않아요.', name, bot)
         : ui.intent === 'botname' ? tr('이 이름으로 할까요? 다음에 할 일을 말해요.')
         : ui.intent === 'botpurpose' ? tr('이 봇을 만들까요? 자기 폴더와 규칙으로 따로 돌아요.')
@@ -1959,7 +2043,10 @@ export function backOf(ui: Ui, ctx: BackContext = {}): { to: 'exit' } | { to: Sc
     case 'bots': return { to: severalPcs(ui) ? 'pcs' : 'exit' }
     case 'result':
     case 'convo': return top
-    case 'session': return { to: 'list' }
+    case 'session':
+      // An Orca Item: the question before this one, else 확인 필요.
+      if (itemStep(ui)) return { to: 'session', patch: { picks: { id: ui.session!.id, list: ui.picks!.list.slice(0, -1) } } }
+      return { to: ui.session?.item ? 'asks' : 'list' }
     case 'full':
     case 'botset': return { to: worker ? 'session' : convo }
     case 'model':

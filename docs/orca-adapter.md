@@ -15,7 +15,25 @@
 | 상태 | `orca agent show <id> --json` | `places[].state` = `working\|blocked\|waiting\|done`. `blocked`/`waiting` 을 "사람 필요"로 안경에 표시 |
 | 워커 목록 | `orca orchestration worker-list --limit 100 --json` | `coordinatedFrom` 이 없는 것 = 이 서버의 코디네이터(Glass)가 띄운 워커. `workspace`(worktree id)로 `agent list` 와 맞춰 제목·상태·마지막 말을 씀 |
 | 워커 끄기 | `orca orchestration worker-stop --dispatch <ctx>` / `worker-release --dispatch <ctx>` | 작업 중이면 stop(Dispatch 를 막고 그 에이전트 터미널과 헬퍼만 닫음, worktree 는 그대로), 끝났으면 release(Orca 가 쥔 터미널만 닫음. 소유자가 열어 둔 것은 안 닫음 → `canStop` 아님). 없는 dispatch 는 `dispatch_not_found` |
+| 소유자를 기다리는 항목 | `orca bot item list --bot <봇> --status needs-you --limit 50 --json` | 실제 실행 확인(읽기만). 아래 "Needs you 항목" |
 | 중단 | `orca agent send <id> "STOP: …" --now` | 채팅 턴을 끊는 명령이 없어 `--now` 로 진행 중인 턴을 조종하는 것이 최선 |
+
+## Needs you 항목
+
+봇의 Orca 항목(Item) 가운데 **Needs you** 인 것을 안경·폰의 "확인 필요 (n)" 에 같이 보여 줍니다 (`bridge/src/items.ts`).
+
+- **읽기**: 질문과 선택지는 `item list` 에 함께 옵니다(`question.text`, `question.decisions[].replies[]`). 선택지가 없는 항목은
+  글에서 번호 목록이나 "~할까요?" 를 찾아 버튼을 만들고, 그것도 없으면 말로 답합니다. 봇마다 15초 동안 기억하고,
+  한 PC 에 동시에 3개까지만 묻습니다. 실패하거나 명령이 없는 옛 Orca 여도 목록은 그대로 나오고, 이유를 한 줄로 알립니다.
+- **빼는 것**: 미뤄 둔 항목(`snoozedUntil` 전), 같은 질문이 채팅에 이미 열려 있는 항목.
+- **답하기**: 소유자의 답을 항목에 적는 공개 명령이 Orca 에 없습니다. `item comment`·`item set` 은 **봇 이름으로** 남으므로 쓰지
+  않습니다. 대신 그 봇의 Home Chat 에 소유자의 메시지로 보냅니다(`agent send`):
+  `항목 답변 (#12 「제목」): <답>` 과 질문, 그리고 항목 상태를 직접 바꿔 달라는 말. 그래서 Orca 화면의 항목은
+  **봇이 바꿀 때까지** Needs you 로 남고, 항목 기록에 소유자의 댓글이 생기지 않습니다.
+- **보내기 직전에** 항목을 다시 읽어 질문이 바뀌었거나 이미 처리됐으면 보내지 않습니다(409). 같은 답은 한 번만 보냅니다. 봇이
+  대화에서 다른 것을 묻고 있으면 그 질문에 먼저 답해야 합니다. 새 메시지가 그 질문을 닫아 버리기 때문입니다.
+- **보낸 뒤** 봇이 일하는 동안 항목을 숨깁니다. 전달에 실패하면 바로, 봇이 10분이 지나도 그대로 두면 그때 다시 나옵니다.
+- **안 되는 곳**: 봇에게 말하기만 되는 PC(`limited`), 꺼진 PC, Scinco 가 폴더에 만든 봇(`home:<dir>`, Orca 의 봇이 아님).
 
 ## 빠진 것 ("안경 → Orca 봇"에 필요한 것)
 
@@ -37,6 +55,7 @@
    `requestId`, `agent launch` 의 `orcaSessionId`, `agent read` 의 `entries[]`.
 6. **원격 Orca(서버에 Orca 설치 → 봇 상주) 시나리오:** `--environment <host>` 로 같은 명령을 원격에 보낼 수 있어
    브리지는 그대로 쓰고 `ORCA_BIN` 대신 실행 인자에 `--environment` 를 붙이면 됩니다(다음 단계에서 옵션 추가).
+7. **소유자가 항목에 답하는 CLI 가 없음.** 필요: 예를 들어 `orca bot item answer <번호>`. 지금은 위처럼 봇에게 메시지로 보냅니다.
 
 ## 프로젝트 추가·제거 (봇이 할 일)
 

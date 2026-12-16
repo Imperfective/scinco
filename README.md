@@ -46,6 +46,8 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 - 봇은 PC 의 Orca 에서 도는 Claude 채팅입니다. 봇마다 자기 폴더(규칙 `CLAUDE.md`, 기억 `NOTES.md`)가 있고,
   긴 일은 워커 세션으로 맡깁니다. 안경에서 봇 → 세션 → 내용 세 단계로 보고, 직접 지시하고, 닫습니다.
 - 봇이 결정을 물으면 안경·폰에 번호 버튼이 뜹니다. 위험한 선택(push, 배포, 삭제 …)은 두 번 눌러야 합니다.
+- Orca 의 **Needs you** 항목도 그 봇의 "확인 필요 (n)" 에 함께 나옵니다(등록한 다른 PC 의 봇 포함). 고르거나 말한 답은
+  그 봇에게 내 메시지로 가고, 항목 상태는 봇이 바꿉니다. 자세히: [docs/orca-adapter.md](docs/orca-adapter.md#needs-you-항목)
 - 모델·노력 바꾸기, 봇 만들기·끄기·삭제, 연결된 기기 관리.
 
 <p>
@@ -231,6 +233,9 @@ Website: **[scinco.dev](https://scinco.dev/en/)** · Docs: [docs.scinco.dev](htt
   instructions, stop and close sessions.
 - When a bot needs a decision, numbered buttons appear on the glasses and phone. Risky choices (push, deploy,
   delete …) need a second tap.
+- Orca Items in **Needs you** are listed there too, for bots on your other registered PCs as well. The answer you tap
+  or say goes to that bot as your message, and the bot updates its item. Details:
+  [docs/design/multi-pc.md](docs/design/multi-pc.md#orca-items-that-need-the-owner)
 - Change model and effort, make / turn off / delete bots, manage paired devices.
 
 ### Every PC in one place

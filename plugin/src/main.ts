@@ -15,6 +15,7 @@ import { APP_NAME, EDITION, t as tr, translateDom } from './i18n.ts'
 import { checkBridge, setupPublic, showSetup, wakeAudio, wireAddPc } from './public.ts'
 import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
+import { itemAnswer, itemQuestion, itemStep, itemText, workItems } from './screens'
 import { PC_ICON, currentPc, historyBot, historyPages, pcCardLine, pcCardState, remoteBlocked, severalPcs, takesDirect } from './screens'
 
 const PUBLIC = EDITION === 'public'
@@ -147,6 +148,8 @@ let phoneSessSettings: string | null = null
 let phoneSessSetup: string | null = null
 let phoneKey = ''
 let phoneKillArmed: string | null = null
+/** An Orca Item's dangerous option that was tapped once. */
+let phoneItemArmed = ''
 let phoneCloseAllArmed = false
 let phoneSettingsOpen = false
 /** "봇 삭제" warning on the phone: the bot, and whether 삭제 was tapped once. */
@@ -172,6 +175,7 @@ function phoneGo(level: PhoneLevel, session: string | null = null): void {
   phoneLevel = level
   phoneSession = session
   phoneKillArmed = null
+  phoneItemArmed = ''
   phoneCloseAllArmed = false
   phoneBotOffArmed = null
   phoneNewArmed = false
@@ -186,11 +190,11 @@ function phoneGo(level: PhoneLevel, session: string | null = null): void {
 
 function phoneHome(): void {
   const s = phoneSession ? ui.sessions.find((x) => x.id === phoneSession) : undefined
-  if (phoneLevel === 'session' && !s) phoneLevel = 'sessions'
+  if (phoneLevel === 'session' && !s) phoneLevel = phoneSession?.startsWith('item:') ? 'bot' : 'sessions'
   const group = isGroup(ui)
   const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
   const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
-    phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, phoneSessSetup, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings,
+    phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, phoneSessSetup, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings, ui.picks, phoneItemArmed,
     ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk,
     ui.pc, ui.pcs?.map((p) => [p.key, p.state, p.live, p.asks, p.bots.length, p.note]), phonePcArmed, links.length])
   if (key === phoneKey) return
@@ -341,6 +345,16 @@ function phoneHome(): void {
       acts.appendChild(box)
     }
     if (group) return
+    // Orca Items that wait on the owner, numbered as on the glasses.
+    workItems(ui).forEach((x, i) => {
+      if (!x.item) return
+      const b = el('button', '', tr('확인 필요: {0}', itemText(ui, x, i).replace(/^● /, '')))
+      b.style.cssText = 'display:block;width:100%;text-align:left'
+      b.onclick = () => phoneGo('session', x.id)
+      acts.appendChild(b)
+    })
+    const note = ui.bots.find((b) => b.id === ui.bot.id)?.itemsNote
+    if (note) acts.appendChild(el('div', 'usage', note))
     const rel = relatedSession(ui)
     if (rel) {
       const b = el('button', 'alt', tr('세션 보기 · {0}', rel.name))
@@ -399,6 +413,8 @@ function phoneHome(): void {
 
   // Level 3: one session.
   if (!s) return
+  phoneItem(s)
+  if (s.item) return
   const sm = ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined
   $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${sm ? ` · ${settingsText(sm)}` : ''}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
   $('susage').textContent = usageLines(sm).join('\n')
@@ -432,6 +448,59 @@ function phoneHome(): void {
   kill.hidden = live && !s.canStop
   const word = live ? tr('끄기') : tr('닫기')
   kill.textContent = phoneKillArmed === s.id ? tr('한 번 더 눌러 {0}', word) : tr('세션 {0}', word)
+}
+
+/** Level 3 for an Orca Item: what it says, its question's numbered options, and the box for other words. */
+function phoneItem(s: Session): void {
+  const box = $('sopts')
+  box.replaceChildren()
+  box.hidden = !s.item
+  $('sdirect').textContent = s.item ? tr('답 보내기') : tr('직접 지시')
+  $<HTMLTextAreaElement>('sprompt').placeholder = s.item ? (s.item.decisions.length ? tr('기타 · 직접 입력') : tr('답을 쓰세요')) : tr('이 세션에 보낼 말')
+  if (!s.item) return
+  for (const id of ['sask', 'sset', 'ssetrow', 'ssettingsbox']) $(id).hidden = true
+  $('sdirect').hidden = false
+  $('susage').textContent = ''
+  $('stitle').textContent = `● ${s.name} · ${tr('Orca 항목 #{0}', s.item.number)}`
+  $('stext').textContent = s.text || s.summary
+  const view: Ui = { ...ui, session: s, screen: 'session', connected: true, armed: false }
+  const d = itemQuestion(view)
+  if (!d) return
+  const step = itemStep(view)
+  box.appendChild(el('div', 'q', `${s.item.decisions.length > 1 ? `${step + 1}/${s.item.decisions.length} ` : ''}${d.question}`))
+  for (const b of buttons(view)) {
+    if (!b.n) continue
+    const key = `${s.id}/${step}/${b.n}`
+    const o = d.options[b.n - 1]
+    const x = el('button', b.rec ? 'opt rec' : 'opt', phoneItemArmed === key ? tr('{0} 한 번 더 눌러 확인', b.n) : `${choiceText(b)}${o.detail ? ` · ${o.detail}` : ''}`)
+    x.onclick = () => {
+      if (b.arm && phoneItemArmed !== key) phoneItemArmed = key
+      else return void phoneAnswer(s, o.label)
+      phoneHome()
+    }
+    box.appendChild(x)
+  }
+  if (step) {
+    const back = el('button', 'opt other', tr('앞 질문으로'))
+    back.onclick = () => {
+      ui.picks = { id: s.id, list: ui.picks!.list.slice(0, -1) }
+      phoneItemArmed = ''
+      phoneHome()
+    }
+    box.appendChild(back)
+  }
+}
+
+async function phoneAnswer(s: Session, text: string): Promise<void> {
+  phoneItemArmed = ''
+  for (const b of Array.from($('sopts').querySelectorAll('button'))) b.disabled = true
+  await sendText(text, s, 'direct')
+  const open = ui.sessions.some((x) => x.id === s.id)
+  if (!open || itemStep({ ...ui, session: s })) $<HTMLTextAreaElement>('sprompt').value = ''
+  if (!open) phoneGo('bot')
+  $('homemsg').textContent = open ? (ui.toast ?? '') : tr('{0} 에게 답을 보냈어요', botName(ui))
+  phoneKey = ''
+  phoneHome()
 }
 
 /** The phone's PC list: tap opens that PC's bots; one that is off can be taken from the list. */
@@ -656,9 +725,15 @@ async function refreshSessions(): Promise<void> {
     if (now) ui.session = now
     else if (ui.screen === 'session' && !ui.session.main) {
       // Closed elsewhere (phone, /chat): back to the list.
-      ui.screen = 'list'
-      ui.session = undefined
       ui.armed = false
+      if (ui.session.item) {
+        // An Orca Item answered or changed elsewhere: what still needs the owner, if anything.
+        toast(tr('처리됐거나 질문이 바뀐 항목이에요'))
+        toAsks()
+      } else {
+        ui.screen = 'list'
+        ui.session = undefined
+      }
     }
   }
   // Another session just started waiting for the owner: banner it on the screen they are on.
@@ -1350,11 +1425,24 @@ function openItem(id: string): Promise<void> | void {
   return open(s)
 }
 
+/** "확인 필요": what waits on the owner, the cursor on `id`; the bot screen when nothing does. */
+function toAsks(id?: string): void {
+  const at = askItems(ui).findIndex((s) => s.id === id)
+  if (!askItems(ui).length) return toBot()
+  ui.session = mainSession()
+  ui.screen = 'asks'
+  ui.focus = Math.max(0, at)
+  ui.armed = false
+  draw()
+}
+
 /** Level 3: one session's content and actions. */
 function open(s: Session): Promise<void> | void {
   if (s.kind === 'new') return openWhere('session')
   if (s.kind) return
   ui.session = s
+  if (ui.picks?.id !== s.id) ui.picks = undefined
+  if (ui.banner?.id === s.id) ui.banner = undefined // it led here
   // 0.8.5: 글보기 is the first button; a question with numbered options lands on option 1.
   ui.focus = sessionOptions(s).length ? 1 : 0
   ui.page = 0
@@ -1673,6 +1761,23 @@ async function sendText(text: string, about?: Session, intent: Intent = 'glass')
     return toBot()
   }
   try {
+    if (worker?.item) {
+      // The owner's answer to an Orca Item: after its last question it goes to the bot that owns it.
+      const a = itemAnswer(ui, worker, text)
+      if ('picks' in a) {
+        ui.picks = a.picks
+        toast(tr('답 {0}/{1}. 다음 질문이에요', a.picks.list.length, worker.item.decisions.length))
+        return open(ui.sessions.find((s) => s.id === worker.id) ?? worker)
+      }
+      const r = await client.direct(worker.id, a.text)
+      diag('item-answer', { steered: r.steered })
+      ui.picks = undefined
+      ui.sessions = ui.sessions.filter((s) => s.id !== worker.id)
+      if (r.turnId && !r.steered) follow(r.turnId, `[#${worker.item.number} ${worker.name}] ${a.text}`)
+      toast(tr('{0} 에게 답을 보냈어요', botName(ui)), 4000)
+      void refreshSessions()
+      return toBot()
+    }
     if (intent === 'direct' && worker) {
       const r = await client.direct(worker.id, text)
       diag('direct', { id: worker.id.slice(0, 24), via: r.via })
@@ -1732,7 +1837,16 @@ async function sendText(text: string, about?: Session, intent: Intent = 'glass')
     ui.armed = false
     draw()
   } catch (err) {
-    toast(errText(err))
+    toast(errText(err), worker?.item ? 6000 : undefined)
+    if (worker?.item) {
+      // Not sent: the item stays open (or the next refresh says it is gone); back from the voice screen.
+      ui.session = worker
+      ui.screen = 'session'
+      ui.focus = 0
+      ui.armed = false
+      draw()
+      void refreshSessions()
+    }
   }
 }
 
@@ -1988,6 +2102,10 @@ async function act(action: string): Promise<void> {
       return draw()
     }
     ui.armed = false
+    if (s?.item) {
+      const o = itemQuestion(ui)?.options[i]
+      return o ? sendText(o.label, s, 'direct') : undefined
+    }
     if (!s || !opts[i]) return
     return sendText(`${i + 1}. ${opts[i]}`, s, 'direct')
   }
@@ -2236,7 +2354,12 @@ function goBack(): Promise<void> | void {
     case 'model': return b.patch?.pick ? act('pick:model') : modelBack()
     case 'editor': return b.to === 'editor' ? act('ed:menu') : toBots('+editors')
     case 'devices': return toBots('+devices')
-    case 'session': return toList(ui.session?.id)
+    case 'session':
+      if (b.to === 'session') {
+        Object.assign(ui, b.patch, { focus: 1 }) // an item with several questions: the one before
+        return draw()
+      }
+      return b.to === 'asks' ? toAsks(ui.session?.id) : toList(ui.session?.id)
     case 'full':
     case 'botset': return toOrigin()
     case 'bots': return toPcs()
@@ -2642,6 +2765,7 @@ function wirePhoneUi(settings: Settings): void {
   $('sdirect').onclick = () => {
     const got = sessionText()
     if (!got) return
+    if (got[0].item) return void phoneAnswer(got[0], got[1])
     void sendText(got[1], got[0], 'direct').then(() => {
       $<HTMLTextAreaElement>('sprompt').value = ''
       $('homemsg').textContent = tr('{0} 에 보냈어요', got[0].name)
@@ -2781,7 +2905,8 @@ async function main(): Promise<void> {
     // `&phone=sessions|session:<id>`: the phone page at that level (screenshots).
     const phone = params.get('phone')
     if (phone) {
-      const [lv, id] = phone.split(':')
+      const [lv, ...rest] = phone.split(':')
+      const id = rest.join(':') || undefined
       phoneLevel = lv === 'session' ? 'session' : lv === 'sessions' ? 'sessions' : lv === 'bots' ? 'bots' : 'bot'
       phoneSession = id ?? null
       phoneSettingsOpen = params.has('phone_settings')

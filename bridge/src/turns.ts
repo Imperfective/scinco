@@ -2,6 +2,7 @@
 // and the approval policy sitting between the adapter and the glasses.
 
 import { answerFor, parseQuestion, type ConfirmRequest } from './confirm.ts'
+import { answerMessage, isItemId, itemRow, optionText, unasked, type OwnerItems, type Settled } from './items.ts'
 import { T, W } from './lang.ts'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -55,6 +56,8 @@ export interface TurnManagerOptions {
   dismissedFile?: string
   /** The bot this conversation is (0.7.0: several bots). Default "Glass". */
   botName?: string
+  /** The bot's Orca Items that wait on the owner (items.ts). */
+  items?: OwnerItems
 }
 
 export const NOTICE_PROMPT = '(Glass 알림)'
@@ -294,7 +297,10 @@ export class TurnManager {
     if (option !== undefined && !free && !options?.includes(option)) {
       throw new HttpError(400, options ? `option must be one of: ${options.join(' | ')}` : 'this approval takes no option')
     }
+    const asked = turn.events.findLast((e) => e.type === 'approval_request' && e.id === approvalId)
     const next = await this.resolve(turn, approvalId, choice, 'user', option)
+    // The bot may have put the same question on one of its Orca Items: answered here, not asked twice.
+    if (!turn.test && asked?.type === 'approval_request') this.opts.items?.answeredInChat(asked.summary, this.settled(next ?? turn.id))
     return { turnId: next ?? turn.id }
   }
 
@@ -350,6 +356,43 @@ export class TurnManager {
     await this.opts.adapter.steer(turn.id, text)
     this.record(turn, { type: 'tool', name: T('지시 전달', 'Instruction'), detail: text })
     return { turnId: turn.id, steered: true }
+  }
+
+  /** Why the bot's Orca Items may be missing from the list; none when they were read. */
+  get itemsNote(): string | undefined {
+    return this.opts.items?.note
+  }
+
+  /** How a turn ended, for what was sent in it. */
+  private settled(turnId: string): () => Settled {
+    return () => {
+      const t = this.turns.find((x) => x.id === turnId)
+      if (t && !t.closed) return 'running'
+      const done = t?.events.findLast((e) => e.type === 'done')
+      return done?.type === 'done' && done.status !== 'completed' ? 'failed' : 'ok'
+    }
+  }
+
+  /** The bot's Orca Items as session rows, without those whose question is open in a chat on the list. */
+  private async itemRows(rows: SessionInfo[]): Promise<SessionInfo[]> {
+    return this.opts.items ? unasked(await this.opts.items.list(), rows).map(itemRow) : []
+  }
+
+  /**
+   * The owner's answer to an Orca Item: their own message in the chat of the bot that owns it. Sent
+   * only while Orca still has that question open, and never over a question the bot asks in its chat
+   * (a new message there would close it unanswered).
+   */
+  private async answerItem(id: string, text: string): Promise<{ id: string; via: 'glass'; turnId: string; steered: boolean }> {
+    if (!this.opts.items) throw new HttpError(404, `no item ${id}`)
+    return this.opts.items.answer(id, async (item) => {
+      const busy = this.active()
+      if (busy && !busy.test && (busy.ask || busy.pending.size)) {
+        throw new HttpError(409, T(`${this.bot} 가 대화에서 먼저 묻고 있어요. 그 질문에 답한 뒤 보내세요`, `${this.bot} is asking something in its chat. Answer that first`))
+      }
+      const r = await this.steer(answerMessage(item, optionText(item, text)))
+      return { result: { id, via: 'glass' as const, ...r }, settled: this.settled(r.turnId) }
+    })
   }
 
   /** Looks up one of the backend's sessions (not Glass, not the button test, not a closed one). */
@@ -445,6 +488,13 @@ export class TurnManager {
    * Glass answers about that worker; otherwise "세션 지시 (…): <text>", Glass carries it to the worker.
    */
   async tell(id: string, text: string, ask = false): Promise<{ turnId: string; steered: boolean }> {
+    if (isItemId(id)) {
+      const item = (await this.opts.items?.list())?.find((i) => i.id === id)
+      if (!item) throw new HttpError(404, `no item ${id}`)
+      if (ask) return this.steer(`${W.ask} (${item.title}, ${T('항목', 'item')} #${item.number}): ${text}`)
+      const { turnId, steered } = await this.answerItem(id, text)
+      return { turnId, steered }
+    }
     const s = await this.other(id)
     const ref = s.dispatchId ?? s.id.replace(/^orca_session_id:/, '')
     return this.steer(`${ask ? W.ask : W.tell} (${s.name}, ${ref}): ${text}`)
@@ -455,6 +505,7 @@ export class TurnManager {
    * Glass started (dispatchId). When the worker has no live input left, Glass carries it instead.
    */
   async direct(id: string, text: string): Promise<{ id: string; via: 'chat' | 'terminal' | 'glass'; turnId?: string; steered?: boolean }> {
+    if (isItemId(id)) return this.answerItem(id, text)
     const s = await this.other(id)
     if (!s.dispatchId && !s.canDirect) throw new HttpError(409, `${s.name} 은(는) ${this.bot} 가 띄운 세션이 아니에요`)
     if (!this.opts.adapter.direct) throw new HttpError(501, `${this.adapterName} cannot message sessions directly`)
@@ -536,7 +587,7 @@ export class TurnManager {
     return { ...base, state: 'done', summary: line(sum.headline), text: sum.text, updatedAt: turn.events.at(-1)?.at }
   }
 
-  /** Glass first, then the backend's other sessions; needs-answer, working, done; newest first. */
+  /** Glass first, then the backend's other sessions and its open Orca Items; needs-answer, working, done; newest first. */
   async sessions(): Promise<SessionInfo[]> {
     const now = Date.now()
     const others = (this.opts.adapter.sessions ? await this.opts.adapter.sessions().catch(() => []) : [])
@@ -544,7 +595,9 @@ export class TurnManager {
       .map((s) => (s.state === 'done' && now - (s.updatedAt ?? 0) > OLD_SESSION_MS ? { ...s, old: true } : s))
     const rank = { answer: 0, working: 1, done: 2 }
     const test = this.testSession()
-    return [...(test ? [test] : []), this.mainSession(), ...others].sort((a, b) =>
+    const main = this.mainSession()
+    const items = await this.itemRows([main, ...others])
+    return [...(test ? [test] : []), main, ...others, ...items].sort((a, b) =>
       Number(!!b.test) - Number(!!a.test) || rank[a.state] - rank[b.state] || Number(!!b.main) - Number(!!a.main) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
   }
 

@@ -62,6 +62,22 @@ export function translateDom(root: ParentNode = document): void {
 }
 
 export const EN: Record<string, string> = {
+  // Orca Items in "Needs you" (확인 필요).
+  '(여러 개면 말로)': '(say several)',
+  '▲▼ 이동  ● 선택  ●● 앞 질문  길게: 말로 답하기': '▲▼ move  ● select  ●● last question  hold: speak',
+  '▲▼ 이동  ● 선택  ●● 확인 필요  길게: 말로 답하기': '▲▼ move  ● select  ●● needs you  hold: speak',
+  '● 열어서 말로 답해요': '● Open and answer by voice',
+  '● {0}  답 듣는 중': '● {0}  listening (answer)',
+  '답을 말하세요': 'Say your answer',
+  '{0} 에게 이 답을 보낼까요?': 'Send this answer to {0}?',
+  '{0} 에게 답을 보냈어요': 'Answer sent to {0}',
+  '답 {0}/{1}. 다음 질문이에요': 'Answer {0}/{1}. Next question',
+  '처리됐거나 질문이 바뀐 항목이에요': 'This item was handled or its question changed',
+  'Orca 항목 #{0}': 'Orca item #{0}',
+  '답 보내기': 'Send answer',
+  '확인 필요: {0}': 'Needs you: {0}',
+  '앞 질문으로': 'Previous question',
+  '답을 쓰세요': 'Write your answer',
   // What is left of the AI account (header, 설정, phone page).
   '{0}시간': '{0}h',
   '세션': 'session',

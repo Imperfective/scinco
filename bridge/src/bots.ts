@@ -59,6 +59,8 @@ export interface BotCard {
   remote?: boolean
   /** Groups (0.7.4): can its bot be talked to from here; `reason` (one line) when not. */
   reach?: { ok: boolean; reason?: string; open?: string }
+  /** Its Orca Items in "Needs you" are not (all) counted here: why, one line. */
+  itemsNote?: string
 }
 
 /** What makes and drives bots on one backend. */
@@ -230,16 +232,18 @@ export class BotRegistry {
       const m = this.manager(bot.id)
       const rows: SessionInfo[] = await m.sessions().catch(() => [m.mainSession()])
       const main = rows.find((s) => s.main) ?? m.mainSession()
-      const workers = rows.filter((s) => !s.main && !s.test)
+      const workers = rows.filter((s) => !s.main && !s.test && !s.item)
+      const items = rows.filter((s) => s.item)
       const live = workers.filter((s) => s.state !== 'done')
-      const asks = live.filter((s) => s.state === 'answer').length + (main.state === 'answer' || rows.some((s) => s.test) ? 1 : 0)
+      const asks = live.filter((s) => s.state === 'answer').length + (main.state === 'answer' || rows.some((s) => s.test) ? 1 : 0) + items.length
       const state: BotCard['state'] = asks ? 'answer' : main.state === 'working' || live.length ? 'working' : 'idle'
       const notice = m.lastNotice()
-      const updatedAt = Math.max(main.updatedAt ?? 0, ...workers.map((s) => s.updatedAt ?? 0)) || undefined
+      const updatedAt = Math.max(main.updatedAt ?? 0, ...[...workers, ...items].map((s) => s.updatedAt ?? 0)) || undefined
+      const note = m.itemsNote
       return {
         id: bot.id, name: bot.name, purpose: bot.purpose, default: !!bot.isDefault, state, ...(bot.provider ? { agent: bot.provider } : {}), live: live.length, asks,
         last: flat(main.summary ?? '').slice(0, 160), ...(updatedAt ? { updatedAt } : {}),
-        ...(notice ? { notice: { turnId: notice.turnId, at: notice.at } } : {}),
+        ...(notice ? { notice: { turnId: notice.turnId, at: notice.at } } : {}), ...(note ? { itemsNote: note } : {}),
       }
     }))
   }
