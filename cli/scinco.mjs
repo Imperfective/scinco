@@ -102,7 +102,7 @@ function orcaJson(orca, args, timeout = 30_000) {
 
 function checkOrca() {
   const orca = findOrca()
-  if (!orca) die(T('Orca CLI 를 찾지 못했어요. Orca 를 설치하고 한 번 열어 로그인한 뒤 다시 실행하세요 (https://orca.so).', 'Orca CLI not found. Install Orca, open it once and sign in, then run this again.'))
+  if (!orca) die(T('Orca CLI 를 찾지 못했어요.\n  다음: https://orca.dev 에서 Orca 를 설치하고 한 번 열어 로그인한 뒤 `scinco setup` 을 다시 실행하세요.', 'Orca CLI not found.\n  Next: install Orca from https://orca.dev, open it once and sign in, then run `scinco setup` again.'))
   ok(`Orca CLI: ${orca}`)
   const st = orcaJson(orca, ['status'])
   if (!st.ok || !st.result?.runtime?.reachable) {
@@ -381,10 +381,19 @@ function address() {
   return null
 }
 
+/** The QR is a convenience: without the voice install there is no qrcode module, so say how to get it in one line, never a Traceback. */
 function printQr(text) {
   const py = join(DATA, 'stt-venv', 'bin', 'python')
-  if (existsSync(py) && spawnSync(py, ['-c', 'import qrcode; q=qrcode.QRCode(border=1); q.add_data(__import__("sys").argv[1]); q.print_ascii(invert=True)', text], { stdio: 'inherit' }).status === 0) return
-  if (which('qrencode')) spawnSync('qrencode', ['-t', 'ANSIUTF8', '-m', '1', text], { stdio: 'inherit' })
+  const tries = [
+    [py, ['-c', 'import qrcode; q=qrcode.QRCode(border=1); q.add_data(__import__("sys").argv[1]); q.print_ascii(invert=True)', text]],
+    ['qrencode', ['-t', 'ANSIUTF8', '-m', '1', text]],
+  ]
+  for (const [cmd, args] of tries) {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })
+    if (r.status === 0 && r.stdout) return void process.stdout.write(r.stdout)
+  }
+  const install = IS_MAC ? 'brew install qrencode' : 'sudo apt install qrencode'
+  console.log(T(`(QR 은 생략했어요: qrcode 모듈이 없어요. QR 도 보려면: ${install})`, `(QR skipped: no qrcode module. To see it too: ${install})`))
 }
 
 async function pair() {

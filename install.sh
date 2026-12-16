@@ -31,7 +31,7 @@ else
     if [ -n "$cand" ] && [ -x "$cand" ] && node_ok "$cand"; then NODE="$cand"; break; fi
   done
 fi
-[ -n "$NODE" ] || fail "Node.js 22.18 or newer is needed (https://nodejs.org), or install Orca first (it brings its own)."
+[ -n "$NODE" ] || fail "Node.js 22.18 or newer is needed (https://nodejs.org). If Orca is not installed yet, install it from https://orca.dev (it brings its own Node), then run this again."
 say "Node: $NODE"
 
 command -v tar >/dev/null 2>&1 || fail "tar is needed"

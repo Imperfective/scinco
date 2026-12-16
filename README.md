@@ -54,7 +54,7 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 
 | 도구 | 상태 | 어떻게 |
 |---|---|---|
-| [Orca](https://orca.so) | 지원 | 봇 = Orca 의 Claude 채팅, 긴 일은 Orca 워커 세션 |
+| [Orca](https://orca.dev) | 지원 | 봇 = Orca 의 Claude 채팅, 긴 일은 Orca 워커 세션 |
 | Claude Code (`claude`) | 베타 | "+ 새 세션"/"+ 새 봇" 에서 에이전트로 고르기 (내 계정으로 로그인된 CLI) |
 | OpenAI Codex (`codex`) | 베타 | 같은 방식 (`codex app-server`) |
 | ACP 에이전트 | 베타 | OpenCode, Gemini CLI, Claude Code ACP 어댑터, Antigravity(`agy`), GitHub Copilot CLI 등 |
@@ -83,7 +83,7 @@ CLI 를 브리지가 실행할 뿐이고, Scinco 는 AI 계정 정보를 보관�
 
 - Even Realities G2 안경과 Even 앱 (iPhone 또는 Android)
 - PC: macOS 또는 Linux (Windows 는 아직 지원 안 함)
-- PC 에 [Orca](https://orca.so) 설치, 로그인, Orca 에 Claude Code 설치 후 **내 Claude 계정(구독)으로 로그인**.
+- PC 에 [Orca](https://orca.dev) 설치, 로그인, Orca 에 Claude Code 설치 후 **내 Claude 계정(구독)으로 로그인**.
   봇은 내 Claude 사용량으로 돕니다.
 - Node.js 22.18 이상 (없으면 Orca 에 들어 있는 Node 를 씁니다), 음성 입력에는 python3 (venv)
 
@@ -217,7 +217,7 @@ Scinco 는 무료입니다. 연결, 봇, 세션, 승인, 음성, 알림이 모�
 
 | Tool | Status | How |
 |---|---|---|
-| [Orca](https://orca.so) | Supported | A bot is a Claude chat in Orca; long work goes to Orca worker sessions |
+| [Orca](https://orca.dev) | Supported | A bot is a Claude chat in Orca; long work goes to Orca worker sessions |
 | Claude Code (`claude`) | Beta | Pick it as the agent in "+ New session" / "+ New bot" (your own signed-in CLI) |
 | OpenAI Codex (`codex`) | Beta | The same (`codex app-server`) |
 | ACP agents | Beta | OpenCode, Gemini CLI, the Claude Code ACP adapter, Antigravity (`agy`), GitHub Copilot CLI and others |
@@ -249,7 +249,7 @@ CLIs, signed in with your own accounts; Scinco never holds AI credentials.
 
 - Even Realities G2 glasses and the Even app (iPhone or Android)
 - A PC with macOS or Linux (Windows: not supported yet)
-- [Orca](https://orca.so) installed and signed in on that PC, with Claude Code installed in Orca and **signed in
+- [Orca](https://orca.dev) installed and signed in on that PC, with Claude Code installed in Orca and **signed in
   with your own Claude account/subscription**. Your bots run on your Claude usage.
 - Node.js 22.18+ (Orca's bundled Node is used if you have none); python3 with venv for voice input
 
