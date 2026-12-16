@@ -56,10 +56,12 @@ p { text-wrap: pretty; }
 .install button:hover { background: var(--border); }
 .no-js .install button { display: none; } .no-js .install { padding-right: 20px; }
 .hero-in > div { max-width: 100%; } .os { max-width: 100%; } .os-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 12px; }
-.no-js .os-tabs { display: none; } .no-js .term [data-os]:not(:first-child) { display: none; } .no-js .os-panel + .os-panel { margin-top: 22px; }
+.os-name { font-weight: 700; margin-bottom: 8px; } .os-panel + .os-panel { margin-top: 26px; }
+.os-on .os-name { display: none; } .os-on .os-panel { margin-top: 0; }
 .os-where { color: var(--muted); font-size: .95rem; margin-top: 10px; }
 .final .os .tab { color: #45405e; } .final .os .tab:hover { color: var(--ink); } .final .os .tab[aria-selected="true"] { background: var(--ink); color: var(--cream); }
 .os-where .badge { margin-right: 2px; } .final .os-where .badge { color: #9a4312; }
+.final p.os-name { color: var(--ink); font-size: 1rem; margin: 0 0 8px; }
 .final p.os-where { color: #45405e; font-size: .95rem; margin: 10px 0 0; }
 [hidden] { display: none !important; }
 

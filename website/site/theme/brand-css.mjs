@@ -10,7 +10,8 @@ export const FONTS = [
   ['JetBrains Mono', 400, 'JetBrainsMono-Regular.woff2'],
 ]
 
-export function brandCss(b) {
+/** `font` gives the address of a font file, with its hash (asset-urls.mjs). */
+export function brandCss(b, fontUrl) {
   const { color: c, theme, font, radius, shadow } = b.tokens
   const vars = (th, dark) => `
   --bg: ${th.bg}; --surface: ${th.surface}; --surface-2: ${th.surfaceAlt}; --border: ${th.border};
@@ -18,7 +19,7 @@ export function brandCss(b) {
   --brand: ${th.brand}; --hero: ${dark ? th.surfaceAlt : c.mint}; --line: ${dark ? th.border : '#E8DFD3'};
   --shadow: ${dark ? shadow.pixelDark : shadow.pixel};`
   return `/* Generated from the brand kit (brand/tokens.json) by site/theme/brand-css.mjs. Do not edit. */
-${FONTS.map(([f, w, file]) => `@font-face { font-family: '${f}'; src: url('/fonts/${file}') format('woff2'); font-weight: ${w}; font-style: normal; font-display: swap; }`).join('\n')}
+${FONTS.map(([f, w, file]) => `@font-face { font-family: '${f}'; src: url('${fontUrl(`/fonts/${file}`)}') format('woff2'); font-weight: ${w}; font-style: normal; font-display: swap; }`).join('\n')}
 :root {
   --ink: ${c.ink}; --peach: ${c.peach}; --cream: ${c.cream}; --tail: ${c.tail}; --tail-deep: ${c.tailDeep};
   --blush: ${c.blush}; --mint: ${c.mint}; --night: ${c.night}; --lilac: ${c.lilac}; --lens: #000;

@@ -2,16 +2,19 @@
 // scinco.dev: a static homepage in Korean (/), English (/en/), Japanese (/ja/) and Simplified Chinese (/zh/). No dependencies and no external requests (fonts,
 // analytics, CDNs); one small same-origin script (public/site.js) for the demo, tabs and reveals, and the page works
 // without it. usage: node build.mjs  → dist/
-import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEMO, LANGS, MULTI_PC_SHIPPED, TOOLS } from './content/index.mjs'
+import { checkAssetUrls, versioned } from './theme/asset-urls.mjs'
 import { brandCss } from './theme/brand-css.mjs'
 import { loadBrand } from './theme/load-brand.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const out = join(here, 'dist')
 const brand = loadBrand()
+/** The address of a built stylesheet, script or font: new exactly when the file is. */
+const asset = (path) => versioned(out, path)
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -46,10 +49,12 @@ function page(t) {
     ['powershell', 'PS>', `irm ${b.urls.installWindows} | iex`],
     ['cmd', 'C:\\>', `powershell -ExecutionPolicy Bypass -Command "irm ${b.urls.installWindows} | iex"`],
   ]
-  // Without the script all three are shown, one below the other; site.js makes them tabs and picks the visitor's system.
+  // As built, all three are shown one below the other, each with its system's name, and need neither script nor style.
+  // site.js turns them into tabs (.os-on) and picks the visitor's system.
   const install = (id) => `<div class="os" data-os-box>
-      <div class="os-tabs" role="tablist" aria-label="${esc(t.os.pick)}">${commands.map(([os], i) => `<button type="button" role="tab" class="tab" id="${id}-${os}" aria-controls="${id}-${os}-panel" data-os="${os}" aria-selected="${i === 0}">${esc(t.os.tabs[i])}</button>`).join('')}</div>
+      <div class="os-tabs" role="tablist" aria-label="${esc(t.os.pick)}" hidden>${commands.map(([os], i) => `<button type="button" role="tab" class="tab" id="${id}-${os}" aria-controls="${id}-${os}-panel" data-os="${os}" aria-selected="${i === 0}">${esc(t.os.tabs[i])}</button>`).join('')}</div>
       ${commands.map(([os, prompt, command], i) => `<div class="os-panel" role="tabpanel" id="${id}-${os}-panel" aria-labelledby="${id}-${os}" data-os="${os}">
+        <p class="os-name">${esc(t.os.tabs[i])}</p>
         <div class="install"><code data-prompt="${esc(prompt)}" tabindex="0">${esc(command)}</code><button type="button" data-copy="${esc(command)}" data-done="${esc(t.hero.copied)}">${esc(t.hero.copy)}</button></div>
         <p class="os-where">${os === 'posix' ? '' : badge('beta') + ' '}${esc(t.os.where[i])}</p>
       </div>`).join('\n      ')}
@@ -86,11 +91,11 @@ ${alternates((l) => l.path)}
 <meta property="og:image:height" content="630">
 <meta property="og:locale" content="${t.ogLocale}">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preload" href="/fonts/Pretendard${jp ? 'JP' : ''}-Regular.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/Pretendard${jp ? 'JP' : ''}-Bold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/brand.css">
-<link rel="stylesheet" href="/site.css">
-<script src="/site.js" defer></script>
+<link rel="preload" href="${asset(`/fonts/Pretendard${jp ? 'JP' : ''}-Regular.woff2`)}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${asset(`/fonts/Pretendard${jp ? 'JP' : ''}-Bold.woff2`)}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="${asset('/brand.css')}">
+<link rel="stylesheet" href="${asset('/site.css')}">
+<script src="${asset('/site.js')}" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">${esc(t.skip)}</a>
@@ -167,7 +172,7 @@ ${alternates((l) => l.path)}
       <div class="head reveal"><h2>${title(t.how.title, t.code)}</h2></div>
       <ol class="steps">${t.how.steps.map(([h, body]) => `<li class="reveal"><h3>${esc(h)}</h3><p>${esc(body)}</p></li>`).join('')}</ol>
     </div>
-    <div class="term reveal" aria-hidden="true"><pre><code>${commands.map(([os, prompt, command]) => `<span data-os="${os}"><span class="c-p">${esc(prompt)}</span> ${esc(command)}
+    <div class="term reveal" aria-hidden="true"><pre><code>${commands.map(([os, prompt, command], i) => `<span data-os="${os}"${i ? ' hidden' : ''}><span class="c-p">${esc(prompt)}</span> ${esc(command)}
 <span class="c-p">${esc(prompt)}</span> scinco pair</span>`).join('')}
 
 <span class="c-dim">${esc(t.how.term[0])}</span>  abcd-efgh-jkmn
@@ -286,8 +291,8 @@ function legal(name, lang) {
 <link rel="alternate" hreflang="en" href="${brand.urls.site}${path('en')}">
 <link rel="alternate" hreflang="x-default" href="${brand.urls.site}${path('en')}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/brand.css">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="${asset('/brand.css')}">
+<link rel="stylesheet" href="${asset('/site.css')}">
 </head>
 <body>
 <main class="legal">
@@ -303,7 +308,7 @@ rmSync(out, { recursive: true, force: true })
 cpSync(join(here, 'public'), out, { recursive: true })
 for (const [path, file] of Object.entries(brand.files)) cpSync(file, join(out, path))
 cpSync(join(here, '../screens'), join(out, 'screens'), { recursive: true })
-writeFileSync(join(out, 'brand.css'), brandCss(brand))
+writeFileSync(join(out, 'brand.css'), brandCss(brand, asset))
 writeFileSync(join(out, 'manifest.webmanifest'), JSON.stringify({
   name: brand.name, short_name: brand.name, start_url: '/', display: 'browser',
   background_color: brand.tokens.color.mint, theme_color: brand.tokens.theme.light.bg,
@@ -322,7 +327,7 @@ writeFileSync(join(out, 'robots.txt'), brand.noindex
   : `User-agent: *\nAllow: /\n\nSitemap: ${brand.urls.site}/sitemap.xml\nSitemap: ${brand.urls.docs}/sitemap-index.xml\n`)
 writeFileSync(join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${[...LANGS.map((l) => l.path), '/privacy', '/terms', '/en/privacy', '/en/terms'].map((p) => `<url><loc>${brand.urls.site}${p}</loc></url>`).join('')}</urlset>\n`)
 // Pages serves 404.html for unknown paths (without it, every path falls back to the homepage).
-writeFileSync(join(out, '404.html'), `<!doctype html><html lang="ko" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>404 · ${brand.name}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/brand.css"><link rel="stylesheet" href="/site.css"></head><body><main class="final"><div class="wrap center"><img class="scinco-pixel sprite big" src="/mark.svg" width="96" height="96" alt=""><h2>404</h2><p class="section-lead center">페이지를 찾을 수 없어요. · Page not found.</p><div class="cta-row center"><a class="btn btn-primary" href="/">홈으로</a><a class="btn btn-ghost" href="/en/">Home</a></div></div></main></body></html>`)
+writeFileSync(join(out, '404.html'), `<!doctype html><html lang="ko" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>404 · ${brand.name}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="${asset('/brand.css')}"><link rel="stylesheet" href="${asset('/site.css')}"></head><body><main class="final"><div class="wrap center"><img class="scinco-pixel sprite big" src="/mark.svg" width="96" height="96" alt=""><h2>404</h2><p class="section-lead center">페이지를 찾을 수 없어요. · Page not found.</p><div class="cta-row center"><a class="btn btn-primary" href="/">홈으로</a><a class="btn btn-ghost" href="/en/">Home</a></div></div></main></body></html>`)
 for (const l of LANGS) {
   mkdirSync(join(out, l.path), { recursive: true })
   writeFileSync(join(out, l.path, 'index.html'), page(l))
@@ -331,5 +336,4 @@ for (const name of ['privacy', 'terms']) {
   writeFileSync(join(out, name + '.html'), legal(name, 'ko'))
   writeFileSync(join(out, 'en', name + '.html'), legal(name, 'en'))
 }
-if (!existsSync(join(out, 'fonts/Pretendard-Regular.woff2'))) console.warn('missing fonts: run tools/subset-fonts.sh')
-console.log('built', out)
+console.log('built', out, `(${checkAssetUrls(out)} stylesheet, script and font addresses carry their hash)`)

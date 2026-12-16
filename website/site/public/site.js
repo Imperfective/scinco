@@ -37,7 +37,7 @@
     return { tabs, select }
   }
 
-  // The install command for each system: tabs, starting with the visitor's own. A choice counts for the whole page.
+  // The install command for each system: the page has them one below the other; here they become tabs, starting with the visitor's own. A choice counts for the whole page.
   const boxes = [...document.querySelectorAll('[data-os-box]')]
   const osTabs = boxes.map((box) => tablist(box.querySelector('[role=tablist]'), (tab, user) => {
     if (user) pickOs(tab.dataset.os)
@@ -46,6 +46,7 @@
     document.querySelectorAll('[data-os]:not([role=tab])').forEach((el) => { el.hidden = el.dataset.os !== os })
     for (const { tabs } of osTabs) tabs.forEach((t) => { t.setAttribute('aria-selected', String(t.dataset.os === os)); t.tabIndex = t.dataset.os === os ? 0 : -1 })
   }
+  boxes.forEach((box) => { box.classList.add('os-on'); box.querySelector('[role=tablist]').hidden = false })
   if (boxes.length) pickOs(/^win/i.test(navigator.userAgentData?.platform || navigator.platform || '') ? 'powershell' : 'posix')
 
   // Copy the install command.

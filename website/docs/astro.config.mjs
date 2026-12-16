@@ -9,6 +9,7 @@ import { unified } from '@astrojs/markdown-remark'
 import { writeFileSync, copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkAssetUrls, versioned } from '../site/theme/asset-urls.mjs'
 import { brandCss } from '../site/theme/brand-css.mjs'
 import { loadBrand } from '../site/theme/load-brand.mjs'
 import { remarkBrandTokens } from './src/remark-brand-tokens.mjs'
@@ -17,14 +18,16 @@ const brand = loadBrand()
 const here = (p) => new URL(p, import.meta.url)
 mkdirSync(here('./src/styles/'), { recursive: true })
 mkdirSync(here('./src/assets/'), { recursive: true })
-writeFileSync(here('./src/styles/brand.css'), brandCss(brand))
 copyFileSync(brand.files['/logo.svg'], here('./src/assets/logo.svg'))
 copyFileSync(brand.files['/logo-on-dark.svg'], here('./src/assets/logo-on-dark.svg'))
 for (const f of ['/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/og-image.png', '/mark.svg']) copyFileSync(brand.files[f], here('./public' + f))
 rmSync(here('./public/screens/'), { recursive: true, force: true })
 cpSync(here('../screens/'), here('./public/screens/'), { recursive: true })
 // Subset fonts made by site/tools/subset-fonts.sh (shared with the homepage).
+rmSync(here('./public/fonts/'), { recursive: true, force: true })
 cpSync(here('../site/public/fonts/'), here('./public/fonts/'), { recursive: true })
+const font = (path) => versioned(fileURLToPath(here('./public/')), path)
+writeFileSync(here('./src/styles/brand.css'), brandCss(brand, font))
 // Starlight falls back to the default language (Korean), so Japanese and Chinese get the English page instead.
 // The copies start with the marker below, are refreshed on every build and are git-ignored.
 const MARK = '# generated from en/'
@@ -48,6 +51,8 @@ export default defineConfig({
   site: brand.urls.docs,
   markdown: { processor: unified({ remarkPlugins: [[remarkBrandTokens, tokens]] }) },
   integrations: [
+    // Astro's own files have a hash in their name; the fonts get theirs as ?v=.
+    { name: 'check-asset-urls', hooks: { 'astro:build:done': ({ dir }) => void checkAssetUrls(fileURLToPath(dir), /^\/_astro\//) } },
     starlight({
       title: { ko: `${brand.name} 문서`, en: `${brand.name} Docs`, ja: `${brand.name} Docs`, 'zh-CN': `${brand.name} Docs` },
       // The lockup (ink wordmark on light, cream on dark) replaces the title text.
@@ -68,7 +73,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
         // Preview deploys (*.pages.dev) stay out of search engines.
         ...(brand.noindex ? [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } }] : []),
-        { tag: 'link', attrs: { rel: 'preload', href: '/fonts/Pretendard-Regular.woff2', as: 'font', type: 'font/woff2', crossorigin: '' } },
+        { tag: 'link', attrs: { rel: 'preload', href: font('/fonts/Pretendard-Regular.woff2'), as: 'font', type: 'font/woff2', crossorigin: '' } },
       ],
       lastUpdated: false,
       pagination: true,

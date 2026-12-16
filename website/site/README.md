@@ -8,6 +8,9 @@ and terms, which the homepage build also serves as `/privacy`, `/terms`, `/en/pr
 | Homepage (KO `/`, EN `/en/`, JA `/ja/`, ZH `/zh/`) | `site/` | `node site/build.mjs` → `site/dist` (no dependencies, one small script) | `scinco-site` → scinco.dev |
 | Docs (KO `/`, EN `/en/`) | `docs/` (Astro Starlight) | `cd docs && npm ci && npx astro build` → `docs/dist` | `scinco-docs` → docs.scinco.dev |
 
+Stylesheets, scripts and fonts are requested as `/name?v=<hash of the file>` (`site/theme/asset-urls.mjs`), because browsers keep
+fixed-name files for hours. Both builds fail when a page or stylesheet asks for one without its current hash.
+
 ## Brand
 
 The brand kit in `brand/` (see `brand/BRAND.md`) is the source:
