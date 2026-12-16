@@ -535,10 +535,10 @@ export function usageNow(st?: AgentSettings, now = Date.now()): { windows: Usage
   return { windows, tight }
 }
 
-/** "주간 6% 남음", "5시간 95% 남음", "Fable 주간 40% 남음"; "!" in front when little is left. */
+/** "주간 6% 남음", "5시간 95% 남음", "Fable 주간 40% 남음"; "! " in front when little is left. */
 export function windowText(w: UsageWindow): string {
   const name = w.kind === 'session' ? (w.minutes >= 60 ? tr('{0}시간', Math.round(w.minutes / 60)) : tr('세션')) : w.kind === 'monthly' ? tr('월간') : w.kind === 'model' ? tr('{0} 주간', w.model) : tr('주간')
-  return (w.left <= USAGE_LOW ? '!' : '') + tr('{0} {1}% 남음', name, w.left)
+  return (w.left <= USAGE_LOW ? '! ' : '') + tr('{0} {1}% 남음', name, w.left)
 }
 
 /** Every window with its reset in local time, the model's own limits first (설정, phone page); [] without data. */

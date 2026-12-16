@@ -18,10 +18,10 @@ const w = (more: Partial<UsageWindow>): UsageWindow => ({ kind: 'weekly', left: 
 const st = (windows: UsageWindow[], at = 1000): AgentSettings => ({ model: 'm', effort: null, models: [], efforts: [], usage: { at, windows } })
 
 test('claude: the weekly percent left, marked when low; Fable\'s own limit only for Fable', () => {
-  assert.match(head(s['usage-1-low']), /^■ Glass  완료 +Opus 5\.5 · !주간 6% 남음$/)
+  assert.match(head(s['usage-1-low']), /^■ Glass  완료 +Opus 5\.5 · ! 주간 6% 남음$/)
   assert.match(head(s['usage-2-ok']), /Opus 5\.5 · 주간 62% 남음$/)
-  assert.match(render(s['usage-4-fable']).mirror, /Fable 5\.2.*!Fable 주간 0% 남음/)
-  inLang('en', () => assert.match(head(s['usage-1-low']), / Opus 5\.5 (· )?!week 6% left$/))
+  assert.match(render(s['usage-4-fable']).mirror, /Fable 5\.2.*! Fable 주간 0% 남음/)
+  inLang('en', () => assert.match(head(s['usage-1-low']), / Opus 5\.5 (· )?! week 6% left$/))
 })
 
 test('codex: the tighter of 5 hours and the week, with a long model name', () => {
@@ -66,7 +66,7 @@ test('the percent always shows, whatever the names, the footer, or a toast; the 
 
 test('a session shows its own model\'s usage, not the bot\'s; nothing until its model is loaded', () => {
   const u = s['usage-8-session']
-  assert.match(render(u).mirror, /!주간 6% 남음/)
+  assert.match(render(u).mirror, /! 주간 6% 남음/)
   assert.doesNotMatch(render({ ...u, settings: s['usage-2-ok'].settings, sessionSettings: undefined }).mirror, /%/)
 })
 

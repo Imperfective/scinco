@@ -103,7 +103,7 @@ test('the footer always says what is out of view and which way, in both language
     assert.match(foot(at('more-3-end')), /●● 뒤로 +▲ 4개 더$/)
     // A full line: the hint gets shorter, the model / usage and the hidden button stay.
     const full = { ...at('v0810-4-working'), session: undefined, bot: { id: 'glass', name: '아주 긴 이름의 봇 하나' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [], usage } }
-    assert.match(foot(full), /●● 봇 목록 +Opus 5\.5 · !주간 6% 남음  ▼ 7 작업 멈추기$/)
+    assert.match(foot(full), /●● 봇 목록 +Opus 5\.5 · ! 주간 6% 남음  ▼ 7 작업 멈추기$/)
     assert.doesNotMatch(foot(full), /길게/)
     // Nothing hidden: no mark, the whole hint.
     assert.match(foot(at('v0810-1-bot')), /길게: 말하기$/)
