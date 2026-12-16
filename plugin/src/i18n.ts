@@ -130,7 +130,7 @@ export const EN: Record<string, string> = {
   '봇 끄기: 한 번 더 확인한 뒤 꺼요.': 'Turn off: asks once more first.',
   // 0.8.6
   '▲▼ 스크롤  ●/●● 돌아가기': '▲▼ scroll  ●/●● back',
-  '{0} 더': '{0} more',
+  '{0} {1}개 더': '{0} {1} more',
   'PC 목록에서': 'in the PC list',
   '봇 목록에서': 'in the bot list',
   '확인 필요에서': 'in Needs you',
@@ -153,7 +153,6 @@ export const EN: Record<string, string> = {
   '답변 기다림': 'Waiting for your answer',
   '● 열면 질문과 번호 선택지가 나와요': '● Open: the question with numbered options',
   '● 열어서 직접 지시로 답해요': '● Open and answer with a direct instruction',
-  '  ▼ {0}개 더': '  ▼ {0} more',
   '#{0}/{1}  ▲▼ 이동  ● 열기  ●● 봇 목록': '#{0}/{1}  ▲▼ move  ● open  ●● bots',
   '▲▼ 이동 (▼ 끝: #목록)  ● 선택  ●● 봇 목록': '▲▼ move (▼ to the # list)  ● select  ●● bots',
   '● 한 번 더: {0}번 보내기   다른 동작: 취소': '● Again: send {0}   anything else: cancel',

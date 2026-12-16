@@ -361,4 +361,11 @@ Object.assign(itemScreens, {
   'v0810-9-toast': { ...longView, version: '0.8.10', toast: '보냈어요', focus: 2 },
   'v0810-9b-banner': { ...longView, version: '0.8.10', banner: { id: 'r', name: 'Research', bot: 'research', botName: 'Research' }, focus: 2 },
 })
+// What the footer says about buttons out of view: many folders at the top, middle and end.
+const manyDirs = { ...base, screen: 'where' as const, session: main, version: '0.8.10', where: { for: 'session' as const, step: 'folder' as const, agents: [], path: '/home/me/projects', parent: '/home/me', dirs: ['api', 'app', 'docs', 'infra', 'mobile', 'relay', 'site', 'tools'].map((name) => ({ name, path: `/home/me/projects/${name}` })), recent: [], roots: ['/home/me'] } }
+Object.assign(itemScreens, {
+  'more-1-top': { ...manyDirs, focus: 0 },
+  'more-2-middle': { ...manyDirs, focus: 6 },
+  'more-3-end': { ...manyDirs, focus: 9 },
+})
 Object.assign(extraScreens, itemScreens)

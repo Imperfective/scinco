@@ -336,7 +336,8 @@ export const PADDING: Record<string, number> = { col: 2, bubble: 4, btn: 10, car
 // 0.8.10 (owner): every button is its own bordered box, always in the same six slots. The G2 draws at
 // most MAX_BOXES text containers per page (Even docs, Display), so on these screens the header and
 // the left text share one container ('left'); with the footer that leaves six for the buttons.
-// More than six: a window of six that follows ▶, with "▼ 더" under the column.
+// More than six: a window of six that follows ▶; the footer's right end, under the column, says what is
+// out of view and which way: "▼ 7 작업 멈추기" (one button) or "▼ 3개 더" (several).
 export const MAX_BOXES = 8
 export const KEYS = 6
 const KEY = { x: BTN.x, y: 4, w: BTN.w, h: 38, gap: 4 }
@@ -1129,6 +1130,30 @@ function spreadIn(left: string, right: string, width: number): string {
   return out + right
 }
 
+/** What is out of view above / below the six slots: the button's name when it is one, else a count. */
+function hiddenMark(up: string[], down: string[], named: boolean): string {
+  const part = (arrow: string, list: string[]) =>
+    !list.length ? '' : named && list.length === 1 ? `${arrow} ${fit(list[0], KEY_TEXT_W)}` : tr('{0} {1}개 더', arrow, list.length)
+  return [part('▲', up), part('▼', down)].filter(Boolean).join('  ')
+}
+
+/**
+ * The gesture hint, then shorter ones for when the line is full. Dropped first: the plain part at the
+ * end (길게: 말하기), then ▲▼ (the mark beside it has the arrows), then ● when ●● is there too.
+ */
+function shorterHints(hint: string): string[] {
+  const out = [hint]
+  let parts = hint.split(/ {2,}/)
+  const drop = (gone: (p: string) => boolean) => {
+    const left = parts.filter((p) => !gone(p))
+    if (left.length && left.length < parts.length) out.push((parts = left).join('  '))
+  }
+  drop((p) => !/^[▲●#]/.test(p))
+  drop((p) => p.startsWith('▲▼'))
+  if (parts.some((p) => p.startsWith('●●'))) drop((p) => p.startsWith('● '))
+  return out
+}
+
 /** The connection screens: pair (no token), connecting, retry (lost, trying again), offline. */
 function linkScreen(ui: Ui, add: (b: Box) => void, addButtons: () => void): { head: string; hint: string } {
   const link = ui.link ?? 'connecting'
@@ -1219,9 +1244,10 @@ export function render(ui: Ui): Page {
   let head = ''
   let hint = tr('▲▼ 이동  ● 선택  ●● 뒤로')
   const grid = gridScreen(ui)
-  /** The grid screens' left lines (drawn with the header in one container), and "▼" when buttons are hidden. */
+  /** The grid screens' left lines (drawn with the header in one container), and the buttons out of view. */
   let side: string[] = []
-  let more = ''
+  let above: string[] = []
+  let below: string[] = []
 
   const label = (b: Button, focused: boolean) =>
     focused && ui.armed && b.n ? tr('{0} 한 번 더 누름', b.n) : choiceText(b)
@@ -1243,7 +1269,8 @@ export function render(ui: Ui): Page {
           text: fit((focused ? '▶ ' : '   ') + clean(text(b, focused)), KEY_TEXT_W), color: focused ? BRIGHT : b.dim ? 1 : DIM, border: true,
         })
       })
-      more = [top > 0 ? '▲' : '', top + KEYS < list.length ? '▼' : ''].join('')
+      above = list.slice(0, top).map((b) => clean(text(b, false)))
+      below = list.slice(top + KEYS).map((b) => clean(text(b, false)))
     } else list.forEach((b, i) => {
       const focused = i === rf
       add({
@@ -1784,17 +1811,26 @@ export function render(ui: Ui): Page {
     ;({ head, hint } = linkScreen(ui, add, addButtons))
   }
   // Grid screens: the header line is as wide as the left column. Its right part ("Opus 5.5 · v0.8.10")
-  // stays on it when both fit, else goes to the footer's right end, where "▼ 더" is.
+  // stays on it when both fit, else goes to the footer's right end, before what is out of view ("▼ 7 작업 멈추기").
   const [headLeft, headInfo = ''] = head.split('\t')
   const infoFits = !!headInfo && px(headLeft) + 16 + px(headInfo) <= LEFT_TEXT_W
   const footLine = (): string => {
     const w = FOOTER.w - 4
-    if (ui.toast) return fit(clean(ui.toast), w)
+    const count = hiddenMark(above, below, false)
+    if (ui.toast) return count ? spreadIn(clean(ui.toast), count, w) : fit(clean(ui.toast), w)
     if (!grid) return fit(hint, w)
-    const mark = more ? tr('{0} 더', more) : ''
     const info = infoFits ? '' : headInfo
-    const right = [[info, mark].filter(Boolean).join('  '), mark].find((x) => x && px(hint) + 16 + px(x) <= w)
-    return right ? spreadIn(hint, right, w) : fit(hint, w)
+    const fits = (left: string, right: string) => px(left) + 16 + px(right) <= w
+    if (!count) return info && fits(hint, info) ? spreadIn(hint, info, w) : fit(hint, w)
+    // Buttons are out of view: that always shows. The hint gets shorter first, then the model / version goes.
+    const hints = shorterHints(hint)
+    for (const mark of [hiddenMark(above, below, true), count]) {
+      for (const right of info ? [`${info}  ${mark}`, mark] : [mark]) {
+        const left = hints.find((h) => fits(h, right))
+        if (left) return spreadIn(left, right, w)
+      }
+    }
+    return spreadIn(hints.at(-1)!, count, w)
   }
   const footer = footLine()
   // Another session needs the owner: a bright bordered banner over the footer (not on the list,

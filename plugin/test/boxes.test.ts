@@ -3,9 +3,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { KEYS, MAX_BOXES, backOf, buttons, gridScreen, render, type ScreenId, type Session, type Ui } from '../src/screens.ts'
+import { KEYS, MAX_BOXES, backOf, buttons, gridScreen, keysTop, render, type ScreenId, type Session, type Ui } from '../src/screens.ts'
 import { extraScreens, itemScreens } from '../src/fixtures.ts'
 import { promoScreens } from '../src/promo-fixtures.ts'
+import { setLang } from '../src/i18n.ts'
+import { px } from '../src/view.ts'
 
 const many = (n: number, state: Session['state']): Session[] => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, name: `작업 ${i + 1}`, state, summary: '재시도는 몇 번으로 할까요? '.repeat(3), text: '어느 쪽?\n1. 가\n2. 나\n3. 다\n4. 라\n5. 마\n6. 바', dispatchId: `ctx_${i}`, canStop: true, settings: 'chat' as const }))
 
@@ -59,11 +61,56 @@ test('the bot screen keeps one layout in every state: 1-6 in six boxes, only ▶
   for (const k of ['v0810-2-bot-asks0', 'v0810-3-bot-noitems', 'v0810-4-working', 'v0810-4b-working-last', 'v0810-5-session', 'v0810-5b-session-long', 'v0810-9-toast']) assert.equal(frame(at(k)), f, k)
   const keys = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('key')).map((b) => b.text.trim())
   assert.deepEqual(keys(at('v0810-1-bot')), ['▶ 1 글보기', '2 확인 필요 (1)', '3 직접 말하기', '4 작업 현황', '5 전체 세션 보기', '6 설정'])
-  // Seven buttons while it works: "▼ 더" under the column, the window moves with ▶.
+  // Seven buttons while it works: the footer names the hidden one, the window moves with ▶.
   const foot = (u: Ui) => render(u).boxes[1].text
-  assert.match(foot(at('v0810-4-working')), /▼ 더$/)
+  assert.match(foot(at('v0810-4-working')), / ▼ 7 작업 멈추기$/)
   assert.deepEqual(keys(at('v0810-4b-working-last')).slice(-2), ['6 설정', '▶ 7 작업 멈추기'])
-  assert.match(foot(at('v0810-4b-working-last')), /▲ 더$/)
+  assert.match(foot(at('v0810-4b-working-last')), / ▲ 1 글보기$/)
+})
+
+test('the footer always says what is out of view and which way, in both languages', () => {
+  const foot = (u: Ui) => render(u).boxes[1].text
+  const at = (k: string) => itemScreens[k]
+  try {
+    for (const lang of ['ko', 'en'] as const) {
+      setLang(lang)
+      let hidden = 0
+      let n = 0
+      for (const [name, u] of states()) {
+        if (u.banner || !gridScreen(u)) continue // the banner has the whole line for a few seconds
+        // In turn: as it is, with a long name and the model / version, with a long toast.
+        const long = { ...u, version: '0.8.10', session: u.session && { ...u.session, name: '아주 긴 이름의 세션 하나 더' }, bot: { ...u.bot, name: '아주 긴 이름의 봇 하나 더' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [] } }
+        for (const v of [[u, long, { ...u, toast: '연결할 수 없어요 '.repeat(8) }][n++ % 3]]) {
+          const list = buttons(v).filter((b) => !b.left)
+          const on = buttons(v)[v.focus]
+          const top = keysTop(list.length, on && !on.left ? list.indexOf(list.find((b) => b.action === on.action && b.label === on.label)!) : -1)
+          const up = top, down = Math.max(0, list.length - KEYS - top)
+          if (!up && !down) continue
+          const f = foot(v)
+          assert.ok(px(f) <= 560, `${lang} ${name}: fits the footer: ${f}`)
+          hidden++
+          const part = (arrow: string, n: number) => !n ? '' : n > 1 ? `${arrow} ${n}${lang === 'ko' ? '개 더' : ' more'}` : `${arrow} \\S.*`
+          assert.match(f, new RegExp(`  ${[part('▲', up), part('▼', down)].filter(Boolean).join('  ')}$`), `${lang} ${name}`)
+        }
+      }
+      assert.ok(hidden > 100, `${lang}: ${hidden}`)
+    }
+    setLang('ko')
+    assert.match(foot(at('more-1-top')), /●● 뒤로 +▼ 4개 더$/)
+    assert.match(foot(at('more-2-middle')), /●● 뒤로 +▲ 2개 더  ▼ 2개 더$/)
+    assert.match(foot(at('more-3-end')), /●● 뒤로 +▲ 4개 더$/)
+    // A full line: the hint gets shorter, the model / version and the hidden button stay.
+    const full = { ...at('v0810-4-working'), session: undefined, bot: { id: 'glass', name: '아주 긴 이름의 봇 하나' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [] } }
+    assert.match(foot(full), /●● 봇 목록 +Opus 5\.5.* v0\.8\.10  ▼ 7 작업 멈추기$/)
+    assert.doesNotMatch(foot(full), /길게/)
+    // Nothing hidden: no mark, the whole hint.
+    assert.match(foot(at('v0810-1-bot')), /길게: 말하기$/)
+    setLang('en')
+    assert.match(foot(at('v0810-4-working')), / ▼ 7 Stop work$/)
+    assert.match(foot(at('more-2-middle')), / ▲ 2 more  ▼ 2 more$/)
+  } finally {
+    setLang('ko')
+  }
 })
 
 test('●● from every screen: one level back each time, then the exit; never a menu', () => {
