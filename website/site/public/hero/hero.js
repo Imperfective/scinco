@@ -1,35 +1,48 @@
-// The hero. A drawn person wears the glasses (art.js, on a canvas); the camera goes into a lens, by the button or by
+// The hero. A man wears the glasses (a photo made by AI, see site/photo/); the camera goes into a lens, by the button or by
 // scrolling, and there the visitor drives the app's own screens (live.js): the agent at work, its question, the answer, the
 // result. Someone who does nothing is shown the answer once and then asked to try. Loaded by site.js.
-// With prefers-reduced-motion nothing moves by itself: the button switches between the two pictures.
-// (The build adds ?v=<hash> to the addresses of the two modules.)
-import * as art from '/hero/art.js'
+// Nothing of the man ever moves: only the camera does. With prefers-reduced-motion nothing moves by itself: the button
+// switches between the two pictures. (The build adds ?v=<hash> to the addresses.)
+import { camera, clamp, horizon, parts } from '/hero/camera.js'
+import { CLOSE, FRAME, GLASSES, LENS, OTHER_LENS, TALL, VIEW, WIDE } from '/hero/photo.js'
 
 const hero = document.querySelector('.hero')
 const { ui, says } = hero.dataset
-const { camera, figure, frames, glow, lensOf, paint, sprite, CITY, VIEW, FIGURE, LENS, LENS_AT, TILT } = art
 
 const $ = (s) => hero.querySelector(s)
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
 const say = JSON.parse($('.say').textContent)
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
-const ramp = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t) }
 const stage = $('.hero-stage'), canvas = $('.art'), out = $('.out'), into = hero.querySelector('.worn'), spot = $('.spot'), screen = $('.lens-live')
-const tryOn = $('.try'), off = $('.off'), person = $('.figure'), portrait = $('.figure img')
+const tryOn = $('.try'), off = $('.off'), person = $('.figure'), portrait = $('.figure img'), pet = $('.pet')
 const c = canvas.getContext('2d')
 let now = 0 // the time of the picture being drawn
-let k = 0 // the camera: 0 the character, 1 through their glasses
+let k = 0 // the camera: 0 the man, 1 through his glasses
+
+// ---- The pictures. The first view's own <img> is the photo; the others follow once it is there ----
+const MORE = {
+  avif: { close: '/hero/close.avif', glasses: '/hero/glasses.avif', frame: '/hero/frame.avif', view: '/hero/view.avif', haze: '/hero/haze.avif' },
+  webp: { close: '/hero/close.webp', glasses: '/hero/glasses.webp', frame: '/hero/frame.webp', view: '/hero/view.webp', haze: '/hero/haze.webp' },
+}
+const pics = {} // name → what drawImage takes
+const since = {} // name → when it arrived: a late picture comes up softly
+async function fetchPictures() {
+  await portrait.decode().catch(() => {})
+  if (!portrait.naturalWidth) return
+  pics.photo = portrait
+  layout()
+  const type = /\.avif/.test(portrait.currentSrc) ? 'avif' : 'webp'
+  await Promise.all(Object.entries(MORE[type]).map(async ([name, src]) => {
+    const img = Object.assign(new Image(), { src })
+    await img.decode()
+    pics[name] = globalThis.createImageBitmap ? await createImageBitmap(img).catch(() => img) : img
+    since[name] = k > 0 && !still ? performance.now() : -1e4
+    changed = true
+    queue()
+  })).catch(() => {}) // without them the camera still goes there
+}
 
 // ---- The stage: its size, and where the lens is at the start and at the end ----
-let W = 0, H = 0, dpr = 1, quality = 1, home, end, city, view, haze, cell = 3
-const layer = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) })
-/** Nodes drawn once, for drawImage. */
-function picture(w, h, nodes, scale, x = 0, y = 0) {
-  const el = layer(w, h), g = el.getContext('2d', { willReadFrequently: true }) // drawn by the processor: the graphics card has enough new to it at the start
-  g.setTransform(scale, 0, 0, scale, x, y)
-  paint(g, nodes)
-  return el
-}
+let W = 0, H = 0, dpr = 1, quality = 1, home, end, world, changed = true
 function layout() {
   const s = stage.getBoundingClientRect()
   if (!s.width || !s.height) return
@@ -38,28 +51,13 @@ function layout() {
   dpr = Math.max(0.75, Math.min(devicePixelRatio || 1, 2, Math.sqrt(4.4e6 / (W * H))) * quality)
   canvas.width = Math.round(W * dpr)
   canvas.height = Math.round(H * dpr)
-  const p = portrait.getBoundingClientRect(), l = spot.getBoundingClientRect(), f = portrait.offsetWidth / FIGURE[2]
-  home = { s: f, x: p.left - s.left - FIGURE[0] * f, y: p.top - s.top - FIGURE[1] * f } // the figure's origin and scale
-  end = { s: l.width / 128, x: l.left - s.left + l.width / 2, y: l.top - s.top + l.height / 2 }
-  const cs = Math.max(W / CITY[0], H / CITY[1]) // as the still picture: object-fit cover at 70% 100%
-  city = picture(W * dpr, H * dpr, art.city(), cs * dpr, (W - CITY[0] * cs) * 0.7 * dpr, (H - CITY[1] * cs) * dpr)
-  // What they see: as large as the lens plus room to look around; and out of focus, for the rest of the stage.
-  const vs = Math.max(l.width * 1.1 / VIEW[0], l.height * 1.1 / VIEW[1])
-  view = { s: vs, w: VIEW[0] * vs, h: VIEW[1] * vs, el: picture(VIEW[0] * vs * dpr, VIEW[1] * vs * dpr, art.view(), vs * dpr) }
-  const hs = Math.max(W * 1.06 / VIEW[0], H * 1.06 / VIEW[1], vs)
-  haze = { w: VIEW[0] * hs, h: VIEW[1] * hs, el: soften([...art.view(), ...glow(0)]) }
-  cell = Math.max(3, Math.round(l.width / 240))
+  const p = portrait.getBoundingClientRect(), l = spot.getBoundingClientRect()
+  const crop = /\/tall-/.test(portrait.currentSrc) ? TALL : WIDE, f = p.width / crop.w
+  home = { s: f, x: p.left - s.left + (LENS.x - crop.x) * f, y: p.top - s.top + (LENS.y - crop.y) * f, crop }
+  end = { s: l.width / (LENS.w * 1.05), x: l.left - s.left + l.width / 2, y: l.top - s.top + l.height / 2 }
+  world = horizon(W, H, { y: end.y, h: LENS.h * end.s }, VIEW)
+  changed = true
   loosen()
-}
-/** Out of focus, without filters (Safari has none on a canvas): drawn small, then spread and enlarged. */
-function soften(nodes) {
-  const a = picture(48, 36, nodes, 48 / VIEW[0]), b = layer(192, 144), g = b.getContext('2d')
-  g.imageSmoothingQuality = 'high'
-  for (const [x, y, part] of [[0, 0, 1], [4, 0, 0.5], [-4, 0, 0.33], [0, 4, 0.25], [0, -4, 0.2]]) {
-    g.globalAlpha = part
-    g.drawImage(a, x, y, 192, 144)
-  }
-  return b
 }
 
 /**
@@ -80,145 +78,97 @@ function anchor() {
 }
 const loosen = () => { loose = true; queue() }
 
-// ---- The character's small movements ----
-const pose = { ...art.REST, tilt: TILT }
-const aim = { x: 0, y: 0 } // where the pointer is, seen from the face: -1 to 1
-const peek = { x: 0, y: 0 } // the same for the view in the lens, slower
-let pointer = -9999, wander = 0, blinkAt = 2200, petBlinkAt = 3100, hop = 0, keen = false, happy = false
-function live(t, dt) {
-  const calm = 1 - ramp(k, 0, 0.42) // from close by, the face looks straight into the camera
-  if (t > wander && t - pointer > 2500) { // no pointer: mostly at the visitor, now and then elsewhere
-    const away = Math.random() < 0.4
-    aim.x = away ? Math.random() * 1.5 - 0.9 : 0
-    aim.y = away ? Math.random() * 0.8 - 0.3 : 0
-    wander = t + (away ? 1100 + Math.random() * 900 : 2400 + Math.random() * 2200)
-  }
-  const ease = (key, to, ms) => { pose[key] += (to - pose[key]) * (1 - Math.exp(-dt / ms)) }
-  ease('lookX', aim.x * calm, 70)
-  ease('lookY', aim.y * calm, 70)
-  ease('turn', aim.x * 0.9 * calm, 260)
-  ease('nod', aim.y * 0.8 * calm, 280)
-  ease('smile', keen ? 1 : happy ? 0.8 : art.REST.smile, 160)
-  ease('brow', keen ? 1 : 0, 150)
-  pose.tilt = calm * (TILT + 1.1 * Math.sin(t / 2300) + pose.turn * 1.6)
-  pose.breath = calm * (0.5 + 0.5 * Math.sin(t / 900))
-  pose.sway = Math.sin(t / 1300) + 0.4 * Math.sin(t / 570) + pose.turn
-  pose.steam = (t / 3600) % 1
-  if (t > blinkAt + 190) blinkAt = t + (Math.random() < 0.2 ? 120 : 2400 + Math.random() * 3600)
-  const b = clamp((t - blinkAt) / 190)
-  pose.blink = k < 0.3 && b > 0 && b < 1 ? Math.sin(Math.PI * b) ** 0.6 : 0
-  if (t > petBlinkAt + 160) petBlinkAt = t + 2000 + Math.random() * 3000
-  pose.petBlink = t > petBlinkAt ? 1 : 0
-  pose.pet = keen ? -14 * Math.abs(Math.sin(t / 150)) : 0
-  const look = t - pointer < 4000 ? aim : { x: 0, y: 0 }
-  peek.x += (look.x - peek.x) * (1 - Math.exp(-dt / 400))
-  peek.y += (look.y - peek.y) * (1 - Math.exp(-dt / 400))
+// ---- The camera's small movements: a little with the pointer, and nearer when the button is about to be pressed ----
+const aim = { x: 0, y: 0 } // where the pointer is on the stage: -1 to 1
+const peek = { x: 0, y: 0 } // the same, later and softer
+let lean = 0, keen = false
+function sway(dt) {
+  const soft = 1 - Math.exp(-dt / 420)
+  for (const i of ['x', 'y']) peek[i] = Math.abs(aim[i] - peek[i]) < 0.002 ? aim[i] : peek[i] + (aim[i] - peek[i]) * soft
+  const to = k ? 0 : keen ? 0.03 : 0
+  lean = Math.abs(to - lean) < 0.0002 ? to : lean + (to - lean) * (1 - Math.exp(-dt / 380))
 }
 addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch' || still || !home) return
-  const s = stage.getBoundingClientRect(), f = home.s, face = k < 0.5
-  const x = e.clientX - s.left - (face ? home.x + 500 * f : W / 2), y = e.clientY - s.top - (face ? home.y + 494 * f : H / 2)
-  const d = Math.hypot(x, y) || 1, r = 1 - Math.exp(-d / (f * 260))
-  aim.x = x / d * r
-  aim.y = y / d * r
-  pointer = now
+  const s = stage.getBoundingClientRect()
+  aim.x = clamp((e.clientX - s.left) / W * 2 - 1, -1, 1)
+  aim.y = clamp((e.clientY - s.top) / H * 2 - 1, -1, 1)
 }, { passive: true })
-for (const el of [tryOn, person]) {
-  el.addEventListener('pointerenter', (e) => { keen = e.pointerType !== 'touch' })
-  el.addEventListener('pointerleave', () => { keen = false })
-}
+tryOn.addEventListener('pointerenter', (e) => { keen = e.pointerType !== 'touch' })
+tryOn.addEventListener('pointerleave', () => { keen = false })
 tryOn.addEventListener('focus', () => { keen = tryOn.matches(':focus-visible') })
 tryOn.addEventListener('blur', () => { keen = false })
 
 // ---- One picture ----
-const lensPath = new Path2D(LENS), bothLenses = new Path2D(LENS), glare = new Path2D('M-70 40L10 -60H34L-44 60H-70Z')
-bothLenses.addPath(lensPath, new DOMMatrix([-1, 0, 0, 1, -2 * LENS_AT[0], 0]))
-/** Draws in lens units around a point of the stage. */
-function around(at, f) {
-  c.save()
-  c.translate(at.x, at.y)
-  c.scale(at.s, at.s)
-  f()
-  c.restore()
+const lensPath = new Path2D(LENS.path), otherPath = new Path2D(OTHER_LENS.path)
+/** Puts a picture where it lies in the photo, when the photo's lens is at `at`. */
+function place(name, at, box, alpha = 1) {
+  if (!pics[name] || alpha <= 0) return
+  c.globalAlpha = alpha * (name in since ? clamp((now - since[name]) / 300) : 1)
+  c.drawImage(pics[name], at.x + (box.x - LENS.x) * at.s, at.y + (box.y - LENS.y) * at.s, box.w * at.s, box.h * at.s)
 }
+let last = ''
 function draw(k) {
-  if (!home) return
-  const lens = lensOf(pose)
-  const from = { s: home.s, x: home.x + lens.x * home.s, y: home.y + lens.y * home.s }
-  const at = camera(k, from, end), near = at.s / end.s
+  if (!home || !pics.photo) return
+  const at = camera(k, home, end), show = parts(k), near = at.s / end.s
+  // With the pointer the whole photo shifts by a few pixels (it is a little larger then, so its edges stay out of sight).
+  const loosely = still ? 0 : 1 - clamp(k * 3), big = 1 + 0.012 * loosely * Math.min(1, Math.hypot(peek.x, peek.y) * 2)
+  at.s *= big
+  at.x = W / 2 + (at.x - W / 2) * big - peek.x * 0.004 * W * loosely
+  at.y = H / 2 + (at.y - H / 2) * big - peek.y * 0.004 * H * loosely
+  const sign = [at.s, at.x, at.y, k, peek.x * (k > 0.2), peek.y * (k > 0.2)].map((v) => v.toFixed(3)).join()
+  const late = Object.values(since).some((t) => now - t < 400)
+  if (sign === last && !changed && !late) return
+  last = sign
+  changed = false
   c.setTransform(dpr, 0, 0, dpr, 0, 0)
+  c.imageSmoothingQuality = 'high'
   c.globalAlpha = 1
-  if (k < 0.97) {
-    // The city is far away: it grows much less than the face.
-    const g = 1 + (at.s / from.s - 1) * 0.16
-    c.drawImage(city, clamp(at.x - from.x * g, W - W * g, 0), clamp(at.y - from.y * g, H - H * g, 0), W * g, H * g)
-    around(at, () => {
-      c.translate(-lens.x, -lens.y)
-      paint(c, figure(pose, { pulse: keen ? 1 : 0.5 + 0.5 * Math.sin(now / 700), cell: Math.max(2, Math.round(7.2 * home.s)) / home.s }))
-    })
+  if (show.haze < 1) {
+    if (home.crop === TALL) { c.fillStyle = '#15112A'; c.fillRect(0, 0, W, H) } // what is below the tall photo
+    place('photo', at, home.crop)
+    if (at.s * dpr > 1) place('close', at, CLOSE, clamp((at.s * dpr - 1) / 0.6))
   }
-  const opening = ramp(k, 0.46, 0.92) // the pupil opens until it is as wide as the lens
-  const world = ramp(k, 0.66, 0.97) // and what is around the glasses turns into the walk, out of focus
-  const drift = W > 900 ? 14 : 7
-  if (world > 0) {
-    const g = 1.15 - 0.15 * world, w = haze.w * g, h = haze.h * g
-    c.globalAlpha = world
-    c.drawImage(haze.el, clamp(at.x - w / 2 - peek.x * drift * 0.5, W - w, 0), clamp(at.y - h * 0.47 - peek.y * drift * 0.4, H - h, 0), w, h)
-    c.fillStyle = 'rgba(13,10,28,.38)'
+  const drift = W > 900 ? 14 : 7, dx = -peek.x * drift, dy = -peek.y * drift * 0.6
+  const scene = (z, s, x) => { // the view, its horizon at the same height whatever its size
+    const w = VIEW.w * s * z, h = VIEW.h * s * z
+    return [x - w * 0.5 + dx * z, at.y + (world.y - end.y) * z - h * VIEW.horizon + dy * z, w, h]
+  }
+  if (show.haze > 0 && pics.haze) {
+    c.globalAlpha = show.haze
+    const [x, y, w, h] = scene(1.12 - 0.12 * show.haze, world.haze, at.x)
+    c.drawImage(pics.haze, clamp(x, W - w, 0), clamp(y, H - h, 0), w, h) // it fills the stage wherever the lens is
+    c.fillStyle = 'rgba(9,7,22,.34)'
     c.fillRect(0, 0, W, H)
   }
-  if (opening > 0) {
-    around(at, () => {
-      const r = 9 * 13 ** opening
-      const hole = new Path2D()
-      hole.arc(-4 * (1 - opening), 3 * (1 - opening), r, 0, 7)
-      c.clip(world > 0.4 ? bothLenses : lensPath)
+  if (show.view > 0 && pics.view) {
+    for (const [path, x] of [[otherPath, at.x - Math.min(W * 0.5, LENS.w * 1.5 * at.s) * Math.sign(LENS.x - OTHER_LENS.x)], [lensPath, at.x]]) {
       c.save()
-      if (opening < 1) c.clip(hole)
-      c.globalAlpha = ramp(k, 0.46, 0.58)
-      const z = near ** 0.55 / at.s // from further back the same view is smaller, but it always fills the lens
-      c.scale(z, z)
-      c.translate(-view.w / 2 - peek.x * drift, -view.h * 0.47 - peek.y * drift * 0.6)
-      if (world > 0.4) { c.drawImage(view.el, -view.w * 1.02, 0, view.w, view.h) }
-      c.drawImage(view.el, 0, 0, view.w, view.h)
-      c.save()
-      c.scale(view.s, view.s)
-      paint(c, glow(still ? 0 : now / 1000))
+      c.translate(at.x, at.y)
+      c.scale(at.s, at.s)
+      c.translate(-LENS.x, -LENS.y)
+      c.clip(path)
+      c.setTransform(dpr, 0, 0, dpr, 0, 0)
+      c.globalAlpha = show.view
+      c.drawImage(pics.view, ...scene(near ** 0.5, world.s, x)) // from further back the same view is smaller, but it always fills the lens
+      c.fillStyle = 'rgba(9,7,22,.3)'
+      c.fillRect(0, 0, W, H)
       c.restore()
-      friend()
-      c.restore()
-      c.globalAlpha = 1 - ramp(k, 0.78, 0.9)
-      if (c.globalAlpha > 0) {
-        for (const [color, w] of [['#1B1020', 0.16], ['#39FF5C', 0.03]]) { c.strokeStyle = color; c.lineWidth = r * w; c.stroke(hole) }
-      }
-      c.globalAlpha = 0.05 * world
-      c.fillStyle = '#FFFFFF'
-      c.fill(glare)
-    })
-    const rim = ramp(k, 0.6, 0.8)
-    c.globalAlpha = rim
-    if (rim > 0) around(at, () => paint(c, frames()))
+    }
   }
+  place('glasses', at, GLASSES, show.frame)
+  place('frame', at, FRAME, show.frame)
   // The app's screen comes up inside the lens and grows with it.
-  const z = near ** 0.8
-  screen.style.opacity = String(ramp(k, 0.74, 0.95))
-  screen.style.transform = k > 0.999 ? '' : `translate(${at.x - end.x}px, ${at.y - end.y}px) scale(${z})`
+  screen.style.opacity = String(show.screen)
+  screen.style.transform = k > 0.999 ? '' : `translate(${at.x - end.x}px, ${at.y - end.y}px) scale(${near})`
   stage.style.setProperty('--k', String(Math.round(k * 1000) / 1000))
+  hero.classList.add('drawn') // now the canvas has the photo, and the <img> under it can go
 }
-/** 신코 waits on the walk. It hops when the agent asks and when the work is done. Whole pixels, as the brand wants. */
-const PET = [sprite(false), sprite(true)]
-function friend() {
-  const size = 16 * cell, busy = demo && (demo.phase === 'start' || demo.phase === 'work')
-  const up = cell * (hop > now ? Math.round(Math.abs(Math.sin((hop - now) / 130)) * 5) : busy && Math.floor(now / 420) % 2 ? 1 : 0)
-  c.save()
-  c.translate(Math.round(view.w / 2 - end.s * (W > 900 ? 52 : 46)), Math.round(view.h * 0.47 + end.s * 30 - size - up))
-  c.fillStyle = 'rgba(13,10,28,.45)'
-  c.beginPath()
-  c.ellipse(size / 2, size + up, size * 0.4, cell, 0, 0, 7)
-  c.fill()
-  c.scale(cell, cell)
-  paint(c, PET[pose.petBlink])
-  c.restore()
+/** 신코 stands on the guide below the lens. It hops when the agent asks and when the work is done. */
+function hop() {
+  pet.classList.remove('hop')
+  void pet.offsetWidth
+  pet.classList.add('hop')
 }
 
 // ---- The camera follows the scroll position; the button scrolls there at once and lets the camera take its time ----
@@ -347,7 +297,6 @@ function render() {
   $('.diff del').textContent = before
   $('.diff ins').textContent = after
   said.replaceChildren([...payoff.querySelectorAll('.pay-title, .pay-lead')].map((e) => e.textContent + '\n').join(''), $('.diff code').cloneNode(true))
-  happy = true
 }
 function press(g) {
   keys[g].classList.add('press')
@@ -388,7 +337,7 @@ function play(ms) {
   const next = was !== demo.phase
   if (next) {
     outcome = 'ok'
-    hop = now + 1100
+    hop()
   }
   if (mode === 'wait' && demo.phase === 'ask' && !shown && demo.at > PAUSE) mode = 'show'
   if (mode === 'show') {
@@ -408,7 +357,8 @@ function takeOff() {
 }
 
 tryOn.addEventListener('click', (e) => { e.preventDefault(); keen = false; takeFocus = true; go(true) })
-person.addEventListener('click', () => { keen = false; takeFocus = true; go(true) })
+// The photo lies under the copy, so a click on it arrives at what is above: anywhere on it that is nothing else.
+out.addEventListener('click', (e) => { if (e.target === out || e.target === person || e.target === portrait) { takeFocus = true; go(true) } })
 off.addEventListener('click', takeOff)
 $('.another').addEventListener('click', () => { restart(true); render(); tell(); screen.focus({ preventScroll: true }) })
 $('.more-app').addEventListener('click', () => { explored = true; render(); tell(); screen.focus({ preventScroll: true }) })
@@ -469,7 +419,7 @@ function sections() {
 }
 
 // ---- Time ----
-let seen = true, loose = true, before = 0, queued = false, slow = 16, beat = performance.now(), idle = 0
+let seen = true, loose = true, before = 0, queued = false, slow = 16, beat = performance.now()
 function queue() {
   if (queued) return
   queued = true
@@ -493,10 +443,8 @@ function frame(t) {
     if (loose) anchor()
     return
   }
-  live(t, dt)
-  // Waiting at the start: now and then the camera leans a little towards the glasses.
-  idle = k === 0 && !tween ? idle + dt : 0
-  draw(idle > 4500 ? 0.045 * Math.sin(Math.PI * clamp(((idle - 4500) % 9000) / 2600)) ** 2 : k)
+  sway(dt)
+  draw(Math.max(k, lean))
   if (loose && (k === 0 || k === 1)) anchor()
 }
 new IntersectionObserver((entries) => { seen = entries.at(-1).isIntersecting; if (seen) queue() }).observe(stage)
@@ -517,6 +465,8 @@ into.inert = true
 hero.classList.add('ready')
 layout()
 new ResizeObserver(layout).observe(stage)
+portrait.addEventListener('load', () => { if (pics.photo) layout() }) // the other cropping, in a window that was turned
+fetchPictures()
 for (const e of ['click', 'animationend']) hero.addEventListener(e, loosen)
 document.fonts?.ready.then(loosen)
 stage.addEventListener('scroll', () => { stage.scrollTop = stage.scrollLeft = 0 }) // browsers without overflow: clip

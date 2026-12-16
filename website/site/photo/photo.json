@@ -1,0 +1,18 @@
+{
+  "person": "person.webp",
+  "details": [
+    { "file": "detail-head.webp", "x": 720, "y": 0, "w": 952 },
+    { "file": "detail-body.webp", "x": 720, "y": 405, "w": 952 },
+    { "file": "detail-glasses.webp", "x": 986, "y": 206, "w": 480 }
+  ],
+  "glasses": {
+    "both": { "file": "glasses-both.webp", "x": 986, "y": 206, "w": 480 },
+    "one": { "file": "glasses-one.webp", "x": 1196, "y": 284, "w": 230 },
+    "enter": "right"
+  },
+  "view": { "file": "view.webp", "x": 250, "y": 0, "w": 1422, "h": 941, "horizon": 684 },
+  "close": { "x": 986, "y": 110, "w": 480, "h": 520, "width": 1600 },
+  "skyAbove": 280,
+  "wide": { "x": 0, "y": -100, "w": 1672, "h": 1041, "widths": [1280, 1672, 2560] },
+  "tall": { "x": 758, "y": -280, "w": 914, "h": 1221, "widths": [780, 1170], "fadeFrom": 700, "fadeTo": "#15112A" }
+}

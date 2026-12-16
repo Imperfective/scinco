@@ -1,5 +1,5 @@
 // scinco.dev: the install tabs, the copy buttons, the language menu and the scroll reveals; then loads hero/hero.js (the
-// character and the glasses screens). No dependencies (~4 KB). Without this script the page shows still pictures, all
+// camera and the glasses screens). No dependencies (~4 KB). Without this script the page shows still pictures, all
 // three install commands and every section.
 (() => {
   const root = document.documentElement
@@ -16,7 +16,7 @@
     reveals.forEach((el) => io.observe(el))
   }
 
-  // The character and the glasses screens in motion. Without it the pictures stay.
+  // The camera and the glasses screens in motion. Without it the pictures stay.
   const hero = document.querySelector('.hero')
   if (hero) import('/hero/hero.js').catch(() => root.classList.replace('js', 'no-js'))
 

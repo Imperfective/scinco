@@ -8,7 +8,7 @@ and terms, which the homepage build also serves as `/privacy`, `/terms`, `/en/pr
 | Homepage (KO `/`, EN `/en/`, JA `/ja/`, ZH `/zh/`) | `site/` | `node site/build.mjs` → `site/dist` (no dependencies) | `scinco-site` → scinco.dev |
 | Docs (KO `/`, EN `/en/`) | `docs/` (Astro Starlight) | `cd docs && npm ci && npx astro build` → `docs/dist` | `scinco-docs` → docs.scinco.dev |
 
-Stylesheets, scripts, fonts and the hero's drawings are requested as `/name?v=<hash of the file>` (`site/theme/asset-urls.mjs`), because browsers keep
+Stylesheets, scripts, fonts and the hero's pictures are requested as `/name?v=<hash of the file>` (`site/theme/asset-urls.mjs`), because browsers keep
 fixed-name files for hours. For the modules that a script loads, the build writes the hash into the script. Both builds fail when a page or stylesheet asks for one without its current hash.
 
 ## Brand
@@ -45,17 +45,28 @@ The docs use the kit's re-shot app screens (`website/screens/`, 576x288, green o
 
 ## The hero
 
-A drawn person wears the glasses; the button (or scrolling) takes the camera into a lens, and there the visitor drives the app.
+A man wears the glasses; the button (or scrolling) takes the camera into a lens, and there the visitor drives the app.
 
-- `site/public/hero/art.js`: the drawing (the person, 신코, the glasses, the town, the view through the lens) as plain data, with two
-  ways to draw it: `paint` on a canvas and `svg` as a file. `build.mjs` writes `hero/person.svg`, `city.svg` and `view.svg` from it:
-  what the page shows before, or without, JavaScript. No picture here comes from anywhere else.
-- `site/public/hero/hero.js`: the stage. Camera, pointer and blinking, the touchpad, keys, taps and swipes, the demonstration for
-  someone who does nothing, the result and the way back. With `prefers-reduced-motion` nothing moves by itself and the button
+The man does not exist. He, the glasses, the detail pictures of them and the view through the lens were made with AI image generation, with no
+real person as a model and no brand's logo. The small print under the hero and the picture's alt text say so, in all four languages: keep
+that when you change the picture.
+
+- `site/photo/`: the originals (not served), `photo.json` (which file is what, and where each one lies) and `make.py`, which writes everything that
+  is served: `site/public/hero/*.avif`, `*.webp`, `*.jpg` and `photo.js` (where each picture and each lens is).
+- **To use another person:** replace `person.webp` (wide, about 1672 x 941, the head right of the middle, a calm left half for the headline), the glasses on
+  green (`glasses-*.webp`, the same glasses seen from the same side) and the enlarged `detail-*.webp` (or set `"details": []`; the middle of the zoom is then
+  softer), set the positions in `photo.json` in pixels of the person's picture, and run `python site/photo/make.py --check <folder>` (needs Pillow,
+  OpenCV and numpy). Then look at the zoom at several sizes, and change `personAlt` in `site/content/*.mjs`.
+- `site/public/hero/camera.js`: where the camera is at each moment, and what fades in when. `site/public/hero/hero.js`: the stage. It draws the photo,
+  the close-up, the view and the frame on a canvas, and runs the touchpad, keys, taps and swipes, the demonstration for someone who does nothing, the
+  result and the way back. Nothing of the man moves, ever: only the camera. With `prefers-reduced-motion` nothing moves by itself and the button
   switches between the two pictures.
+- The first view is an ordinary `<picture>` (`photo()` in `build.mjs`), so it is there before, and without, JavaScript: one cropping for wide windows, one
+  for phones, under 250 KB for a phone (`hero.test.mjs` checks this). The close-ups are loaded after it.
+- 신코 stands on the touchpad (`.pet`), away from the photo.
 - The words are `wear` in `site/content/*.mjs`.
 - `install(id)` in `build.mjs` is the install command's one component: in the hero, in the result and at the end of the page.
-- `node --test site/tools/hero.test.mjs` builds the site and checks the drawing, the camera, the copy in four languages, the page
+- `node --test site/tools/hero.test.mjs` builds the site and checks the pictures, the camera, the copy in four languages, the page
   without JavaScript and the security policy. `node --test site/tools/hero.browser.test.mjs` opens it in Chrome (skipped where there
   is none) and checks that bringing any control into view, as screen readers do, moves neither the stage nor the camera.
 

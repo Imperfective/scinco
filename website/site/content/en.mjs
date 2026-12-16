@@ -22,7 +22,7 @@ export default {
   wear: {
     tryOn: 'Try the glasses on', takeOff: 'Take them off',
     tag: 'Simulated view', tagMore: 'real size and brightness may differ',
-    personAlt: 'Drawing of a person in thin metal-framed glasses, holding a coffee by a river at dusk. Scinco the skink sits on one shoulder.',
+    personAlt: 'A man in thin metal-framed glasses by a city river at dusk, looking at the camera with a slight smile. An AI-generated image, not a real person.',
     viewLabel: 'Glasses screen demo. Use the arrow keys and Enter to drive it.', padLabel: 'Glasses touchpad',
     help: 'Try it yourself. Keyboard: ↑ ↓ move, Enter taps, Esc double taps. You can also press a number on the screen.',
     keys: { up: 'Up', down: 'Down', tap: 'Select', double: 'Back' },
@@ -35,7 +35,7 @@ export default {
     not: 'This button does nothing in the demo. It works in the app.',
     exit: 'This is the top. Once more takes the glasses off.',
     changed: 'You picked “{a}”, and the code on the PC became this.', another: 'Pick another answer', more: 'Look around the app',
-    note: 'The person and the glasses are Scinco’s own drawing, not a product photo. The green screen is a simulation, drawn in your browser by the app’s own screen code. The content is made up, and size and brightness can differ on the real glasses.',
+    note: 'The person is an AI-generated image, not a real person. The glasses and the scenery are AI-generated too, not a product photo. The green screen is a simulation, drawn in your browser by the app’s own screen code. The content is made up, and size and brightness can differ on the real glasses.',
   },
   os: {
     pick: 'Choose your system',

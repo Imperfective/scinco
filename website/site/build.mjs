@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scinco.dev: a static homepage in Korean (/), English (/en/), Japanese (/ja/) and Simplified Chinese (/zh/). No dependencies and no external requests (fonts,
 // analytics, CDNs). A small script (public/site.js) does the menu, the copy buttons and the reveals; after the page has loaded
-// it brings in the drawn character and the glasses screens in motion (public/hero/, live.js). The page works without any of it.
+// it brings in the camera's way into the glasses and their screens in motion (public/hero/, live.js). The page works without any of it.
 // usage: node build.mjs [folder]  → dist/, or that folder (emptied first)
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -10,7 +10,7 @@ import { LANGS, MULTI_PC_SHIPPED, TOOLS } from './content/index.mjs'
 import { checkAssetUrls, stamp, versioned } from './theme/asset-urls.mjs'
 import { brandCss } from './theme/brand-css.mjs'
 import { loadBrand } from './theme/load-brand.mjs'
-import * as art from './public/hero/art.js'
+import { TALL, WIDE } from './public/hero/photo.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const out = process.argv[2] ? resolve(process.argv[2]) : join(here, 'dist')
@@ -51,22 +51,30 @@ function heroScreens(t) {
   return g2(first, 'data-live aria-hidden="true"') + `<noscript>${g2(draw(d.page()), `role="img" aria-label="${esc(t.hero.alt)}"`)}</noscript>`
 }
 
+/** The hero's photo (photo/make.py): the wide cropping beside the copy, the tall one where the page is one column (as in site.css). */
+const ONE_COLUMN = '(max-width: 900px) and (min-height: 521px), (max-width: 600px)'
+function photo(alt) {
+  const set = (name, widths, kind) => widths.map((w) => `${asset(`/hero/${name}-${w}.${kind}`)} ${w}w`).join(', ')
+  const source = (name, crop, widths, sizes, media) => ['avif', 'webp'].map((kind) => `<source type="image/${kind}"${media ? ` media="${media}"` : ''} srcset="${set(name, widths, kind)}" sizes="${sizes}" width="${crop.w}" height="${crop.h}">`).join('')
+  return `<picture>${source('tall', TALL, [780, 1170], 'max(100vw, 66vh)', ONE_COLUMN)}${source('wide', WIDE, [1280, 1672, 2560], 'max(100vw, 160vh)')}<img src="${asset('/hero/wide-1280.jpg')}" width="${WIDE.w}" height="${WIDE.h}" alt="${esc(alt)}" fetchpriority="high"></picture>`
+}
+
 /**
- * The hero: the character (public/hero/art.js) with the headline beside it, and the same stage seen through the glasses.
+ * The hero: a man with the glasses on (photo/, public/hero/) and the headline beside him, and the same stage seen through the glasses.
  * `install(id)` is the install command's one component, also used at the end of the page.
  */
 function hero(t, { install, start, docs }) {
   const w = t.wear
   const key = (g, mark) => `<button type="button" data-g="${g}"><i aria-hidden="true">${mark}</i><span>${esc(w.keys[g])}</span></button>`
   const say = Object.fromEntries(['keys', 'start', 'ask', 'show', 'turn', 'toAsk', 'work', 'done', 'not', 'exit', 'changed'].map((k) => [k, w[k]]))
+  const guide = `<div class="pet">${sprite()}</div>`
   const glasses = '<svg viewBox="0 0 34 16" aria-hidden="true"><path d="M3 4h10l1 2c0 5-2 7-6 7S2 11 2 6zM21 4h10l1 2c0 5-2 7-6 7s-6-2-6-7zM14 6c1-2 5-2 6 0"/></svg>'
   return `<section class="hero" data-ui="${t.ui}" data-says="${says(t)}">
   <div class="hero-stage">
-    <img class="city" src="${asset('/hero/city.svg')}" width="${art.CITY[0]}" height="${art.CITY[1]}" alt="">
     <canvas class="art" aria-hidden="true"></canvas>
     <div class="wrap out">
       <div class="copy"><p class="pill">${esc(t.hero.pill)}</p><h1>${title(t.hero.title, t.code)}</h1><p class="lead">${esc(t.hero.lead)}</p></div>
-      <div class="figure"><img src="${asset('/hero/person.svg')}" width="800" height="1010" alt="${esc(w.personAlt)}"></div>
+      <div class="figure">${photo(w.personAlt)}</div>
       <div class="act">
         <p class="hero-links"><a class="btn btn-primary try" href="#glasses">${glasses}${esc(w.tryOn)}</a><a class="btn btn-ghost" href="${docs}">${esc(t.hero.docs)}</a></p>
         <div id="install">${install('top')}</div>
@@ -78,7 +86,7 @@ function hero(t, { install, start, docs }) {
       <div class="dock">
         <div class="ctl">
           <p class="tip"></p>
-          <div class="keys" role="group" aria-label="${esc(w.padLabel)}">${key('up', '▲')}${key('down', '▼')}${key('tap', '●')}${key('double', '●●')}</div>
+          <div class="keys" role="group" aria-label="${esc(w.padLabel)}">${guide}${key('up', '▲')}${key('down', '▼')}${key('tap', '●')}${key('double', '●●')}</div>
         </div>
         <div class="payoff" hidden>
           <p class="pay-title">${esc(w.done)}</p>
@@ -167,7 +175,6 @@ ${alternates((l) => l.path)}
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="${asset(`/fonts/Pretendard${jp ? 'JP' : ''}-Regular.woff2`)}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${asset(`/fonts/Pretendard${jp ? 'JP' : ''}-Bold.woff2`)}" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="${asset('/hero/person.svg')}" as="image" type="image/svg+xml" fetchpriority="high">
 <link rel="stylesheet" href="${asset('/brand.css')}">
 <link rel="stylesheet" href="${asset('/site.css')}">
 <script src="${asset('/site.js')}" defer></script>
@@ -352,11 +359,6 @@ ${markdown(src)}
 rmSync(out, { recursive: true, force: true })
 cpSync(join(here, 'public'), out, { recursive: true })
 for (const [path, file] of Object.entries(brand.files)) cpSync(file, join(out, path))
-// The drawings as files: what the page shows before, or without, JavaScript.
-const { CITY, VIEW } = art
-writeFileSync(join(out, 'hero/person.svg'), art.svg(art.figure({ tilt: art.TILT }), art.FIGURE.join(' ')))
-writeFileSync(join(out, 'hero/city.svg'), art.svg(art.city(), `0 0 ${CITY[0]} ${CITY[1]}`))
-writeFileSync(join(out, 'hero/view.svg'), art.svg([...art.view(), ...art.glow(0)], `0 0 ${VIEW[0]} ${VIEW[1]}`))
 writeFileSync(join(out, 'brand.css'), brandCss(brand, asset))
 // Files that name others get those files' hashes; from the innermost out, so that a change reaches every address above it.
 for (const f of ['hero/hero.js', 'site.js', 'site.css']) stamp(out, f)
