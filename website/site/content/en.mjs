@@ -35,7 +35,7 @@ export default {
     not: 'This button does nothing in the demo. It works in the app.',
     exit: 'This is the top. Once more takes the glasses off.',
     changed: 'You picked “{a}”, and the code on the PC became this.', another: 'Pick another answer', more: 'Look around the app',
-    note: 'The person and the glasses are Scinco’s own drawing, not a product photo. The green screen is a simulation, drawn in your browser by the screen code of app v0.8.10. The content is made up, and size and brightness can differ on the real glasses.',
+    note: 'The person and the glasses are Scinco’s own drawing, not a product photo. The green screen is a simulation, drawn in your browser by the app’s own screen code. The content is made up, and size and brightness can differ on the real glasses.',
   },
   os: {
     pick: 'Choose your system',

@@ -28,15 +28,15 @@ Light theme by default, dark with the system setting (docs: Starlight's theme sw
 
 ## Glasses screens
 
-The homepage draws them live: `site/public/live.js` is the released app's own screen code (`plugin/src/screens.ts`, `i18n.ts` at
-the tag `RELEASE` names in `site/tools/live/bundle.mjs`) bundled with the demo (`site/tools/live/`), and draws each page as SVG. `build.mjs` uses the same file for the pictures that are in
+The homepage draws them live: `site/public/live.js` is the app's own screen code (`plugin/src/screens.ts`, `i18n.ts` at
+the commit `APP` names in `site/tools/live/bundle.mjs`: the released version, and what that comment says) bundled with the demo (`site/tools/live/`), and draws each page as SVG. `build.mjs` uses the same file for the pictures that are in
 the HTML before, or without, JavaScript.
 
 - `words.ts`: what the agents say, in four languages. The app itself speaks Korean and English, so on the Japanese and
   Chinese pages its buttons and the voice example are in English.
 - `story.ts`: the hero's demo (a request, the question, the answer, the result) and what each gesture does. `scenes.ts`: the
   loops in the other sections. `draw.ts`: the SVG.
-- After a release of the app (change `RELEASE` first; needs the tag in the clone) or a change to the demo:
+- After a release of the app (change `APP` to its tag first; needs the tag in the clone) or a change to the demo:
   `node site/tools/live/bundle.mjs` (needs `npm ci` in `plugin/`),
   then `node --test site/tools/live/live.test.mjs`, which fails when `live.js` is out of date. If the words changed, run
   `site/tools/subset-fonts.sh` too.

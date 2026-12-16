@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 // Bundles the live glasses screen (index.ts + the app's own plugin/src/screens.ts) to public/live.js, which the pages load
-// and build.mjs imports. The app's code comes from the released version's tag, not from this checkout: the homepage shows what
-// people can install. After a release, change RELEASE and run this again; live.test.mjs fails when live.js is out of date.
+// and build.mjs imports. The app's code comes from a fixed commit, not from this checkout: the homepage shows what people can
+// install. After a release, change APP to its tag and run this again; live.test.mjs fails when live.js is out of date.
 // usage: node bundle.mjs [out] [--full-metrics]   (needs `npm ci` in plugin/)
 import { execFileSync } from 'node:child_process'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const RELEASE = 'v0.8.10'
+// v0.8.10 and the one change after it that names the buttons out of view in the footer ("▼ 7 작업 멈추기" instead of "▼ 더").
+const APP = '1efac304d19b'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '../../../..')
 const { rolldown } = await import(pathToFileURL(join(root, 'plugin/node_modules/rolldown/dist/index.mjs')).href)
-/** A file of the released app. */
+/** A file of the app at that commit. */
 function released(path) {
-  try { return execFileSync('git', ['show', `${RELEASE}:${path}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 }) } catch (e) {
-    throw new Error(`${path} of ${RELEASE} is not in this clone (git fetch --tags): ${e.stderr}`)
+  try { return execFileSync('git', ['show', `${APP}:${path}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 }) } catch (e) {
+    throw new Error(`${path} of ${APP} is not in this clone (git fetch --tags): ${e.stderr}`)
   }
 }
 const edition = JSON.parse(released('edition.json'))
@@ -67,4 +68,4 @@ const { output } = await bundle.write({
   file: process.argv[2] ?? join(here, '../../public/live.js'), format: 'esm', minify: true,
   banner: 'const __UI="?lang="+new URL(import.meta.url).searchParams.get("ui");',
 })
-console.log(`live.js (${RELEASE}) ${(output[0].code.length / 1024).toFixed(0)} KB`)
+console.log(`live.js (${version}, ${APP.slice(0, 7)}) ${(output[0].code.length / 1024).toFixed(0)} KB`)

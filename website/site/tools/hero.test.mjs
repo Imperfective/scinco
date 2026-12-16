@@ -97,7 +97,7 @@ for (const [code, html, l] of pages) {
     assert.equal(count(top, /class="badge badge-beta"/g), 2)
     for (const name of ['install.sh | sh', 'install.ps1 | iex</code>', 'powershell -ExecutionPolicy Bypass']) assert.ok(top.includes(name), name)
     assert.ok(count(hero, /<text/g) > 10, 'the question on the glasses')
-    assert.ok(hero.includes(l.wear.tag) && html.includes('v0.8.10'))
+    assert.ok(hero.includes(l.wear.tag))
   })
 
   test(`${code}: nothing from elsewhere, nothing the security policy would block`, () => {
