@@ -3,7 +3,7 @@
 // codex-cli 0.146.0 (Dec 2026; `codex app-server generate-ts` for the full schema):
 //
 //   initialize {clientInfo, capabilities}  then notification `initialized`
-//   thread/start {cwd, approvalPolicy, sandbox, model?} -> {thread: {id}}    thread/resume {threadId}
+//   thread/start {cwd, approvalPolicy, sandbox, model?} -> {thread: {id}}    thread/resume {threadId, same}
 //   turn/start {threadId, input:[{type:'text',text,text_elements:[]}], model?, effort?} -> {turn: {id}}
 //   turn/steer {threadId, input, expectedTurnId}     turn/interrupt {threadId, turnId}
 //   model/list -> {data: [{id, displayName, supportedReasoningEfforts, defaultReasoningEffort}]}
@@ -17,6 +17,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { unwrapShell } from '../policy.ts'
 import { BaseSession, chosenOption, cleanEnv, JsonlProcess } from './base.ts'
 import { type AgentProvider, type AgentSession, type Answer, type ProviderStatus, type SessionSettings, type StartOptions } from './types.ts'
 
@@ -118,8 +119,12 @@ class CodexServer {
   }
 }
 
-/** `/bin/bash -lc 'npm test'` -> `npm test` */
-const shellCmd = (c: unknown) => String(c ?? '').replace(/^\/bin\/(ba|z)?sh -lc /, '').replace(/^'(.*)'$/s, '$1')
+/** `/bin/bash -lc 'npm test'` -> `npm test`, for the screen. The policy gets unwrapShell's exact script. */
+const shellCmd = (c: unknown) => {
+  const raw = String(c ?? '')
+  const script = unwrapShell(raw)
+  return script !== raw ? script : raw.replace(/^\/bin\/(ba|z)?sh -lc /, '').replace(/^'(.*)'$/s, '$1')
+}
 
 const userInput = (text: string) => [{ type: 'text', text, text_elements: [] }]
 
@@ -133,22 +138,26 @@ export class CodexSession extends BaseSession implements AgentSession {
   private interrupted = false
   private files = new Map<string, string[]>()
   private errorText = ''
+  private opts: CodexOptions
 
-  constructor(server: CodexServer, start: StartOptions) {
+  constructor(server: CodexServer, start: StartOptions, opts: CodexOptions) {
     super(start.cwd, start.title)
     this.server = server
+    this.opts = opts
     this.model = start.model ?? null
     this.effort = start.effort ?? null
   }
 
-  async open(start: StartOptions, opts: CodexOptions): Promise<void> {
+  /** Sent with every start and resume: a resumed thread otherwise falls back to the CLI's own defaults. */
+  private rules() {
+    return { cwd: this.cwd, approvalPolicy: this.opts.approvalPolicy ?? 'untrusted', sandbox: this.opts.sandbox ?? 'workspace-write' }
+  }
+
+  async open(start: StartOptions): Promise<void> {
     await this.server.start()
     const r = start.resume
-      ? await this.server.call('thread/resume', { threadId: start.resume })
-      : await this.server.call('thread/start', {
-          cwd: this.cwd, approvalPolicy: opts.approvalPolicy ?? 'untrusted', sandbox: opts.sandbox ?? 'workspace-write',
-          ...(this.model ? { model: this.model } : {}),
-        })
+      ? await this.server.call('thread/resume', { threadId: start.resume, ...this.rules() })
+      : await this.server.call('thread/start', { ...this.rules(), ...(this.model ? { model: this.model } : {}) })
     const id = r.thread.id as string
     this.server.threads.set(id, this)
     this.setId(id)
@@ -165,7 +174,7 @@ export class CodexSession extends BaseSession implements AgentSession {
     await this.server.start()
     if (!this.server.threads.has(this.id)) {
       // The app-server restarted: load the thread again.
-      await this.server.call('thread/resume', { threadId: this.id })
+      await this.server.call('thread/resume', { threadId: this.id, ...this.rules() })
       this.server.threads.set(this.id, this)
     }
     const turn = `cx-${Date.now().toString(36)}`
@@ -241,7 +250,9 @@ export class CodexSession extends BaseSession implements AgentSession {
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         const cmd = shellCmd(p.command)
-        const a = await this.ask({ summary: p.reason ? `${p.reason}: ${cmd}` : `명령 실행: ${cmd}`, command: cmd })
+        // Network access is the owner's call whatever the command is, so the policy gets no command.
+        const command = p.networkApprovalContext || !p.command ? undefined : unwrapShell(String(p.command))
+        const a = await this.ask({ summary: p.reason ? `${p.reason}: ${cmd}` : `명령 실행: ${cmd}`, ...(command ? { command } : {}) })
         return this.server.respond(id, { decision: accept(a) })
       }
       case 'item/fileChange/requestApproval': {
@@ -250,7 +261,7 @@ export class CodexSession extends BaseSession implements AgentSession {
         return this.server.respond(id, { decision: accept(a) })
       }
       case 'execCommandApproval': {
-        const cmd = Array.isArray(p.command) ? p.command.join(' ') : String(p.command ?? '')
+        const cmd = unwrapShell(Array.isArray(p.command) ? p.command.map(String) : String(p.command ?? ''))
         const a = await this.ask({ summary: `명령 실행: ${cmd}`, command: cmd })
         return this.server.respond(id, { decision: legacy(a) })
       }
@@ -345,8 +356,8 @@ export class CodexProvider implements AgentProvider {
 
   async start(opts: StartOptions): Promise<AgentSession> {
     if (!existsSync(opts.cwd)) throw new Error(`no folder ${opts.cwd}`)
-    const s = new CodexSession(this.server, opts)
-    await s.open(opts, this.opts)
+    const s = new CodexSession(this.server, opts, this.opts)
+    await s.open(opts)
     this.list.unshift(s)
     if (opts.prompt) await s.send(opts.prompt)
     return s
