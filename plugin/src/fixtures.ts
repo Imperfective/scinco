@@ -169,3 +169,28 @@ export const secureScreens: Record<string, Ui> = {
 Object.assign(extraScreens, secureScreens)
 
 export const fixtureParts = { base, main, done, orch }
+
+// 0.7.2: sessions no bot started, grouped per coordinator elsewhere ("Even2 (Mac)"), on the bot list.
+const macSessions = sortSessions([
+  { id: 'm1', name: 'scinco.dev: official site and developer docs', state: 'working', summary: 'Homepage is good on phones. Now the docs site config.', text: 'Homepage is good on phones. Now the docs site config.\n[3/5] docs 사이트 설정', dispatchId: 'ctx_21d30dd2d122', canStop: true, updatedAt: now - 60_000 },
+  { id: 'm2', name: 'Scinco integrations: design + first adapters', state: 'working', summary: 'Adapters for Claude Code and Codex are written and typecheck', text: 'Adapters for Claude Code and Codex are written and typecheck. Next: the hermes adapter.', dispatchId: 'ctx_d03878c21a8e', canStop: true, updatedAt: now - 3 * 60_000 },
+  { id: 'm3', name: 'Glassbot brand kit (concepts first)', state: 'answer', summary: '어느 시안으로 갈까요?', text: '도마뱀 시안 3개를 만들었어요.\n\n확인 필요: 어느 시안으로 갈까요?\n- 시안 A\n- 시안 B (추천)\n- 시안 C', dispatchId: 'ctx_b5c44f63d8f7', canStop: true, updatedAt: now - 30_000 },
+  { id: 'm4', name: 'Cleanup after 0.7.1 release', state: 'done', summary: 'Cleanup done; waiting for owner phone on 0.7.1', text: 'Cleanup done; waiting for owner phone on 0.7.1\n\n임시 폴더와 옛 /dl 을 지웠어요.', dispatchId: 'ctx_3dea55d20021', canStop: false, updatedAt: now - 2 * H },
+  { id: 'm5', name: 'Orca Glass 0.7.0: several bots', state: 'done', summary: 'Orca Glass 0.7.0 shipped: several bots, model versions', text: 'Orca Glass 0.7.0 shipped: several bots, model versions', dispatchId: 'ctx_832dc26eb821', canStop: false, updatedAt: now - 9 * H, old: true },
+])
+const groupCards: BotCard[] = [
+  { ...glassBot, state: 'working', live: 1, last: '로그인 테스트 고치는 중' },
+  { id: 'from-7a8b01dc', name: 'Even2 (Mac)', purpose: '홍길동의 MacBook Pro 에서 시작한 이 서버의 세션', group: true, state: 'answer', live: 3, asks: 1, past: 38, last: 'Glassbot brand kit: 어느 시안으로 갈까요?' },
+  { id: 'elsewhere', name: '다른 곳에서 시작된 세션', purpose: '목록에 없는 봇이 띄운 이 서버의 세션', group: true, state: 'idle', live: 0, past: 2, last: '삭제 시험: 끝남 · stopped' },
+]
+const mac: Ui = { ...base, bots: groupCards, canCreate: true, bot: { id: 'from-7a8b01dc', name: 'Even2 (Mac)', group: true }, sessions: macSessions, screen: 'list', session: undefined, listFocus: 0 }
+const macLive = macSessions.find((x) => x.id === 'm1')!
+export const groupScreens: Record<string, Ui> = {
+  'grp-1-bots': { ...mac, bot: { id: 'glass', name: 'Glass', default: true }, screen: 'bots', botFocus: 1 },
+  'grp-2-sessions': { ...mac, listFocus: 0 },
+  'grp-3-sessions-past': { ...mac, listFocus: 3 },
+  'grp-4-session-live': { ...mac, screen: 'session', session: macLive, listFocus: 1, focus: 0 },
+  'grp-5-session-armed': { ...mac, screen: 'session', session: macLive, listFocus: 1, focus: 1, armed: true },
+  'grp-6-session-done': { ...mac, screen: 'session', session: macSessions.find((x) => x.id === 'm4')!, listFocus: 3, focus: 0 },
+}
+Object.assign(extraScreens, groupScreens)

@@ -101,6 +101,8 @@ export interface WorkerRow {
   terminalState?: string
   workspace?: string
   coordinatedFrom?: string | null
+  /** The agent session it runs in (`resource.endpointIncarnation` "structured:<orcaSessionId>"). */
+  agentSession?: string
 }
 
 /** Concise and `--full` worker-list rows name the same things differently. */
@@ -117,7 +119,21 @@ export function normalizeWorker(w: any): WorkerRow {
     terminalState: w.terminalState,
     workspace: w.workspace ?? w.resource?.worktreeId ?? p.workspace?.id,
     coordinatedFrom: w.coordinatedFrom ?? null,
+    agentSession: /^structured:([0-9a-f-]{36})$/i.exec(String(w.resource?.endpointIncarnation ?? ''))?.[1],
   }
+}
+
+/** One orchestration task (`task-list --full`), for naming and showing workers no bot started. */
+export interface TaskRow {
+  id: string
+  title: string
+  spec?: string
+  status?: string
+  /** The worker's report (worker_done), once it finished. */
+  subject?: string
+  body?: string
+  createdAt?: number
+  completedAt?: number
 }
 
 /** The tag a bot puts in its Run's objective ("[bot:research] Research"), so its workers are its own. */
@@ -182,6 +198,38 @@ export class OrcaDirectory {
     })
   }
 
+  /**
+   * The tasks of one Run by id (0.7.2, for sessions no bot started): title, and once reported, the
+   * worker's own report (subject + body). `task-list --run <id> --full`.
+   */
+  tasks(runId: string): Promise<Map<string, TaskRow>> {
+    return this.cached(`tasks:${runId}`, 20_000, async () => {
+      const res = await this.orca(['orchestration', 'task-list', '--run', runId, '--full'], 'task-list').catch(() => null)
+      const out = new Map<string, TaskRow>()
+      for (const t of Array.isArray(res?.tasks) ? res!.tasks : []) {
+        if (!t?.id) continue
+        let report: any = null
+        try {
+          report = typeof t.result === 'string' ? JSON.parse(t.result) : t.result
+        } catch {
+          report = null
+        }
+        const time = (v: unknown) => (v ? Date.parse(String(v).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(String(v)) ? '' : 'Z')) || undefined : undefined)
+        out.set(String(t.id), {
+          id: String(t.id),
+          title: String(t.task_title ?? t.title ?? t.display_name ?? ''),
+          spec: typeof t.spec === 'string' ? t.spec : undefined,
+          status: t.status ? String(t.status) : undefined,
+          subject: report?.subject ? String(report.subject) : undefined,
+          body: report?.body ? String(report.body) : undefined,
+          createdAt: time(t.created_at),
+          completedAt: time(t.completed_at),
+        })
+      }
+      return out
+    })
+  }
+
   /** Full model ids and labels Orca resolves Claude's aliases to (`orca agent models`). */
   catalog(agent = 'claude'): Promise<CatalogModel[]> {
     return this.cached(`models:${agent}`, 3600_000, async () => {
@@ -230,6 +278,12 @@ export interface OrcaOptions {
    * and those of bots that no longer exist. Unset: every local worker (one bot).
    */
   owner?: { bot: string; isDefault: boolean; known: () => ReadonlySet<string> }
+  /**
+   * 0.7.2, a group of sessions no bot started: exactly the workers this picks (instead of `owner`),
+   * every one of them (no two-day / twelve-row cut), named from their task. Such an adapter has no
+   * chat of its own: only sessions / stopSession / direct are used.
+   */
+  select?: (w: WorkerRow, tags: ReadonlyMap<string, string>) => boolean
 }
 
 interface Entry {
@@ -272,8 +326,8 @@ function findKey(obj: unknown, re: RegExp): unknown {
 
 export class OrcaAdapter implements Adapter {
   readonly name = 'orca'
-  private opts: Required<Omit<OrcaOptions, 'run' | 'sessionFile' | 'rpc' | 'directory' | 'owner'>> & {
-    run: OrcaRunner; sessionFile?: string; rpc: OrcaRpc; directory: OrcaDirectory; owner?: OrcaOptions['owner']
+  private opts: Required<Omit<OrcaOptions, 'run' | 'sessionFile' | 'rpc' | 'directory' | 'owner' | 'select'>> & {
+    run: OrcaRunner; sessionFile?: string; rpc: OrcaRpc; directory: OrcaDirectory; owner?: OrcaOptions['owner']; select?: OrcaOptions['select']
   }
   private watcher: NodeJS.Timeout | undefined
   private session: string | null = null
@@ -287,6 +341,7 @@ export class OrcaAdapter implements Adapter {
       run,
       directory: opts.directory ?? new OrcaDirectory(run),
       owner: opts.owner,
+      select: opts.select,
       pollMs: opts.pollMs ?? 1500,
       waitTimeoutS: opts.waitTimeoutS ?? 30,
       stopText: opts.stopText ?? 'STOP: 지금 하던 작업을 멈추고, 바꾼 것과 남은 것만 짧게 보고해 주세요.',
@@ -557,22 +612,32 @@ export class OrcaAdapter implements Adapter {
    */
   async sessions(): Promise<SessionInfo[]> {
     if (this.sessionCache && Date.now() - this.sessionCache.at < 5000) return this.sessionCache.list
-    const main = (await this.resolveSession().catch(() => '')).replace(/^orca_session_id:/, '')
+    const select = this.opts.select
+    // A group (select) has no chat of its own: never resolve (home: would launch one).
+    const main = select ? '' : (await this.resolveSession().catch(() => '')).replace(/^orca_session_id:/, '')
     const dir = this.opts.directory
     const owner = this.opts.owner
-    const [all, rows, tags] = await Promise.all([dir.agents(), dir.workers(), owner ? dir.runTags() : Promise.resolve(new Map<string, string>())])
+    const [all, rows, tags] = await Promise.all([dir.agents(), dir.workers(), owner || select ? dir.runTags() : Promise.resolve(new Map<string, string>())])
     const agents: any[] = all.filter((a: any) => a.orcaSessionId && a.orcaSessionId !== main)
     const mine = (w: WorkerRow) => {
       if (!owner) return true
       const tag = w.runId ? tags.get(w.runId) : undefined
       return tag === owner.bot || (owner.isDefault && (!tag || !owner.known().has(tag)))
     }
-    const workers = rows.filter((w) => !w.coordinatedFrom && mine(w))
+    const workers = select ? rows.filter((w) => select(w, tags)) : rows.filter((w) => !w.coordinatedFrom && mine(w))
+    // Groups: each worker's task (its title, and its report once done) names and fills the row.
+    const tasks = new Map<string, TaskRow>()
+    if (select) {
+      const runs = [...new Set(workers.map((w) => w.runId).filter((r): r is string => !!r))]
+      for (const m of await Promise.all(runs.map((r) => dir.tasks(r).catch(() => new Map<string, TaskRow>())))) for (const [k, v] of m) tasks.set(k, v)
+    }
     const flat = (t: string) => t.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim()
     const now = Date.now()
     const used = new Set<string>()
-    const row = (a: any | undefined, w: any | undefined): SessionInfo => {
-      const text = String(a?.lastAssistantMessage ?? '')
+    const row = (a: any | undefined, w: WorkerRow | undefined): SessionInfo => {
+      const task = w?.taskId ? tasks.get(w.taskId) : undefined
+      const report = task?.subject ? [task.subject, task.body].filter(Boolean).join('\n\n') : ''
+      const text = String(a?.lastAssistantMessage || report || (task?.spec ? `할 일: ${task.spec}` : ''))
       const running = !!w && w.liveness !== 'exited' && (w.outcome === 'in_progress' || /^(starting|ready|working|blocked|waiting)$/.test(String(w.state ?? '')))
       const asks = a?.state === 'blocked' || a?.state === 'waiting'
       const state: SessionInfo['state'] = w
@@ -584,33 +649,44 @@ export class OrcaAdapter implements Adapter {
       // Stop a running worker; close the terminal of a finished one Orca still holds (not one the
       // owner kept open: worker-release never closes that).
       const canStop = !!w && (running || w.terminalState === 'active' || w.terminalState === 'reclaimable')
-      const id = a ? `orca_session_id:${a.orcaSessionId}` : `dispatch:${w.dispatchId}`
+      const id = a ? `orca_session_id:${a.orcaSessionId}` : `dispatch:${w!.dispatchId}`
       this.io.set(id, {
         agentSession: a?.orcaSessionId, agentKind: a?.kind, terminal: w?.terminal, terminalState: w?.terminalState, liveness: w?.liveness,
       })
       return {
         id,
-        name: flat(String(a?.title || a?.workspace || w?.taskId || a?.agent || '세션')),
+        name: flat(String(a?.title || task?.title.replace(/\.{3}$/, '…') || a?.workspace || w?.taskId || a?.agent || '세션')).slice(0, 80),
         state,
-        summary: ask ?? (state === 'done' ? lines[0] : lines.at(-1)) ?? fallback,
+        summary: ask ?? (state === 'done' ? (task?.subject ? flat(task.subject) : lines[0]) : lines.at(-1)) ?? fallback,
         text: (text || fallback).slice(0, 6000),
-        updatedAt: Number(a?.updatedAt ?? 0) || undefined,
+        updatedAt: Number(a?.updatedAt ?? 0) || task?.completedAt || task?.createdAt || undefined,
         ...(w ? { dispatchId: String(w.dispatchId), canStop } : {}),
       }
+    }
+    // Each worker's own agent session first (exact), then the newest unused agent in its folder.
+    const exact = new Map<WorkerRow, any>()
+    for (const w of workers) {
+      const a = w.agentSession && !used.has(w.agentSession) ? agents.find((x) => x.orcaSessionId === w.agentSession) : undefined
+      if (a) (used.add(a.orcaSessionId), exact.set(w, a))
     }
     const list: SessionInfo[] = []
     for (const w of workers) {
       const ws = String(w.workspace ?? '')
-      const a = agents
-        .filter((x) => x.worktreeId === ws && !used.has(x.orcaSessionId))
-        .sort((x, y) => Number(y.updatedAt ?? 0) - Number(x.updatedAt ?? 0))[0]
-      if (a) used.add(a.orcaSessionId)
+      let a = exact.get(w)
+      if (!a && !w.agentSession) {
+        a = agents
+          .filter((x) => x.worktreeId === ws && !used.has(x.orcaSessionId))
+          .sort((x, y) => Number(y.updatedAt ?? 0) - Number(x.updatedAt ?? 0))[0]
+        if (a) used.add(a.orcaSessionId)
+      }
       list.push(row(a, w))
     }
-    const shown = list
-      .filter((s) => s.state !== 'done' || now - (s.updatedAt ?? 0) < 48 * 3600_000)
-      .sort((x, y) => (y.updatedAt ?? 0) - (x.updatedAt ?? 0))
-      .slice(0, 12)
+    const shown = select
+      ? list.sort((x, y) => (y.updatedAt ?? 0) - (x.updatedAt ?? 0))
+      : list
+        .filter((s) => s.state !== 'done' || now - (s.updatedAt ?? 0) < 48 * 3600_000)
+        .sort((x, y) => (y.updatedAt ?? 0) - (x.updatedAt ?? 0))
+        .slice(0, 12)
     this.sessionCache = { at: Date.now(), list: shown }
     return shown
   }

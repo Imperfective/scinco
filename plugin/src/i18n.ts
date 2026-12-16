@@ -83,6 +83,17 @@ export const EN: Record<string, string> = {
   '코드로 연결': 'Connect with code',
   '토큰 (Bearer)': 'Token (Bearer)',
   '할 일 (예: 논문을 찾아 3줄로 요약)': 'Purpose (e.g. find papers, summarize in 3 lines)',
+  // 0.7.2: sessions no bot started (groups on the bot list)
+  ' · 다른 곳 {0}': ' · elsewhere {0}',
+  'Orca Glass  봇 {0}{1}': 'Orca Glass  bots {0}{1}',
+  '{0}: 다른 곳에서 이 서버에 띄운 세션이에요. 끄거나 닫으려면 그 세션을 열고 두 번 누르세요.': '{0}: sessions started elsewhere on this PC. To stop or close one, open it and double-tap.',
+  '▲▼ 이동  ● 열기  ●● 봇 목록  길게: 직접 지시': '▲▼ move  ● open  ●● bots  hold: direct',
+  '●● 봇 목록': '●● bots',
+  '끝난 세션만': 'finished only',
+  '세션을 골라 길게 누르면 직접 지시해요': 'Pick a session and hold to give it an instruction',
+  '여기 남은 세션이 없어요': 'No sessions left here',
+  '이 세션에는 직접 보낼 수 없어요': 'Cannot send to this session directly',
+  '지난 {0}': 'past {0}',
   // public setup (first run)
   'PC에서 scinco 를 실행하고 6자리 코드를 입력하세요': 'Run scinco on your PC and enter the 6-digit code',
   '처음이면 PC 터미널에서 설치:': 'First time? Install on your PC (terminal):',

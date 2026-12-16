@@ -7,6 +7,7 @@
 // (Orca on the owner's home PC) only has to implement the same interface.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import type { OtherSessions } from './others.ts'
 import { moveToTrash } from './trash.ts'
 import type { TurnManager } from './turns.ts'
 import { HttpError, type SessionInfo } from './types.ts'
@@ -41,6 +42,13 @@ export interface BotCard {
   updatedAt?: number
   /** The newest message it sent on its own (for banners: "<bot> 새 알림"). */
   notice?: { turnId: string; at: number }
+  /**
+   * 0.7.2: not a bot but a group of sessions no bridge bot started (one per coordinator elsewhere,
+   * e.g. "Even2 (Mac)"). No conversation: opening it shows its sessions.
+   */
+  group?: boolean
+  /** Groups: finished sessions on its list. */
+  past?: number
 }
 
 /** What makes and drives bots on one backend. */
@@ -65,6 +73,8 @@ export interface RegistryOptions {
   /** "봇 삭제" moves the bot's folder and these files to `<trashDir>/<id>-<time>/` (kept 7 days). */
   trashDir?: string
   stateFiles?: (bot: BotSpec) => string[]
+  /** 0.7.2: sessions no bot started, as group cards after the bots. */
+  others?: OtherSessions
 }
 
 const flat = (t: string) => t.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim()
@@ -72,7 +82,8 @@ const flat = (t: string) => t.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim(
 /** A folder-safe id from the name ("Research Bot" -> research-bot; Hangul only -> bot-<hex>). */
 export function botId(name: string, taken: ReadonlySet<string>): string {
   const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24)
-  let id = slug.length >= 2 ? slug : `bot-${Math.random().toString(16).slice(2, 6)}`
+  // Group ids of other sessions (0.7.2: "elsewhere", "from-<hex8>") are never bot ids.
+  let id = slug.length >= 2 && !/^(elsewhere|from-[0-9a-f]{8})$/.test(slug) ? slug : `bot-${Math.random().toString(16).slice(2, 6)}`
   for (let n = 2; taken.has(id); n++) id = `${slug.length >= 2 ? slug : 'bot'}-${n}`
   return id
 }
@@ -186,8 +197,18 @@ export class BotRegistry {
     return bot
   }
 
-  /** The bot list with each bot's state, live sessions and latest words. */
+  /** 0.7.2: the groups of sessions no bot started (absent: none). */
+  get others(): OtherSessions | undefined {
+    return this.opts.others
+  }
+
+  /** The bot list with each bot's state, live sessions and latest words; then the groups (0.7.2). */
   async cards(): Promise<BotCard[]> {
+    const [bots, groups] = await Promise.all([this.botCards(), this.opts.others?.cards().catch(() => []) ?? []])
+    return [...bots, ...groups]
+  }
+
+  private async botCards(): Promise<BotCard[]> {
     return Promise.all(this.list().map(async (bot) => {
       const m = this.manager(bot.id)
       const rows: SessionInfo[] = await m.sessions().catch(() => [m.mainSession()])

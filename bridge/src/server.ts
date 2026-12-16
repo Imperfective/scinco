@@ -34,6 +34,10 @@
 //                                        sessions, closes its chat, hides it in Orca, moves its folder to trash
 //   POST /bots/open {id}              -> {ok, last}  the owner opened this bot (clients open there next time)
 //   Every bot-scoped route above takes ?bot=<id> (default: Glass, so 0.6.0 clients keep working).
+//   0.7.2: GET /bots also lists groups of sessions no bot started ({group: true, past}; id `from-<hex8>`
+//   per coordinator elsewhere, `elsewhere` when it cannot be named). With ?bot=<group>: GET /sessions,
+//   POST /sessions/close|stop and /sessions/direct work; /state, /turns, /summary are empty; everything
+//   else (talking, new session, close-past, model) is 409, and /bots/off|delete refuse a group.
 //   /events and /summary?turn= find the bot from the turn id.
 //   GET  /healthz                     -> {ok} (no auth, nothing else)
 //   GET  /chat                        -> lock screen + loader (no auth, no data): with a stored token it
@@ -50,6 +54,7 @@ import { readFile } from 'node:fs/promises'
 import { serveStatic } from './static.ts'
 import { TurnManager } from './turns.ts'
 import { BotRegistry } from './bots.ts'
+import { OtherSessions } from './others.ts'
 import { Pairing } from './pair.ts'
 import { Devices, type Who } from './devices.ts'
 import { Guard, clientIp } from './guard.ts'
@@ -259,6 +264,39 @@ export function createBridgeServer(opts: ServerOptions): Server {
       const turnParam = url.searchParams.get('turn')
       let picked: TurnManager | undefined
       const bot = () => (picked ??= registry.forTurn(turnParam) ?? registry.manager(url.searchParams.get('bot')))
+      // 0.7.2: ?bot=<group> (sessions no bot started) has sessions only, no conversation.
+      const groupParam = url.searchParams.get('bot')
+      if (OtherSessions.isGroupId(groupParam) && !url.pathname.startsWith('/bots') && route !== 'POST /voice') {
+        const group = await registry.others?.get(groupParam!)
+        if (!group) throw new HttpError(404, `no group ${groupParam}`)
+        switch (route) {
+          case 'GET /sessions':
+            return send(res, 200, { sessions: await group.sessions(), voice: !!opts.voice?.enabled, group: true })
+          case 'POST /sessions/stop':
+          case 'POST /sessions/close': {
+            const { id } = await readJson(req)
+            if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+            const r = await group.closeSession(id)
+            console.log(`group-close group=${group.id} id=${id} action=${r.action} by=${who.id}`)
+            return send(res, 200, { ok: true, ...r })
+          }
+          case 'POST /sessions/direct': {
+            const { id, text } = await readJson(req)
+            if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+            if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'text is required')
+            return send(res, 202, { ok: true, ...(await group.direct(id, text.trim())) })
+          }
+          // Clients load these for every bot they open: an empty conversation.
+          case 'GET /state':
+            return send(res, 200, { adapter: 'group', activeTurn: null, pendingApprovals: [] })
+          case 'GET /turns':
+            return send(res, 200, { turns: [] })
+          case 'GET /summary':
+            return send(res, 200, { turnId: null, prompt: '', status: 'completed', headline: '', changedFiles: [], tests: null, diff: [], lines: [], text: '' })
+          default:
+            throw new HttpError(409, `${group.name} 은(는) 세션 묶음이라 대화·새 세션·일괄 닫기가 없어요`)
+        }
+      }
       switch (route) {
         case 'GET /chat/app':
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
@@ -290,6 +328,7 @@ export function createBridgeServer(opts: ServerOptions): Server {
         case 'POST /bots/delete': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+          if (OtherSessions.isGroupId(id)) throw new HttpError(409, '세션 묶음은 끄거나 삭제할 수 없어요')
           const r = await registry.delete(id)
           console.log(`bot-delete id=${id} stopped=${r.stopped} trash=${r.trash ?? '-'} by=${who.id}`)
           return send(res, 200, { ok: true, ...r })
@@ -304,11 +343,14 @@ export function createBridgeServer(opts: ServerOptions): Server {
         case 'POST /bots/off': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+          if (OtherSessions.isGroupId(id)) throw new HttpError(409, '세션 묶음은 끄거나 삭제할 수 없어요')
           return send(res, 200, { ok: true, ...(await registry.remove(id)) })
         }
         case 'POST /bots/open': {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !id) throw new HttpError(400, 'id is required')
+          // A group is not a bot: clients still open in the bot used last.
+          if (OtherSessions.isGroupId(id)) return send(res, 200, { ok: true, last: registry.last })
           return send(res, 200, { ok: true, last: registry.open(id).id })
         }
         case 'POST /turn': {

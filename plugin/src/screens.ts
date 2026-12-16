@@ -68,6 +68,13 @@ export interface BotCard {
   notice?: { turnId: string; at: number }
   /** Bot-list rows that are not bots: "+ 새 봇", "연결된 기기". */
   kind?: 'new' | 'devices'
+  /**
+   * 0.7.2: a group of sessions no bot started (one per coordinator elsewhere, e.g. "Even2 (Mac)").
+   * No conversation: it opens on its sessions; only 직접 지시 and 세션 끄기/닫기 per session.
+   */
+  group?: boolean
+  /** Groups: finished sessions on its list. */
+  past?: number
 }
 
 /**
@@ -102,7 +109,7 @@ export interface Ui {
   connected: boolean
   /** 0.7.0: the bots on the list, the one open now, and the cursor on the bot list. */
   bots: BotCard[]
-  bot: { id: string; name: string; default?: boolean }
+  bot: { id: string; name: string; default?: boolean; group?: boolean }
   botFocus: number
   /** "+ 새 봇" in progress: the spoken name, then the purpose. */
   newBot?: { name?: string; purpose?: string }
@@ -323,6 +330,17 @@ function botNav(ui: Ui): Button[] {
 
 const SETTINGS_BTN: Button = { label: tr('모델·노력'), action: 'settings' }
 
+/** The open entry is a group of other sessions (0.7.2), not a bot. */
+export function isGroup(ui: Pick<Ui, 'bot'>): boolean {
+  return !!ui.bot?.group
+}
+
+/** "작업 중 · 세션 2" on a bot card; a group also counts its finished ones ("· 지난 38"). */
+export function botCardState(b: BotCard): string {
+  if (b.group) return [b.state === 'idle' ? tr('끝난 세션만') : BOT_STATE[b.state], b.live ? tr('세션 {0}', b.live) : '', b.past ? tr('지난 {0}', b.past) : ''].filter(Boolean).join(' · ')
+  return `${BOT_STATE[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`
+}
+
 /** The open bot's name ("Glass" until the bot list says otherwise). */
 export function botName(ui: Pick<Ui, 'bot'>): string {
   return ui.bot?.name || 'Glass'
@@ -423,7 +441,8 @@ export function buttons(ui: Ui): Button[] {
       const live = s && s.state !== 'done'
       return [
         ...(s?.dispatchId ? [{ label: tr('직접 지시'), action: 'direct' }] : []),
-        { label: tr('{0}에게 묻기', botName(ui)), action: 'tell' },
+        // A group has no bot to ask.
+        ...(isGroup(ui) ? [] : [{ label: tr('{0}에게 묻기', botName(ui)), action: 'tell' }]),
         ...(s && (!live || s.canStop) ? [{ label: ui.armed ? tr('한 번 더 누름') : live ? tr('세션 끄기') : tr('세션 닫기'), action: 'kill', arm: true }] : []),
         { label: tr('전체 보기'), action: 'full' },
       ]
@@ -482,6 +501,9 @@ const newRow = (ui: Ui): Session => ({ id: '+new', kind: 'new', name: tr('새 �
  */
 export function homeItems(ui: Ui): Session[] {
   const past = pastSessions(ui)
+  // A group (0.7.2): its sessions only. No "+ 새 세션" (no bot to start one), no bulk close (each
+  // session is closed only on its own screen, after the second tap).
+  if (isGroup(ui)) return [...sortSessions(liveSessions(ui)), ...past]
   const close: Session[] = past.length
     ? [{ id: '+closeall', kind: 'closeall', name: tr('지난 세션 모두 닫기'), state: 'done', summary: past.map((s) => s.name).join(', ') }]
     : []
@@ -747,7 +769,8 @@ export function render(ui: Ui): Page {
       const list = botItems(ui)
       const working = ui.bots.filter((b) => b.state !== 'idle').length
       const asks = ui.bots.filter((b) => b.state === 'answer').length
-      head = header(tr('Orca Glass  봇 {0}', ui.bots.length), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : ''].filter(Boolean).join('  '))
+      const groups = ui.bots.filter((b) => b.group).length
+      head = header(tr('Orca Glass  봇 {0}{1}', ui.bots.length - groups, groups ? tr(' · 다른 곳 {0}', groups) : ''), [asks ? tr('● {0} 답변 필요', asks) : '', working - asks ? tr('● {0} 작업 중', working - asks) : ''].filter(Boolean).join('  '))
       const at = list[ui.botFocus]
       const pos = list.length > BOT_CARDS ? ` ${ui.botFocus + 1}/${list.length}` : ''
       hint = at?.kind === 'new' ? tr('● 또는 길게: 새 봇 말하기  ●● 나가기{0}', pos) : at?.kind === 'devices' ? tr('● 기기 목록  ●● 나가기{0}', pos) : tr('▲▼ 이동{0}  ● 열기  ●● 나가기', pos)
@@ -760,10 +783,10 @@ export function render(ui: Ui): Page {
         if (b.kind === 'new') lines = [fit(tr('{0}+ 새 봇', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
         else if (b.kind === 'devices') lines = [fit(tr('{0}⚿ 연결된 기기', mark), BOT_CARD_TEXT_W), fit(b.last, BOT_CARD_TEXT_W), '']
         else {
-          const right = `${BOT_STATE[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`
+          const right = botCardState(b)
           const here = b.id === ui.bot?.id ? ' ◀' : ''
           lines = [
-            fit(`${mark}${BOT_ICON[b.state]} ${clean(b.name)}${here}`, BOT_CARD_TEXT_W - px(right) - 14) + '  ' + right,
+            fit(`${mark}${b.group ? '◇' : BOT_ICON[b.state]} ${clean(b.name)}${here}`, BOT_CARD_TEXT_W - px(right) - 14) + '  ' + right,
             fit(clean(b.purpose || ' ').replace(/\s+/g, ' '), BOT_CARD_TEXT_W),
             fit(`› ${clean(b.last || tr('아직 말이 없어요')).replace(/\s+/g, ' ')}`, BOT_CARD_TEXT_W),
           ]
@@ -784,7 +807,8 @@ export function render(ui: Ui): Page {
       const past = pastSessions(ui).length
       head = header(tr('◁ {0}  세션 {1}', bot, live.length), [asks ? `● ${asks}` : '', works ? `○ ${works}` : '', past ? `■ ${past}` : ''].filter(Boolean).join('  '))
       const at = list[ui.listFocus]
-      hint = at?.kind === 'new' ? tr('● 또는 길게: 새 세션 말하기  ●● {0}', bot)
+      hint = isGroup(ui) ? (list.length ? tr('▲▼ 이동  ● 열기  ●● 봇 목록  길게: 직접 지시') : tr('●● 봇 목록'))
+        : at?.kind === 'new' ? tr('● 또는 길게: 새 세션 말하기  ●● {0}', bot)
         : at?.kind === 'closeall' ? (ui.armed ? tr('● 한 번 더: {0}개 닫기   다른 동작: 취소', past) : tr('● 지난 세션 모두 닫기  ●● {0}', bot))
         : tr('▲▼ 이동  ● 열기  ●● {0}  길게: 직접 지시', bot)
       const top = Math.max(0, Math.min(ui.listFocus - 1, list.length - CARDS))
@@ -804,6 +828,9 @@ export function render(ui: Ui): Page {
           color: focused ? BRIGHT : DIM, border: true,
         })
       })
+      if (!list.length) {
+        add({ id: 20, name: 'card0', x: CARD.x, y: CARD.y, w: CARD.w, h: CARD.h, text: fit(tr('여기 남은 세션이 없어요'), CARD_TEXT_W), color: DIM, border: true })
+      }
       break
     }
     case 'session': {

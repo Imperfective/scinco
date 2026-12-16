@@ -361,15 +361,23 @@ function related() {
   return ws.find((s) => s.dispatchId && text.includes(s.dispatchId)) || ws.find((s) => s.name.trim().length >= 2 && text.includes(s.name.trim())) || null
 }
 function msg(t) { $('msg').textContent = t || '' }
+/** 0.7.2: the open entry is a group of sessions no bot started ("Even2 (Mac)"): sessions only. */
+const isGroup = () => !!(bots.find((b) => b.id === bot) || {}).group
+/** "답변 필요 · 세션 3 · 지난 38" on a group card. */
+const groupState = (b) => [b.state === 'idle' ? '끝난 세션만' : BL[b.state], b.live ? '세션 ' + b.live : '', b.past ? '지난 ' + b.past : ''].filter(Boolean).join(' · ')
 function go(lv, id) { level = lv; openId = id || null; killArmed = null; closeAllArmed = false; msg(''); render() }
 function render() {
   if (!token || !ready) return
   const s = openId ? lastSessions.find((x) => x.id === openId) : null
   if (level === 'session' && !s) level = 'sessions'
+  const group = isGroup()
+  if (group && level === 'bot') level = 'sessions'
   $('log').hidden = level !== 'bot'; $('sessions').hidden = level !== 'sessions'; $('session').hidden = level !== 'session'; $('bots').hidden = level !== 'bots'
-  $('f').hidden = level === 'bots'
-  $('send').hidden = level !== 'bot'; $('newsess').hidden = level !== 'sessions'
-  $('direct').hidden = level !== 'session' || !(s && s.dispatchId); $('askglass').hidden = level !== 'session'
+  // A group: no conversation, no new session; on one session only 직접 지시 (and 끄기/닫기).
+  $('f').hidden = level === 'bots' || (group && level !== 'session')
+  $('send').hidden = level !== 'bot'; $('newsess').hidden = level !== 'sessions' || group
+  $('direct').hidden = level !== 'session' || !(s && s.dispatchId); $('askglass').hidden = level !== 'session' || group
+  $('setbtn').hidden = group
   $('askglass').textContent = botLabel + '에게 묻기'; $('botname').textContent = level === 'bots' ? 'Orca Glass' : botLabel
   $('text').placeholder = level === 'bot' ? (pendingAsk ? '답을 입력하고 보내기' : botLabel + ' 에게 요청…') : level === 'sessions' ? '새 세션에서 할 일…' : (s ? s.name + ' 에게…' : '')
   // Breadcrumb: 봇 N › <bot> › 세션 N › name
@@ -378,10 +386,13 @@ function render() {
     const b = document.createElement('button'); b.textContent = label; b.className = here ? 'here' : 'alt'
     b.onclick = () => (lv === 'bots' ? showBots() : go(lv, lv === 'session' ? openId : null)); nav.appendChild(b)
   }
-  if (bots.length) crumb('봇 ' + bots.length, 'bots', level === 'bots')
+  if (bots.length) crumb('봇 ' + bots.filter((b) => !b.group).length, 'bots', level === 'bots')
   if (level === 'bots') return renderBots()
-  crumb(botLabel, 'bot', level === 'bot')
-  crumb(sessionsLabel(), 'sessions', level === 'sessions')
+  if (group) crumb(botLabel, 'sessions', level === 'sessions')
+  else {
+    crumb(botLabel, 'bot', level === 'bot')
+    crumb(sessionsLabel(), 'sessions', level === 'sessions')
+  }
   if (level === 'session' && s) crumb(s.name, 'session', true)
   const rel = level === 'bot' ? related() : null
   if (rel) { const b = document.createElement('button'); b.textContent = '세션 보기 · ' + rel.name; b.onclick = () => go('session', rel.id); nav.appendChild(b) }
@@ -390,6 +401,8 @@ function render() {
 }
 function renderSessions() {
   const box = $('sessions'); box.replaceChildren()
+  const group = isGroup()
+  if (group) { const n = document.createElement('p'); n.textContent = botLabel + ': 다른 곳에서 이 서버에 띄운 세션이에요. 끄거나 닫으려면 그 세션을 열고 두 번 누르세요.'; box.appendChild(n) }
   const rank = { answer: 0, working: 1 }
   for (const s of [...live().sort((a, b) => rank[a.state] - rank[b.state] || (b.updatedAt || 0) - (a.updatedAt || 0)), ...past()]) {
     const c = document.createElement('button'); c.className = 'card'
@@ -400,7 +413,7 @@ function renderSessions() {
     const sum = document.createElement('div'); sum.className = 's'; sum.textContent = s.summary || ' '
     c.append(t, sum); c.onclick = () => go('session', s.id); box.appendChild(c)
   }
-  const n = past().length
+  const n = group ? 0 : past().length
   if (n) {
     const k = document.createElement('button'); k.className = 'kill'; k.style.width = '100%'
     k.textContent = closeAllArmed ? '한 번 더 눌러 ' + n + '개 닫기' : '지난 세션 모두 닫기 (' + n + ')'
@@ -413,6 +426,7 @@ function renderSessions() {
     }
     box.appendChild(k)
   }
+  if (group && box.childElementCount === 1) { const e = document.createElement('p'); e.textContent = '여기 남은 세션이 없어요.'; box.appendChild(e) }
   if (!box.childElementCount) { const e = document.createElement('p'); e.textContent = '아직 세션이 없어요. 아래에 할 일을 쓰고 "새 세션".'; box.appendChild(e) }
 }
 function renderSession(s) {
@@ -483,14 +497,15 @@ function renderBots() {
     const row = document.createElement('div'); row.className = 'botrow'
     const c = document.createElement('button'); c.className = 'card' + (b.id === bot ? ' here' : '')
     const t = document.createElement('div'); t.className = 't'
-    const n = document.createElement('b'); n.textContent = BI[b.state] + ' ' + b.name
-    const st = document.createElement('small'); st.textContent = BL[b.state] + (b.live ? ' · 세션 ' + b.live : '')
+    const n = document.createElement('b'); n.textContent = (b.group ? '◇' : BI[b.state]) + ' ' + b.name
+    const st = document.createElement('small'); st.textContent = b.group ? groupState(b) : BL[b.state] + (b.live ? ' · 세션 ' + b.live : '')
     t.append(n, st)
     const p = document.createElement('div'); p.className = 'p'; p.textContent = b.purpose || ' '
     const l = document.createElement('div'); l.className = 's'; l.textContent = b.last ? '› ' + b.last : '아직 말이 없어요'
     c.append(t, p, l); c.onclick = () => openBot(b.id)
     row.appendChild(c)
-    if (!b.default) {
+    // Groups (0.7.2) are not bots: nothing to turn off or delete.
+    if (!b.default && !b.group) {
       const k = document.createElement('button'); k.className = 'kill'
       k.textContent = offArmed === b.id ? '한 번 더 눌러 끄기' : '봇 끄기'
       k.onclick = async () => {
@@ -587,6 +602,8 @@ async function openBot(id, opts) {
   const b = bots.find((x) => x.id === id) || { id, name: id }
   if (b.id !== bot || (opts && opts.fresh)) setBot(b)
   api('POST', '/bots/open', { id }).catch(() => {})
+  // A group of other sessions: straight to its list (it has no conversation).
+  if (b.group) { level = 'sessions'; msg(''); render(); return loadSessions() }
   level = 'bot'; msg(''); render()
   if (opts && opts.turnId) { add('me', opts.prompt || ''); return follow(opts.turnId), loadSessions() }
   try {
@@ -652,7 +669,7 @@ $('stop').onclick = () => api('POST', '/stop', {}).catch(() => {})
 // Glass also writes on its own (worker reports): the bridge keeps them as "(Glass 알림)" turns.
 let knownTurns = null
 async function pollNotices() {
-  if (!token || current || level === 'bots') return
+  if (!token || current || level === 'bots' || isGroup()) return
   try {
     const { turns } = await api('GET', '/turns')
     // Glass asked something on its own: follow the open notice to show its buttons.

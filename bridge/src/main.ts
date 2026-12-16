@@ -21,6 +21,9 @@
 //                      else ~/.config/orca-glass)
 //   ORCA_BOTS_DIR      where "+ 새 봇" makes home folders (default: <Glass home>/../bots)
 //   GLASS_PURPOSE      the default bot's one-line purpose on the bot list
+//   GLASS_COORDINATOR_NAMES  names for coordinators elsewhere on the bot list (0.7.2), e.g.
+//                      "홍길동의 MacBook Pro=Even2 (Mac)" (several: separated by ;). Unnamed: the machine name
+//   FAKE_OTHERS=0      fake adapter: no demo groups of other sessions
 //   BOT_NAME           the default bot's name (default Glass)   BOT_RULES_TEMPLATE  rules template file
 //                      for new bots ({{BOT_NAME}} ...; public edition) instead of copying Glass's CLAUDE.md
 //   BRIDGE_LANG        ko | en: what the bridge writes into bots' chats (default ko)
@@ -39,6 +42,7 @@ import { HermesAdapter } from './adapters/hermes.ts'
 import { OrcaAdapter, OrcaDirectory, cliRunner } from './adapters/orca.ts'
 import { BotRegistry, type BotBackend, type BotSpec } from './bots.ts'
 import { orcaBotBackend } from './orca-bots.ts'
+import { OtherSessions, fakeGroups, orcaGroups, parseCoordinatorNames } from './others.ts'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { mkdirSync } from 'node:fs'
@@ -124,8 +128,20 @@ const purge = () => {
 purge()
 setInterval(purge, 6 * 3600_000).unref()
 
+// 0.7.2: workers no bot on the list started (a coordinator elsewhere, e.g. the owner's Mac-side bot)
+// as group cards. Fake backend: demo groups unless FAKE_OTHERS=0 (or FAKE_WORKERS=0).
+const others = kind === 'orca'
+  ? new OtherSessions(orcaGroups({
+      directory, run, names: parseCoordinatorNames(env.GLASS_COORDINATOR_NAMES),
+      bots: () => ({ on: new Set(registry.list().map((b) => b.id)), known: registry.known() }),
+    }), join(stateDir, 'others-dismissed.json'))
+  : kind === 'fake' && env.FAKE_OTHERS !== '0' && env.FAKE_WORKERS !== '0'
+    ? new OtherSessions(fakeGroups())
+    : undefined
+
 registry = new BotRegistry({
   backend,
+  others,
   defaultBot: { id: 'glass', name: env.BOT_NAME || 'Glass', purpose: env.BOT_PURPOSE ?? env.GLASS_PURPOSE ?? '기본 봇 · 코딩 요청과 워커 세션 관리', ...(glassHome ? { home: glassHome } : {}) },
   file: join(stateDir, 'bots.json'),
   trashDir,
