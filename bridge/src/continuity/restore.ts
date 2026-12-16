@@ -209,3 +209,26 @@ async function projectFolder(project: { name: string; remote?: string }, o: Rest
     return undefined
   }
 }
+
+/**
+ * `cli.ts archive`: the sessions other PCs wrote, decrypted into archive.json so the phone's history
+ * shows them on this PC too (restore does this once; run again to pick up newer ones).
+ */
+export function buildArchive(stateDir: string, repoDir: string, identity: string, selfPc: string): number {
+  const read = (rel: string): string | null => {
+    const f = join(repoDir, rel + '.age')
+    return existsSync(f) ? decrypt(readFileSync(f), [{ x25519: identity }]).toString('utf8') : null
+  }
+  const archive: Record<string, SnapSession[]> = {}
+  let n = 0
+  for (const dir of existsSync(join(repoDir, 'bots')) ? readdirSync(join(repoDir, 'bots')) : []) {
+    const meta = JSON.parse(read(`bots/${dir}/bot.json`) ?? 'null') as { id: string; name: string; default?: boolean } | null
+    if (!meta) continue
+    const others = readSessions(repoDir, `bots/${dir}/sessions`, read).filter((x) => !x.id.startsWith(selfPc + '-'))
+    if (!others.length) continue
+    archive[meta.default ? 'default' : meta.id] = others.map((x) => toSnap(x, meta.name))
+    n += others.length
+  }
+  writeJson(archiveFile(stateDir), archive)
+  return n
+}

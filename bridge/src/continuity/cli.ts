@@ -9,6 +9,7 @@
 //   node bridge/src/continuity/cli.ts watch          keep syncing (a service next to a bridge that has no Continuity hook)
 //   node bridge/src/continuity/cli.ts lease take <bot-id|all>   "이 PC 로 가져오기" on the next sync
 //   node bridge/src/continuity/cli.ts passphrase     change the passphrase (the recovery code stays)
+//   node bridge/src/continuity/cli.ts archive        other PCs' sessions into this PC's phone history (asks for the passphrase)
 //
 // Env: BRIDGE_STATE_DIR, BRIDGE_STATE_FILE, ORCA_TARGET (home:<dir>), ORCA_BOTS_DIR, BOT_NAME,
 // BOT_PURPOSE, SCINCO_GITHUB_CLIENT_ID, SCINCO_PASSPHRASE (tests only).
@@ -20,7 +21,7 @@ import { createInterface } from 'node:readline'
 import { decrypt, encrypt } from './age.ts'
 import { checkPassphrase, type ContinuityConfig, defaultPcName, loadConfig, makeKeys, newPcId, paths, readJson, saveConfig, tokenSource, unlock } from './config.ts'
 import { addToInstallation, currentToken, ensureRepo, initRepoFiles, saveToken, startDeviceFlow, waitForToken } from './github.ts'
-import { restore, type RestoreOptions } from './restore.ts'
+import { buildArchive, restore, type RestoreOptions } from './restore.ts'
 import { GitStore } from './store.ts'
 import { botsFromState, ContinuityWriter, deviceNames } from './writer.ts'
 
@@ -243,6 +244,14 @@ async function main(): Promise<void> {
       await store.commit('keys: new passphrase')
       await store.push()
       console.log(`  ✓ ${T('암호문을 바꿨어요 (복구 코드는 그대로)', 'passphrase changed (the recovery code stays the same)')}`)
+      return
+    }
+    case 'archive': {
+      const c = loadConfig(stateDir) ?? die(T('연결 안 됨', 'not connected'))
+      const p = paths(stateDir)
+      await new GitStore({ dir: p.repo, remote: c.remote, token: tokenFor(c.tokenFrom), helperDir: p.root, conflictTag: c.pcId }).pull()
+      const n = buildArchive(stateDir, p.repo, unlock(p.repo, await secretInput(false)), c.pcId)
+      console.log(`  ✓ ${T(`다른 PC 의 세션 ${n}개를 폰 기록에 넣었어요`, `${n} sessions from other PCs added to the phone history`)}`)
       return
     }
     case 'cat': {
