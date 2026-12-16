@@ -28,6 +28,8 @@ Run the bridge against a fake backend without Orca: `cd bridge && BRIDGE_TOKEN=d
 More tools in `scripts/`:
 
 - `scripts/pack.sh [out.ehpk]` — build the Even Hub package from `edition.json` (name, package id, network whitelist).
+  Bump `version` (x.y.z) in `plugin/app.json`, `plugin/package.json` and `bridge/package.json` together for every build: the Even app offers an update only for a higher version of the same package id, and `pack.sh` refuses a version that is not above the last `v*` tag.
+- `scripts/evenhub-icon.mjs` — the app icon (the Scinco mascot) as the 24x24 PNG Even Hub accepts: `images/evenhub/scinco-icon-24.png`, `#F4F4F4` on transparent, 2x2 blocks. It is part of the listing, not the `.ehpk`: set it once with `npx evenhub update --icon images/evenhub/scinco-icon-24.png` or in the portal (Edit listing → icon).
 - `scripts/fetch-sim-deps.sh` once, then `scripts/sim.sh <app-url>` — a headless Even Hub simulator without sudo
   (automation API on `127.0.0.1:${SIM_PORT:-9898}`; give each parallel run its own `SIM_PORT` / `SIM_DISPLAY`).
 - `scripts/fake-orca.mjs` — a stand-in `orca` CLI for installer and adapter tests without Orca.
