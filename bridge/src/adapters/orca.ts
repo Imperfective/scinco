@@ -808,6 +808,7 @@ export class OrcaAdapter implements Adapter {
       models: models.map((m) => ({ id: String(m.id), label: label(String(m.id), m.label ? String(m.label) : undefined) })),
       modelLabel: cur.model ? label(String(cur.model), of?.label) : null,
       efforts,
+      agent,
       how: 'Orca 채팅 설정 (agentSession.setOption)',
     }
   }
@@ -910,6 +911,7 @@ export class OrcaAdapter implements Adapter {
       models: catalog.map((m) => ({ id: m.id, label: modelLabel(m.id, catalog, m.label) })),
       modelLabel: seen.label ?? (model ? modelLabel(model, catalog) : null),
       efforts,
+      agent: 'claude',
       how: 'Claude Code 터미널에 /model · /effort (이 세션만)',
       ...(this.terminalBusy(s, io) ? { busy: this.terminalBusy(s, io) } : {}),
     }

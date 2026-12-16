@@ -1,5 +1,7 @@
 // Wire types shared by the HTTP API, the turn store and every adapter.
 
+import type { Usage } from './usage.ts'
+
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny'
 export const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always', 'deny']
 
@@ -115,6 +117,10 @@ export interface AgentSettings {
   how?: string
   /** 0.8.5, a session's settings: why a change cannot be made right now (shown, buttons stay). */
   busy?: string
+  /** The agent it runs on (`claude`, `codex`, `claude-code`, …): whose account limits apply. */
+  agent?: string
+  /** What is left of that account's limits (usage.ts; added by the server, absent when unknown). */
+  usage?: Usage
 }
 
 /** One row of the glasses' session list. `answer` = needs the owner, `working`, `done`. */

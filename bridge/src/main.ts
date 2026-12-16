@@ -73,6 +73,7 @@ import { createBridgeServer } from './server.ts'
 import { Devices } from './devices.ts'
 import { purgeTrash } from './trash.ts'
 import { TurnManager } from './turns.ts'
+import { UsageReader } from './usage.ts'
 import type { Adapter } from './types.ts'
 import { VoiceManager, WhisperWorker } from './voice.ts'
 import { Tunnel } from './tunnel.ts'
@@ -280,6 +281,9 @@ if (demo && !(demoUntil > Date.now())) {
   console.error('the demo is over (DEMO_UNTIL)')
   await new Promise(() => setInterval(() => {}, 3600_000))
 }
+// What is left of the AI accounts, next to the model name. Read once now, so the first screen has it.
+const usage = kind === 'orca' || isIntegration(kind) ? new UsageReader({ run }) : undefined
+void usage?.refresh()
 const server = createBridgeServer({
   registry, token, corsOrigin: env.BRIDGE_CORS_ORIGIN,
   ...(demo ? { pairing: new DemoPairing(need('DEMO_CODE'), demoUntil) } : {}),
@@ -292,6 +296,7 @@ const server = createBridgeServer({
   voice,
   ...(pcs ? { pcs } : {}),
   pcName: herePcName,
+  ...(usage ? { usage } : {}),
   // VS Code-family editors (vscode/ extension) register here; BRIDGE_EDITORS=0 turns it off.
   ...(env.BRIDGE_EDITORS !== '0' && !demo ? { editors: new EditorHub() } : {}),
   ...(agents ? { agents } : {}),
