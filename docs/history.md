@@ -11,3 +11,8 @@ are discontinued. Version numbers continue from it: 0.7.4 → 0.8.0.
 **0.8.1**: Continuity: bots and sessions are kept in the user's own encrypted GitHub repository
 (`scinco memory connect`, `scinco restore`), and the glasses and phone keep the saved history readable with
 the PC off. Design: [design/continuity.md](design/continuity.md).
+
+**0.8.10**: the first version in the Even Hub store (2026-12-17).
+
+**0.9.0**: glasses notifications and a Widget (Even app 2.5.0 or newer), questions from Orca Items under "Needs you", what is left
+of the AI account's limit in the header, the names of buttons out of view, stricter automatic approvals, and Windows (beta).

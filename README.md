@@ -186,9 +186,6 @@ Windows 11 에서 시험했습니다. 실제로 로그아웃했다가 다시 로
 2. 첫 화면 "PC에서 scinco 를 실행하고 6자리 코드를 입력하세요" 에 PC 에 나온 **PC 주소**와 **6자리 코드** 입력
 3. 끝. 코드는 5분 동안 한 번만 쓸 수 있습니다. 새 코드: PC 에서 `scinco pair`
 
-Even Hub 에 Scinco 가 아직 공개 등록되지 않았다면(베타 기간) 목록에 보이지 않을 수 있습니다. 등록 소식은
-[Releases](../../releases) 와 scinco.dev 에 올립니다.
-
 폰 브라우저에서도 같은 봇과 이야기할 수 있습니다: PC 에 나온 `…/chat` 주소(또는 QR)를 열고 같은 방식으로 코드를 넣으세요.
 
 ### PC 주소가 바뀌면
@@ -422,9 +419,6 @@ Tested on Windows 11. Not tested yet: a real sign-out and sign-in, Windows 10, A
 1. Install **Scinco** from Even Hub in the Even app and open it
 2. On "Run scinco on your PC and enter the 6-digit code", enter the **PC address** and the **code** your PC shows
 3. Done. A code works once, for 5 minutes. A new one: `scinco pair` on the PC
-
-While Scinco is in beta, it may not be listed in Even Hub yet. Listing news goes to [Releases](../../releases)
-and scinco.dev.
 
 You can also chat with the same bots from a phone browser: open the `…/chat` URL (or QR) your PC prints and pair the same way.
 
