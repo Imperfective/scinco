@@ -68,6 +68,7 @@ export const EN: Record<string, string> = {
   '보기': 'View',
   '봇': 'Bots',
   '안경에 보이는 화면': 'What the glasses show',
+  '안경이 연결되지 않았어요. 마지막 화면을 보여줘요.': 'The glasses are not connected. Showing the last screen.',
   '안경에 지금 보이는 화면이에요. 여기서는 보기만 하고, 조작은 안경에서 해요.': 'This is what the glasses show right now. It is a view only: use the glasses to control it.',
   '위·아래로 쓸기': 'Swipe up or down',
   '이동': 'move',

@@ -96,8 +96,10 @@ async function paint(): Promise<void> {
     diag('screen', { screen: where, cards: ui.sessions.map((s) => `${s.id.slice(0, 12)}=${s.state}`).join(','), approval: !!ui.approval, active: ui.active })
     diagFlush()
   }
-  await glasses.show(page.boxes)
+  // Keep the phone mirror in sync with the page we just rendered even when the
+  // glasses are disconnected (show() then rejects or never accepts the page).
   phonePaint({ boxes: page.boxes, mirror: page.mirror })
+  await glasses.show(page.boxes)
   reportSeen()
 }
 

@@ -311,7 +311,12 @@ function paintLink(page: string): void {
 }
 
 function paintGlasses(): void {
-  if (document.hidden || !changed('glasses', boxes.map((b) => [b.name, b.x, b.y, b.w, b.h, b.text, b.color]))) return
+  const disconnected = !host.ui.connected
+  const sig = [disconnected, ...boxes.map((b) => [b.name, b.x, b.y, b.w, b.h, b.text, b.color])]
+  $('glassnote').textContent = disconnected
+    ? tr('안경이 연결되지 않았어요. 마지막 화면을 보여줘요.')
+    : tr('안경에 지금 보이는 화면이에요. 여기서는 보기만 하고, 조작은 안경에서 해요.')
+  if (document.hidden || !changed('glasses', sig)) return
   const svg = $<SVGSVGElement>('screen')
   svg.innerHTML = drawBoxes(boxes)
   svg.setAttribute('aria-label', mirror)
