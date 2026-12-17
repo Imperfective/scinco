@@ -180,7 +180,8 @@ test('turns: a conversation ends, fails, asks and reports, each once; a command 
   const w = world()
   await w.phone('d_1', 'r1', { kinds: ['answer', 'failed', 'done', 'report'] })
   w.now += MIN
-  w.news = [{ key: 'q:1', kind: 'answer', at: w.now, text: 'curl -H "Authorization: Bearer abcdefghijklmnop1234" https://x', command: 'curl -H "Authorization: Bearer abcdefghijklmnop1234" https://x' }]
+  const curl = `curl -H "Authorization: Bearer ${'abcdefghijklmnop' + 1234}" https://x` // a made-up token
+  w.news = [{ key: 'q:1', kind: 'answer', at: w.now, text: curl, command: curl }]
   const q = await w.poll('r1')
   assert.deepEqual([q!.title, q!.description], ['Needs your answer · Scinco', 'Asks to run a command (curl)'])
   w.news = [{ key: 't:1', kind: 'done', at: w.now, text: 'Done it' }]
