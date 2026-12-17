@@ -53,7 +53,8 @@ const bundle = await rolldown({
     name: 'released',
     load(id) {
       const path = relative(root, id).replaceAll('\\', '/')
-      if (path.startsWith('plugin/src/')) return released(path)
+      // draw.ts only draws the page the app made: this checkout's (it is newer than APP).
+      if (path.startsWith('plugin/src/') && path !== 'plugin/src/draw.ts') return released(path)
     },
   }, {
     name: 'metrics', transform: (code, id) => (!process.argv.includes('--full-metrics') && id.endsWith('font_measure.js') ? metrics(code) : undefined),

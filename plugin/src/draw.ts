@@ -1,7 +1,7 @@
 // Draws one page of the glasses app (the boxes of plugin/src/screens.ts) as SVG, 576x288: every letter sits where the G2's
 // firmware font puts it (the app's own measuring, @evenrealities/pretext), and the symbols are shapes. The same code runs
-// in the browser (live) and at build time (the picture for no-JavaScript and first paint).
-import { PADDING, type Box } from '../../../../plugin/src/screens.ts'
+// on the phone page ("안경", live) and on the homepage (website/site/tools/live: in the browser and at build time).
+import { PADDING, type Box } from './screens.ts'
 import { getTextWidth } from '@evenrealities/pretext'
 
 const LINE = 27

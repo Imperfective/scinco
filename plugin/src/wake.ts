@@ -3,7 +3,7 @@
 // The glasses microphone already streams 16 kHz s16le PCM into this WebView. While the wake word is
 // on, nothing of it leaves the phone: an energy detector cuts the stream into short utterances
 // (0.3-2.2 s), each is turned into MFCC frames and compared (DTW) with the owner's own recordings of
-// the phrase (3, made in the phone settings; only their MFCC frames are kept, not the audio). A close
+// the phrase (3, made in the settings on the phone or the glasses; only their MFCC frames are kept, not the audio). A close
 // enough match starts listening exactly like a long press; only that speech goes to the PC.
 //
 // This is speaker-dependent template matching (the classic small keyword spotter): no model to
@@ -260,17 +260,23 @@ export class WakeDetector {
   }
 }
 
-/** Records one utterance for enrollment (the first one heard within `ms`). */
-export function recordOnce(feed: (fn: (pcm: Uint8Array) => void) => () => void, ms = 4000): Promise<number[][] | null> {
+/** Records one utterance for enrollment (the first one heard within `ms`); null when none was, or on abort. */
+export function recordOnce(feed: (fn: (pcm: Uint8Array) => void) => () => void, ms = 4000, signal?: AbortSignal): Promise<number[][] | null> {
   return new Promise((resolve) => {
     const seg = new Segmenter()
     let stop = () => {}
-    const timer = setTimeout(() => (stop(), resolve(null)), ms)
-    seg.onUtterance = (x) => {
+    let ended = false
+    const end = (frames: number[][] | null) => {
+      if (ended) return
+      ended = true
       clearTimeout(timer)
       stop()
-      resolve(mfcc(x))
+      resolve(frames)
     }
+    const timer = setTimeout(() => end(null), ms)
+    if (signal?.aborted) return end(null)
+    signal?.addEventListener('abort', () => end(null), { once: true })
+    seg.onUtterance = (x) => end(mfcc(x))
     stop = feed((pcm) => seg.push(pcm))
   })
 }

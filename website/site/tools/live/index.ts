@@ -1,6 +1,6 @@
 // What the pages and the build use of the live glasses screen.
 import { buttons, render, type Page, type Ui } from '../../../../plugin/src/screens.ts'
-import { drawBoxes } from './draw.ts'
+import { drawBoxes } from '../../../../plugin/src/draw.ts'
 
 export { Demo, type Gesture, type Outcome } from './story.ts'
 export { sceneOf, scenes } from './scenes.ts'

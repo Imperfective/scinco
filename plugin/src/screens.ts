@@ -15,6 +15,7 @@
 import { BODY_LINES, META, clean, fit, px, replyLines, window, wrap, type Approval } from './view.ts'
 import { EDITION, t as tr } from './i18n.ts'
 import { ownPc, type MergedPc } from './pcs.ts'
+import type { WakeView } from './wake-control.ts'
 import { sessionText, stamp, type MemBot, type MemSession, type MemorySnapshot } from './memory.ts'
 
 export type SessionState = 'answer' | 'working' | 'done'
@@ -62,7 +63,7 @@ export interface OrcaItem {
   body: string
 }
 
-export type ScreenId = 'pcs' | 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'botset'
+export type ScreenId = 'pcs' | 'bots' | 'list' | 'convo' | 'full' | 'speak' | 'heard' | 'result' | 'stop' | 'session' | 'model' | 'botdel' | 'devices' | 'where' | 'editor' | 'status' | 'botoff' | 'history' | 'asks' | 'botset' | 'wake' | 'wakerec'
 
 /** An agent this PC can run (bridge GET /agents; Scinco integrations). */
 export interface AgentChoice {
@@ -291,6 +292,8 @@ export interface Ui {
   /** Continuity: the saved history the phone keeps (readable with the PC off), and where the history screen is. */
   memory?: MemorySnapshot
   history?: { level: 'bots' | 'sessions' | 'read'; bot?: string; session?: string }
+  /** The wake word's settings (public edition): the app's own, the same state as on the phone page. */
+  wake?: WakeView
   // Voice.
   levels: number[]
   heard: string
@@ -385,7 +388,7 @@ export function gridScreen(ui: Ui): boolean {
   if (ui.screen === 'history') return ui.history?.level !== 'read'
   if (!ui.connected) return false
   if (ui.screen === 'convo') return convoKind(ui) === 'work' || (convoKind(ui) === 'ask' && askLayout(ui) === 'column')
-  return ['result', 'session', 'botset', 'asks', 'status', 'model', 'devices', 'editor', 'where'].includes(ui.screen)
+  return ['result', 'session', 'botset', 'asks', 'status', 'model', 'devices', 'editor', 'where', 'wake', 'wakerec'].includes(ui.screen)
 }
 
 /** First button shown in the six slots: the one after ▶ stays visible; on a left item, the last six. */
@@ -393,6 +396,9 @@ export function keysTop(count: number, focus: number): number {
   const last = Math.max(0, count - KEYS)
   return focus < 0 ? last : Math.max(0, Math.min(focus - (KEYS - 2), last))
 }
+
+/** Recordings of the wake phrase (wake-control.ts TAKES). */
+const WAKE_TAKES = 3
 
 const BRIGHT = 4
 const DIM = 2
@@ -619,6 +625,23 @@ export function botColumn(ui: Ui, first: Button | null): Button[] {
   return list.map((b, i) => ({ ...b, n: from + i }))
 }
 
+/** The wake word's settings: 켜기·끄기, 녹음, 녹음 지우기 (second tap; only when there is one). */
+export function wakeButtons(ui: Ui): Button[] {
+  const w = ui.wake
+  const list: Button[] = !w ? [] : [
+    { label: w.on ? tr('끄기') : tr('켜기'), action: w.on ? 'wake:off' : 'wake:on' },
+    { label: w.takes >= WAKE_TAKES ? tr('다시 녹음') : tr('녹음하기 ({0}/3)', w.takes), action: 'wake:rec' },
+    ...(w.takes ? [{ label: tr('녹음 지우기'), action: 'wake:clear', arm: true }] : []),
+  ]
+  return [...list.map((b, i) => ({ ...b, n: i + 1 })), { label: tr('돌아가기'), action: 'botset' }]
+}
+
+/** While recording: how to stop; after a take that was not heard also once more. */
+function wakeRecButtons(ui: Ui): Button[] {
+  const p = ui.wake?.rec?.phase
+  return [...(p === 'missed' || p === 'nomic' ? [{ label: tr('다시 녹음'), action: 'wake:again' }] : []), { label: tr('그만하기'), action: 'wake:cancel' }]
+}
+
 /** What "설정" holds: the bot's 모델·노력 / 봇 끄기 / 봇 삭제 (never Glass), or the open session's 모델·노력. */
 export function setButtons(ui: Ui): Button[] {
   const session = !!ui.session && !ui.session.main && !ui.session.test
@@ -636,6 +659,8 @@ export function setButtons(ui: Ui): Button[] {
         // 0.7.1: delete for good (a warning screen first); never Glass.
         ...(!isGroup(ui) && ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
       ]
+  // The wake word is the app's own setting: under 설정 of every bot, a group and another PC's bot too.
+  if (!session && ui.wake) list.push({ label: tr('웨이크 워드'), action: 'wake' })
   return [...list.map((b, i) => ({ ...b, n: i + 1 })), { label: tr('돌아가기'), action: 'setback' }]
 }
 
@@ -970,6 +995,10 @@ export function buttons(ui: Ui): Button[] {
       return [...botColumn(ui, READ_BUTTON), ...itemButtons(ui)]
     case 'botset':
       return setButtons(ui)
+    case 'wake':
+      return wakeButtons(ui)
+    case 'wakerec':
+      return wakeRecButtons(ui)
     case 'asks':
       // 0.8.2 "확인 필요": only the items waiting on the owner, numbered as on the bot screen.
       return [
@@ -1088,7 +1117,7 @@ export function buttons(ui: Ui): Button[] {
 }
 
 /** Buttons that need a second tap (dangerous). Any other gesture cancels the armed state. */
-export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botdelete'])
+export const ARMED_ACTIONS = new Set(['do', 'halt', 'kill', 'botdelete', 'wake:clear'])
 
 const newRow = (ui: Ui): Session => ({ id: '+new', kind: 'new', name: tr('새 세션'), state: 'done', summary: agentBot(ui) ? tr('에이전트와 폴더를 고르고 할 일을 말해요') : tr('할 일을 말하면 {0} 가 워커를 시작해요', botName(ui)) })
 
@@ -1914,11 +1943,46 @@ export function render(ui: Ui): Page {
         : !ownBot(ui) ? wrap(tr('모델·노력과 끄기는 {0} 에서 해요.', clean(currentPc(ui)?.name ?? tr('그 PC'))), LEFT_TEXT_W)
         : isGroup(ui) ? wrap(tr('봇 끄기: 이 서버에서 도는 세션을 멈춰요.'), LEFT_TEXT_W)
         : [...wrap(tr('모델·노력: 다음 답부터 적용돼요.'), LEFT_TEXT_W), '', ...wrap(tr('봇 끄기: 한 번 더 확인한 뒤 꺼요.'), LEFT_TEXT_W)]
+      if (!session && ui.wake) about.push(fit(tr('"{0}": {1}', ui.wake.phrase, ui.wake.on ? tr('켜짐') : tr('꺼짐')), LEFT_TEXT_W))
       const full = [...left.map((l) => fit(l, LEFT_TEXT_W)), ...(left.length ? [''] : []), ...about]
       // No room for all (long English lines): without the empty lines.
       addLeft(full.length > GRID_LINES ? full.filter((l) => l) : full, 38, DIM)
       addButtons()
       hint = ui.armed ? tr('● 한 번 더: 실행   다른 동작: 취소') : tr('▲▼ 이동  ● 선택  ●● 돌아가기')
+      break
+    }
+    case 'wake': {
+      // The wake word ("헤이 신코"): on or off, the recordings, and what it costs.
+      const w = ui.wake
+      head = header(tr('◁ 웨이크 워드'), w ? (w.on ? tr('켜짐') : tr('꺼짐')) : '')
+      const lines = !w ? [tr('불러오는 중…')] : [
+        ...wrap(tr('"{0}" 라고 하면 듣기 시작', w.phrase), LEFT_TEXT_W).slice(0, 2),
+        fit(`${tr('내 목소리 녹음')} ${'●'.repeat(w.takes)}${'○'.repeat(WAKE_TAKES - w.takes)} ${w.takes}/${WAKE_TAKES}`, LEFT_TEXT_W),
+        '',
+        ...wrap(tr('앱이 열려 있을 때만 되고 배터리를 더 써요. 녹음은 폰에만 있어요.'), LEFT_TEXT_W),
+      ]
+      addLeft(lines.length > GRID_LINES ? lines.filter((l) => l) : lines, 38)
+      addButtons()
+      hint = ui.armed ? tr('● 한 번 더: 녹음 지우기   다른 동작: 취소') : tr('▲▼ 이동  ● 선택  ●● 돌아가기')
+      break
+    }
+    case 'wakerec': {
+      // One take after another: when to speak, and how it went.
+      const w = ui.wake
+      const rec = w?.rec
+      const n = rec?.n ?? 1
+      head = header(tr('◁ 목소리 녹음'), `${n}/${WAKE_TAKES}`)
+      const done = rec?.phase === 'got' ? n : n - 1
+      const dots = `${'●'.repeat(done)}${'○'.repeat(WAKE_TAKES - done)}`
+      const say = fit(`"${w?.phrase ?? ''}"`, LEFT_TEXT_W)
+      const lines = !rec || rec.phase === 'ready' ? [dots, '', tr('곧 시작해요…'), say]
+        : rec.phase === 'listen' ? [dots, '', tr('▶ 지금 말하세요'), say, '', levelBar(ui.levels)]
+        : rec.phase === 'got' ? [dots, '', ...wrap(tr('{0}번째를 잘 들었어요', n), LEFT_TEXT_W), ...wrap(n < WAKE_TAKES ? tr('곧 다음 녹음이 시작돼요') : tr('다 녹음했어요'), LEFT_TEXT_W)]
+        : rec.phase === 'missed' ? [dots, '', ...wrap(tr('못 들었어요'), LEFT_TEXT_W), ...wrap(tr('조용한 곳에서 "{0}" 만 또렷하게 말해 주세요', w!.phrase), LEFT_TEXT_W)]
+        : [dots, '', ...wrap(tr('마이크를 켤 수 없어요'), LEFT_TEXT_W)]
+      addLeft(lines, 38)
+      addButtons()
+      hint = tr('● 선택  ●● 그만하기')
       break
     }
     case 'speak': {
@@ -1994,7 +2058,7 @@ export function render(ui: Ui): Page {
   const footer = footLine()
   // Another session needs the owner: a bright bordered banner over the footer (not on the list,
   // which already sorts that session to the top, and not while speaking).
-  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'model', 'where', 'botoff'].includes(ui.screen) ? ui.banner : undefined
+  const banner = ui.connected && ui.banner && !ui.toast && !['bots', 'list', 'speak', 'heard', 'wakerec', 'model', 'where', 'botoff'].includes(ui.screen) ? ui.banner : undefined
   const headLine = (): string => {
     if (infoOn) return spreadIn(headLeft, infoOn, LEFT_TEXT_W)
     if (!usageOnly || (infoInFooter && !banner)) return fit(headLeft, LEFT_TEXT_W)
@@ -2053,7 +2117,9 @@ export function backOf(ui: Ui, ctx: BackContext = {}): { to: 'exit' } | { to: Sc
       if (ui.pick === 'effort' && pickSettings(ui)?.models.length) return { to: 'model', patch: { pick: 'model' } }
       return { to: 'botset' }
     case 'botoff':
-    case 'botdel': return { to: 'botset' }
+    case 'botdel':
+    case 'wake': return { to: 'botset' }
+    case 'wakerec': return { to: 'wake' }
     case 'devices': return { to: 'bots' }
     case 'editor': return ui.editor && ui.editor.mode !== 'menu' ? { to: 'editor', patch: { editor: { ...ui.editor, mode: 'menu' } } } : { to: 'bots' }
     case 'where': {
@@ -2062,7 +2128,7 @@ export function backOf(ui: Ui, ctx: BackContext = {}): { to: 'exit' } | { to: Sc
       return w?.for === 'bot' ? { to: 'bots' } : { to: 'list' }
     }
     case 'speak':
-    case 'heard': return { to: ctx.voiceBack && ['bots', 'list', 'session', 'full', 'botset', 'status', 'asks', 'editor'].includes(ctx.voiceBack) ? ctx.voiceBack : convo }
+    case 'heard': return { to: ctx.voiceBack && ['bots', 'list', 'session', 'full', 'botset', 'wake', 'status', 'asks', 'editor'].includes(ctx.voiceBack) ? ctx.voiceBack : convo }
     default: return { to: convo } // list, status, asks, stop
   }
 }

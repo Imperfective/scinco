@@ -4,7 +4,7 @@
 import { CLIENT_HEADER } from './bridge-client'
 import { APP_NAME, LANG, t as tr } from './i18n.ts'
 import { resolveAddress } from './settings'
-import { WakeDetector, recordOnce, train, type WakeModel } from './wake.ts'
+import { WakeControl, type WakeHost } from './wake-control.ts'
 
 declare const __RELAY__: string
 declare const __WAKE__: { ko: string; en: string } | null
@@ -15,17 +15,12 @@ const REPO = typeof __REPO__ === 'string' ? __REPO__ : ''
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
-export interface PublicHost {
-  load(key: string): Promise<string>
-  save(key: string, value: string): Promise<void>
+export interface PublicHost extends WakeHost {
   /** Use these settings and connect. */
   use(url: string, token: string): Promise<void>
   token(): string
-  microphone(on: boolean): Promise<boolean>
-  onAudio(fn: (pcm: Uint8Array) => void): () => void
-  /** True while the app may listen for the wake word (connected, nothing else uses the mic). */
-  idle(): boolean
-  wake(): void
+  /** The setup card is needed, or not any more. */
+  setup(on: boolean): void
 }
 
 let host: PublicHost
@@ -55,15 +50,15 @@ export async function checkBridge(url: string, want: string): Promise<string | n
 }
 
 export function showSetup(on: boolean, note = ''): void {
-  $('setup').hidden = !on
-  if (note) $('setup-msg').textContent = note
+  host?.setup(on)
+  if (note || !on) $('setup-msg').textContent = note
 }
 
 export function setupPublic(h: PublicHost): void {
   host = h
   $('advanced').hidden = true
   // Pairing happens on the setup card; the private build's code row (a code from the web chat) is not used here.
-  for (const el of [document.querySelector('label[for="pair-code"]'), $('pair-code').closest('.row')]) if (el) (el as HTMLElement).hidden = true
+  $('pairbox').hidden = true
   const raw = `https://raw.githubusercontent.com/${REPO}/main`
   $('setup-install').textContent = `curl -fsSL ${raw}/install.sh | sh`
   $('setup-install-windows').textContent = `powershell -ExecutionPolicy Bypass -Command "irm ${raw}/install.ps1 | iex"`
@@ -149,109 +144,64 @@ async function pair(): Promise<void> {
 
 // ── Wake word ────────────────────────────────────────────────────────────────────────────────
 
-let model: WakeModel | null = null
-let templates: number[][][] = []
-let enabled = false
-let enrolling = false
-let micByWake = false
-let detector: WakeDetector | null = null
+/** One state for the phone page and the glasses (wake-control.ts). */
+export let wake: WakeControl | undefined
+/** 등록 지우기 was tapped once. */
+let clearArmed = false
 
-function wakeUi(): void {
+/** The wake word box of the phone's settings, from the shared state. */
+export function wakeUi(): void {
+  if (!wake) return
+  const v = wake.view
+  const busy = !!v.rec && ['ready', 'listen', 'got'].includes(v.rec.phase)
   $('wakebox').hidden = false
-  $<HTMLInputElement>('wake-on').checked = enabled
-  $('wake-desc').textContent = tr('"{0}" 로 말하기 시작 (앱이 열려 있을 때만)', WAKE_PHRASE)
-  $('wake-rec').textContent = tr('목소리 등록 ({0}/3)', Math.min(3, templates.length))
-  $('wake-note').textContent = tr('웨이크 워드는 이 폰에서만 처리돼요: 안경 마이크 소리를 폰에서 등록한 목소리와 비교하고, "{0}" 를 들은 뒤에만 말한 내용이 PC 로 가요. 앱이 열려 있는 동안만 동작하고, 폰이 앱을 백그라운드로 보내면 멈출 수 있어요. 마이크가 계속 켜져 있어 안경과 폰 배터리를 더 써요.', WAKE_PHRASE)
+  $<HTMLInputElement>('wake-on').checked = v.on
+  $<HTMLInputElement>('wake-on').disabled = busy
+  $('wake-desc').textContent = tr('"{0}" 로 말하기 시작 (앱이 열려 있을 때만)', v.phrase)
+  $('wake-rec').textContent = v.rec && !busy ? tr('다시 녹음') : tr('목소리 등록 ({0}/3)', v.takes)
+  $('wake-rec').hidden = busy
+  $('wake-stop').hidden = !v.rec
+  $('wake-clear').hidden = busy || !v.takes
+  $('wake-clear').textContent = clearArmed ? tr('한 번 더 눌러 {0}', tr('녹음 지우기')) : tr('녹음 지우기')
+  $('wake-msg').textContent = v.rec ? wakeSays(v.rec.phase, v.rec.n, v.phrase) : v.on ? tr('웨이크 워드 듣는 중') : ''
+  $('wake-note').textContent = tr('웨이크 워드는 이 폰에서만 처리돼요: 안경 마이크 소리를 폰에서 등록한 목소리와 비교하고, "{0}" 를 들은 뒤에만 말한 내용이 PC 로 가요. 앱이 열려 있는 동안만 동작하고, 폰이 앱을 백그라운드로 보내면 멈출 수 있어요. 마이크가 계속 켜져 있어 안경과 폰 배터리를 더 써요.', v.phrase)
 }
 
-async function saveWake(): Promise<void> {
-  await host.save('wake_on', enabled ? '1' : '')
-  // Only MFCC frames are kept (not the audio), rounded to keep the storage small.
-  await host.save('wake_templates', JSON.stringify(templates.map((t) => t.map((f) => f.map((v) => Math.round(v * 100) / 100)))))
-}
-
-function rebuild(): void {
-  model = templates.length >= 3 ? train(templates.slice(-3)) : null
-  detector = model ? new WakeDetector(model) : null
-  if (detector) detector.onWake = () => host.wake()
+function wakeSays(phase: string, n: number, phrase: string): string {
+  switch (phase) {
+    case 'ready': return tr('마이크를 켜는 중… ({0}/3)', n)
+    case 'listen': return tr('지금 안경에 대고 "{0}" 라고 말하세요 ({1}/3)', phrase, n)
+    case 'got': return tr('등록됐어요 ({0}/3)', n)
+    case 'missed': return tr('못 들었어요. 다시 등록해 주세요')
+    default: return tr('마이크를 켤 수 없어요')
+  }
 }
 
 function wireWake(): void {
-  void (async () => {
-    enabled = (await host.load('wake_on')) === '1'
-    try {
-      templates = JSON.parse((await host.load('wake_templates')) || '[]')
-    } catch {
-      templates = []
-    }
-    rebuild()
-    wakeUi()
-  })()
-  $<HTMLInputElement>('wake-on').onchange = async () => {
-    enabled = $<HTMLInputElement>('wake-on').checked
-    if (enabled && !model) {
-      enabled = false
-      $('wake-msg').textContent = tr('먼저 목소리를 3번 등록하세요')
-    } else $('wake-msg').textContent = enabled ? tr('웨이크 워드 듣는 중') : ''
-    wakeUi()
-    await saveWake()
+  const w = (wake = new WakeControl(host, WAKE_PHRASE))
+  void w.load()
+  $<HTMLInputElement>('wake-on').onchange = () => {
+    clearArmed = false
+    // Without recordings it starts recording and turns on after the last one.
+    void w.setOn($<HTMLInputElement>('wake-on').checked).then(wakeUi)
   }
-  $('wake-rec').onclick = async () => {
-    if (enrolling) return
-    enrolling = true
-    await stopWakeMic()
-    $('wake-msg').textContent = tr('"{0}" 라고 말하세요…', WAKE_PHRASE)
-    const on = await host.microphone(true).catch(() => false)
-    if (!on) {
-      enrolling = false
-      $('wake-msg').textContent = tr('마이크를 켤 수 없어요')
-      return
-    }
-    const f = await recordOnce((fn) => host.onAudio(fn))
-    await host.microphone(false).catch(() => false)
-    enrolling = false
-    if (!f) return void ($('wake-msg').textContent = tr('못 들었어요. 다시 등록해 주세요'))
-    templates = [...templates, f].slice(-3)
-    rebuild()
-    $('wake-msg').textContent = tr('등록됐어요 ({0}/3)', templates.length)
-    wakeUi()
-    await saveWake()
+  $('wake-rec').onclick = () => {
+    clearArmed = false
+    void (w.view.rec ? w.again() : w.record())
   }
-  $('wake-clear').onclick = async () => {
-    templates = []
-    enabled = false
-    rebuild()
-    await stopWakeMic()
-    $('wake-msg').textContent = ''
-    wakeUi()
-    await saveWake()
+  $('wake-stop').onclick = () => void w.cancel()
+  $('wake-clear').onclick = () => {
+    clearArmed = !clearArmed
+    if (clearArmed) return wakeUi()
+    void w.clear()
   }
   // Keep the microphone on for the wake word only while the app is idle; the voice flow has it otherwise.
-  setInterval(() => void tickWake(), 1000)
-}
-
-async function stopWakeMic(): Promise<void> {
-  if (!micByWake) return
-  micByWake = false
-  detector?.reset()
-  await host.microphone(false).catch(() => false)
-}
-
-async function tickWake(): Promise<void> {
-  const want = enabled && !!detector && !enrolling && !document.hidden && host.idle()
-  if (want && !micByWake) {
-    micByWake = await host.microphone(true).catch(() => false)
-    detector?.reset()
-  } else if (!want && micByWake) {
-    // The voice flow took over (or the app is not idle): it owns the microphone now.
-    micByWake = false
-    detector?.reset()
-  }
+  setInterval(() => void w.tick(document.hidden), 1000)
 }
 
 /** PCM while nothing else listens: to the wake detector (never sent anywhere). */
 export function wakeAudio(pcm: Uint8Array): void {
-  if (micByWake && detector) detector.push(pcm)
+  wake?.push(pcm)
 }
 
 export const appTitle = () => APP_NAME

@@ -108,6 +108,18 @@ export class Glasses {
     })
   }
 
+  /** The app was left (its page closed, another app in front) or is back. */
+  onLeave(fn: (gone: boolean) => void): () => void {
+    return this.bridge.onEvenHubEvent((ev: EvenHubEvent) => {
+      switch (ev.sysEvent?.eventType) {
+        case OsEventTypeList.FOREGROUND_ENTER_EVENT: return fn(false)
+        case OsEventTypeList.FOREGROUND_EXIT_EVENT:
+        case OsEventTypeList.ABNORMAL_EXIT_EVENT:
+        case OsEventTypeList.SYSTEM_EXIT_EVENT: return fn(true)
+      }
+    })
+  }
+
   onGesture(fn: (g: Gesture) => void): () => void {
     return this.bridge.onEvenHubEvent((ev: EvenHubEvent) => {
       const src = ev.listEvent ?? ev.textEvent ?? ev.sysEvent

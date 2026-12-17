@@ -1,5 +1,5 @@
 // Controller: bridge data + gestures + microphone -> Ui -> glasses (screens.ts draws the pages).
-// The phone-side page (index.html) holds settings (pairing code, token) and a text box.
+// The phone-side page (index.html) is drawn by phone.ts: the conversation, or what the glasses show, and the settings.
 //
 // Gestures (owner's mockup legend): swipe up = previous button, swipe down = next button,
 // tap = select, double tap = back, long press = speak (voice reply) from anywhere.
@@ -13,7 +13,8 @@ import { META } from './view'
 import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, LANG, t as tr, translateDom } from './i18n.ts'
 import { NOTIFY_KINDS, codeValue, parseCodes, parseKinds, syncCodes, type NotifyKind, type SeenItem } from './notify.ts'
-import { RELAY, checkBridge, setupPublic, showSetup, wakeAudio, wireAddPc } from './public.ts'
+import { RELAY, checkBridge, setupPublic, showSetup, wake, wakeAudio, wakeUi, wireAddPc } from './public.ts'
+import { chatLog, loadChat, phoneBotChanged, phoneDevices, phoneGo, phoneNote, phonePaint, phoneSettings, phoneSetup, phoneShow, phoneTick, setupPhone } from './phone.ts'
 import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
 import { itemAnswer, itemQuestion, itemStep, itemText, workItems } from './screens'
@@ -79,6 +80,15 @@ function draw(): void {
 
 async function paint(): Promise<void> {
   drawQueued = false
+  // Whatever took the recording screen away (a tap, the phone, a lost connection) also ends the recording.
+  if (wakeHere && ui.screen !== 'wakerec') {
+    wakeHere = false
+    void wake?.cancel()
+  }
+  if (!params.has('fixture')) {
+    if (ui.screen === 'wakerec' && !wake?.view.rec) wakeEnded()
+    ui.wake = wake?.view
+  }
   const page = render(ui)
   const where = `${ui.link ?? ui.screen}${ui.session ? ':' + ui.session.id.slice(0, 24) : ''}`
   if (where !== lastScreen) {
@@ -87,577 +97,8 @@ async function paint(): Promise<void> {
     diagFlush()
   }
   await glasses.show(page.boxes)
-  $('mirror').textContent = page.mirror
-  phoneAsk()
-  phoneHome()
+  phonePaint({ boxes: page.boxes, mirror: page.mirror })
   reportSeen()
-}
-
-/** The open question as numbered buttons on the phone page too (tap to answer, 기타 = type). */
-let phoneAskId = ''
-let phoneArmed = -1
-function phoneAsk(): void {
-  const box = $('ask')
-  const a = ui.approval
-  const key = a ? `${a.id}|${phoneArmed}` : ''
-  if (key === phoneAskId) return
-  phoneAskId = key
-  box.replaceChildren()
-  box.hidden = !a?.options?.length
-  if (!a?.options?.length) return
-  const q = document.createElement('div')
-  q.className = 'q'
-  q.textContent = a.summary
-  box.appendChild(q)
-  if (a.command) {
-    const c = document.createElement('code')
-    c.textContent = '$ ' + a.command
-    box.appendChild(c)
-  }
-  const list = buttons({ ...ui, screen: 'convo', connected: true }).filter((b) => b.n || b.action === 'speak')
-  list.forEach((b: Button, i) => {
-    const el = document.createElement('button')
-    el.className = b.n ? (b.rec ? 'opt rec' : 'opt') : 'opt other'
-    el.textContent = b.n ? (phoneArmed === i ? tr('{0} 한 번 더 눌러 확인', b.n) : choiceText(b)) : tr('기타 · 직접 입력')
-    el.onclick = () => {
-      if (!b.n) {
-        const box = $<HTMLTextAreaElement>('prompt')
-        box.placeholder = tr('답을 입력하고 보내기')
-        box.focus()
-        return
-      }
-      if (b.arm && phoneArmed !== i) {
-        phoneArmed = i
-        return phoneAsk()
-      }
-      phoneArmed = -1
-      void answer(a.options![b.n - 1], 'once')
-    }
-    box.appendChild(el)
-  })
-}
-
-// ── Phone page: the same levels (bots → a bot → its sessions → one session) ───────────────────
-type PhoneLevel = 'pcs' | 'bots' | 'bot' | 'sessions' | 'session'
-let phoneLevel: PhoneLevel = 'bot'
-let phoneBotOffArmed: string | null = null
-let phoneNewArmed = false
-let phoneSession: string | null = null
-let phonePcArmed: string | null = null
-/** 0.8.5: the session whose model pickers are open on the phone. */
-let phoneSessSettings: string | null = null
-/** 0.8.8: the session whose 설정 row (모델·노력, 세션 끄기·닫기) is open on the phone. */
-let phoneSessSetup: string | null = null
-let phoneKey = ''
-let phoneKillArmed: string | null = null
-/** An Orca Item's dangerous option that was tapped once. */
-let phoneItemArmed = ''
-let phoneCloseAllArmed = false
-let phoneSettingsOpen = false
-/** "봇 삭제" warning on the phone: the bot, and whether 삭제 was tapped once. */
-let phoneDel: { id: string; name: string } | null = null
-let phoneDelArmed = false
-let phoneDevArmed: string | null = null
-let phoneDevList: DeviceInfo[] | null = null
-/** 0.7.3 bot screen on the phone: the 작업 현황 정리 lines (null: loading) and the 봇 끄기 confirm. */
-let phoneStatus: string[] | null | undefined
-let phoneOffAsk = false
-
-const P_ICON = { answer: '●', working: '○', done: '■' } as const
-const P_LABEL = { answer: tr('답변 필요'), working: tr('작업 중'), done: tr('지난 세션') } as const
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag)
-  if (cls) e.className = cls
-  if (text) e.textContent = text
-  return e
-}
-
-function phoneGo(level: PhoneLevel, session: string | null = null): void {
-  phoneLevel = level
-  phoneSession = session
-  phoneKillArmed = null
-  phoneItemArmed = ''
-  phoneCloseAllArmed = false
-  phoneBotOffArmed = null
-  phoneNewArmed = false
-  phonePcArmed = null
-  phoneStatus = undefined
-  phoneOffAsk = false
-  $('homemsg').textContent = ''
-  phoneKey = ''
-  phoneHome()
-  window.scrollTo(0, 0)
-}
-
-function phoneHome(): void {
-  const s = phoneSession ? ui.sessions.find((x) => x.id === phoneSession) : undefined
-  if (phoneLevel === 'session' && !s) phoneLevel = phoneSession?.startsWith('item:') ? 'bot' : 'sessions'
-  const group = isGroup(ui)
-  const botText = ui.active || ui.approval ? ui.reply : (ui.done?.text ?? '')
-  const key = JSON.stringify([phoneLevel, phoneSession, ui.connected, ui.sessions.map((x) => [x.id, x.state, x.summary, x.canStop, x.text?.length]),
-    phoneKillArmed, phoneCloseAllArmed, phoneSessSettings, phoneSessSetup, ui.sessionSettings, ui.prompt, ui.done?.prompt, botText.length, ui.active, phoneSettingsOpen, ui.settings, ui.picks, phoneItemArmed,
-    ui.bot.id, ui.bots.map((b) => [b.id, b.state, b.live, b.past, b.last]), phoneBotOffArmed, phoneNewArmed, ui.canCreate, phoneStatus, phoneOffAsk,
-    ui.pc, ui.pcs?.map((p) => [p.key, p.state, p.live, p.asks, p.bots.length, p.note]), phonePcArmed, links.length])
-  if (key === phoneKey) return
-  phoneKey = key
-  for (const lv of ['pcs', 'bots', 'bot', 'sessions', 'session'] as const) $(`lv-${lv}`).hidden = !ui.connected || lv !== phoneLevel
-  const nav = $('nav')
-  nav.replaceChildren()
-  if (!ui.connected) return
-  // Breadcrumb: Glass › 세션 › <name>; each part goes back to that level.
-  const crumb = (label: string, go?: () => void) => {
-    const b = el('button', go ? 'crumb' : 'crumb here', label)
-    if (go) b.onclick = go
-    else b.disabled = true
-    nav.appendChild(b)
-  }
-  const bot = botName(ui)
-  const nBots = ui.bots.filter((b) => !b.group).length
-  if (severalPcs(ui) || PUBLIC) crumb(`PC ${Math.max(1, ui.pcs?.length ?? 1)}`, phoneLevel === 'pcs' ? undefined : () => toPcs())
-  if (phoneLevel === 'pcs') return phonePcs()
-  if (severalPcs(ui)) crumb(currentPc(ui)?.name ?? 'PC', phoneLevel === 'bots' ? undefined : () => toBots())
-  else if (!singleBot) crumb(tr('봇 {0}', nBots), phoneLevel === 'bots' ? undefined : () => toBots())
-  // A group (0.7.2): bots › Even2 (Mac) › <session>; its name stands for its session list.
-  if (phoneLevel !== 'bots') crumb(bot, phoneLevel === 'bot' ? undefined : () => phoneGo('bot'))
-  if (phoneLevel !== 'bot' && phoneLevel !== 'bots') crumb(sessionsLabel(ui), phoneLevel === 'sessions' ? undefined : () => phoneGo('sessions'))
-  if (phoneLevel === 'session' && s) crumb(s.name)
-
-  $('promptlabel').textContent = tr('{0} 에게 (안경은 길게 눌러 말하기)', bot)
-  $('newlabel').textContent = tr('새 세션 ({0} 가 워커를 시작)', bot)
-  $('sask').textContent = tr('{0}에게 묻기', bot)
-  $('sask').hidden = group
-  for (const id of ['newlabel', 'newtext', 'newsess']) $(id).hidden = group
-
-  if (phoneLevel === 'bots') {
-    const list = $('blist')
-    list.replaceChildren()
-    const pc = currentPc(ui)
-    if (pc && pc.state !== 'on') list.appendChild(el('div', 'empty', pc.note ?? pcCardState(pc)))
-    const BI = { answer: '●', working: '●', idle: '○' } as const
-    const BL = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
-    for (const b of ui.bots) {
-      const c = el('button', b.id === ui.bot.id ? 'card here' : 'card')
-      const t = el('div', 't')
-      t.append(el('b', '', `${b.group ? '◇' : BI[b.state]} ${b.name}`), el('small', '', b.group ? botCardState(b) : `${BL[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`))
-      c.append(t, el('div', 'p', b.purpose || ' '), el('div', 's', b.last ? `› ${b.last}` : tr('아직 말이 없어요')))
-      c.onclick = () => void switchBot(b.id)
-      list.appendChild(c)
-      // Groups (0.7.2) cannot be turned off or deleted: they are not bots.
-      if (!b.default && !b.group && !b.remote) {
-        const off = el('button', 'kill small', phoneBotOffArmed === b.id ? tr('한 번 더 눌러 {0} 끄기', b.name) : tr('봇 끄기'))
-        off.onclick = async () => {
-          if (phoneBotOffArmed !== b.id) {
-            phoneBotOffArmed = b.id
-            phoneKey = ''
-            return phoneHome()
-          }
-          phoneBotOffArmed = null
-          off.disabled = true
-          await botOff(b.id)
-          $('homemsg').textContent = tr('{0} 봇을 껐어요 (폴더는 남아요)', b.name)
-        }
-        list.appendChild(off)
-        const del = el('button', 'kill small', tr('봇 삭제'))
-        del.onclick = (e) => {
-          e.stopPropagation()
-          phoneDel = { id: b.id, name: b.name }
-          phoneDelArmed = false
-          phoneBotDelete()
-        }
-        list.appendChild(del)
-      }
-    }
-    phoneBotDelete()
-    $('newbot').hidden = ui.canCreate === false || !ownPc(pc)
-    $<HTMLButtonElement>('botmake').textContent = phoneNewArmed ? tr('한 번 더 눌러 만들기') : tr('+ 새 봇 만들기')
-    return
-  }
-
-  if (phoneLevel === 'bot') {
-    const prompt = ui.active || ui.approval ? ui.prompt : (ui.done?.prompt ?? ui.prompt)
-    const box = $('botreply')
-    box.replaceChildren()
-    if (prompt && !/^\(.*\)$/.test(prompt.trim())) box.appendChild(el('div', 'me', prompt))
-    const lines = botText.split('\n').filter((l) => !l.startsWith(META)).join('\n').trim()
-    if (group) {
-      // 0.7.4: a bot elsewhere: what it is, whether it can be reached from here (else why).
-      box.replaceChildren()
-      const card = ui.bots.find((b) => b.id === ui.bot.id)
-      const blocked = groupBlocked(ui)
-      box.append(el('div', 'said', card?.purpose ?? ''), el('div', blocked ? 'me' : 'said', blocked ? tr('말하기 불가: {0}', blocked) : tr('직접 말하면 그 봇에게 질문으로 가요')))
-      if (card?.last) box.appendChild(el('div', 'said', `› ${card.last}`))
-    } else box.appendChild(el('div', 'said', lines || (ui.active ? tr('생각하고 있어요…') : tr('{0} 에게 말을 걸어 보세요. 필요하면 {1} 가 세션을 띄워요.', bot, bot))))
-    $('botusage').textContent = group || ui.bot.remote ? '' : usageLines(ui.settings).join('\n')
-    const acts = $('botacts')
-    acts.replaceChildren()
-    // 0.7.3: the bot's own four buttons, in the glasses' order.
-    const talk = el('button', '', tr('직접 말하기'))
-    talk.onclick = () => {
-      const blocked = groupBlocked(ui) ?? remoteBlocked(ui)
-      if (blocked) return void ($('homemsg').textContent = blocked)
-      $('prompt').scrollIntoView({ block: 'center' })
-      $<HTMLTextAreaElement>('prompt').focus()
-    }
-    const sum = el('button', 'alt', tr('작업 현황 정리'))
-    sum.onclick = async () => {
-      phoneStatus = null
-      phoneHome()
-      try {
-        phoneStatus = (await client.botStatus()).lines
-      } catch (err) {
-        phoneStatus = [tr('정리하지 못했어요: {0}', errText(err))]
-      }
-      phoneHome()
-    }
-    const go = el('button', 'alt', tr('전체 보기 · {0}', sessionsLabel(ui)))
-    go.onclick = () => phoneGo('sessions')
-    const off = el('button', 'kill', tr('봇 끄기'))
-    off.onclick = () => {
-      phoneOffAsk = true
-      phoneHome()
-    }
-    acts.append(talk, sum, go)
-    if (!ui.bot.remote && ownPc(currentPc(ui))) acts.append(off)
-    if (phoneStatus !== undefined) {
-      const box = el('div', 'status')
-      box.append(el('b', '', tr('{0} 작업 현황', bot)), el('div', '', phoneStatus ? phoneStatus.join('\n') : tr('정리하는 중…')))
-      acts.appendChild(box)
-    }
-    if (phoneOffAsk) {
-      // The "확인 필요" pattern: the question, what happens, 1 취소 (추천) / 2 봇 끄기.
-      const n = liveSessions(ui).filter((x) => x.canStop !== false).length
-      const box = el('div', 'confirm')
-      box.append(el('b', '', tr('확인 필요: {0} 를 끌까요?', bot)),
-        el('div', '', group ? tr('이 서버에서 도는 세션 {0}개를 멈춰요. {1} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.', n, bot)
-          : tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', bot) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
-      const no = el('button', '', tr('1 취소 (추천)'))
-      no.onclick = () => {
-        phoneOffAsk = false
-        phoneHome()
-      }
-      const yes = el('button', 'kill', tr('2 봇 끄기'))
-      yes.onclick = async () => {
-        phoneOffAsk = false
-        yes.disabled = true
-        await botOff(ui.bot.id)
-        $('homemsg').textContent = tr('{0} 봇을 껐어요 (폴더·대화는 남아요)', bot)
-      }
-      box.append(no, yes)
-      acts.appendChild(box)
-    }
-    if (group) return
-    // Orca Items that wait on the owner, numbered as on the glasses.
-    workItems(ui).forEach((x, i) => {
-      if (!x.item) return
-      const b = el('button', '', tr('확인 필요: {0}', itemText(ui, x, i).replace(/^● /, '')))
-      b.style.cssText = 'display:block;width:100%;text-align:left'
-      b.onclick = () => phoneGo('session', x.id)
-      acts.appendChild(b)
-    })
-    const note = ui.bots.find((b) => b.id === ui.bot.id)?.itemsNote
-    if (note) acts.appendChild(el('div', 'usage', note))
-    const rel = relatedSession(ui)
-    if (rel) {
-      const b = el('button', 'alt', tr('세션 보기 · {0}', rel.name))
-      b.onclick = () => phoneGo('session', rel.id)
-      acts.appendChild(b)
-    }
-    if (ui.bot.remote) return void ($('settingsbox').hidden = true)
-    const st = el('button', 'alt', tr('모델·노력{0}', ui.settings ? ` · ${settingsText(ui.settings)}` : ''))
-    st.onclick = async () => {
-      phoneSettingsOpen = !phoneSettingsOpen
-      if (phoneSettingsOpen) ui.settings = await client.agentSettings().catch((err) => (($('homemsg').textContent = errText(err)), ui.settings))
-      phoneKey = ''
-      phoneHome()
-    }
-    acts.appendChild(st)
-    phoneSettings()
-    return
-  }
-
-  if (phoneLevel === 'sessions') {
-    const list = $('slist')
-    list.replaceChildren()
-    for (const r of homeItems(ui).filter((x) => !x.kind)) {
-      const c = el('button', 'card')
-      const t = el('div', 't')
-      t.append(el('b', '', `${P_ICON[r.state]} ${r.name}`), el('small', '', P_LABEL[r.state]))
-      c.append(t, el('div', 's', r.summary || ' '))
-      c.onclick = () => phoneGo('session', r.id)
-      list.appendChild(c)
-    }
-    const past = group ? 0 : pastSessions(ui).length
-    if (past) {
-      const b = el('button', 'kill wide', phoneCloseAllArmed ? tr('한 번 더 눌러 {0}개 닫기', past) : tr('지난 세션 모두 닫기 ({0})', past))
-      b.onclick = async () => {
-        if (!phoneCloseAllArmed) {
-          phoneCloseAllArmed = true
-          phoneKey = ''
-          return phoneHome()
-        }
-        phoneCloseAllArmed = false
-        b.disabled = true
-        try {
-          const r = await client.closePast()
-          $('homemsg').textContent = tr('지난 세션 {0}개 닫았어요{1}', r.closed, r.warnings.length ? tr(' (경고: {0})', r.warnings.join('; ')) : '')
-        } catch (err) {
-          $('homemsg').textContent = tr('닫기 실패: {0}', errText(err))
-        }
-        await refreshSessions()
-      }
-      list.appendChild(b)
-    }
-    if (group) list.prepend(el('div', 'empty', tr('{0}: 다른 곳에서 이 서버에 띄운 세션이에요. 끄거나 닫으려면 그 세션을 열고 두 번 누르세요.', bot)))
-    if (!list.childElementCount) list.appendChild(el('div', 'empty', tr('아직 세션이 없어요. 위에 할 일을 쓰고 "새 세션으로 시작".')))
-    return
-  }
-
-  // Level 3: one session.
-  if (!s) return
-  phoneItem(s)
-  if (s.item) return
-  const sm = ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined
-  $('stitle').textContent = `${P_ICON[s.state]} ${s.name} · ${P_LABEL[s.state]}${sm ? ` · ${settingsText(sm)}` : ''}${s.dispatchId ? ` · ${s.dispatchId}` : ''}`
-  $('susage').textContent = usageLines(sm).join('\n')
-  // 0.8.8: like the glasses, 설정 holds this session's 모델·노력 (where it can change) and 세션 끄기·닫기.
-  const canKill = s.state === 'done' || !!s.canStop
-  $('sset').hidden = !s.settings && !canKill
-  $('ssetrow').hidden = phoneSessSetup !== s.id
-  $('ssettings').hidden = !s.settings
-  const sbox = $('ssettingsbox')
-  sbox.hidden = !(s.settings && phoneSessSetup === s.id && phoneSessSettings === s.id)
-  sbox.replaceChildren()
-  if (!sbox.hidden) {
-    if (!sm) sbox.appendChild(el('div', 'empty', tr('불러오는 중…')))
-    else fillPicks(sbox, sm, async (change) => {
-      $('homemsg').textContent = tr('바꾸는 중…')
-      try {
-        ui.sessionSettings = { ...(await client.setSessionSettings(s.id, change)), id: s.id }
-        $('homemsg').textContent = tr('{0}: 바꿨어요 {1} (대화는 그대로, 다음 답부터)', s.name, settingsText(ui.sessionSettings))
-      } catch (err) {
-        $('homemsg').textContent = tr('바꾸기 실패: {0}', errText(err))
-      }
-      phoneKey = ''
-      phoneHome()
-      draw()
-    })
-  }
-  $('stext').textContent = s.text || s.summary || tr('(아직 내용이 없어요)')
-  $('sdirect').hidden = !takesDirect(s)
-  const live = s.state !== 'done'
-  const kill = $<HTMLButtonElement>('skill')
-  kill.hidden = live && !s.canStop
-  const word = live ? tr('끄기') : tr('닫기')
-  kill.textContent = phoneKillArmed === s.id ? tr('한 번 더 눌러 {0}', word) : tr('세션 {0}', word)
-}
-
-/** Level 3 for an Orca Item: what it says, its question's numbered options, and the box for other words. */
-function phoneItem(s: Session): void {
-  const box = $('sopts')
-  box.replaceChildren()
-  box.hidden = !s.item
-  $('sdirect').textContent = s.item ? tr('답 보내기') : tr('직접 지시')
-  $<HTMLTextAreaElement>('sprompt').placeholder = s.item ? (s.item.decisions.length ? tr('기타 · 직접 입력') : tr('답을 쓰세요')) : tr('이 세션에 보낼 말')
-  if (!s.item) return
-  for (const id of ['sask', 'sset', 'ssetrow', 'ssettingsbox']) $(id).hidden = true
-  $('sdirect').hidden = false
-  $('susage').textContent = ''
-  $('stitle').textContent = `● ${s.name} · ${tr('Orca 항목 #{0}', s.item.number)}`
-  $('stext').textContent = s.text || s.summary
-  const view: Ui = { ...ui, session: s, screen: 'session', connected: true, armed: false }
-  const d = itemQuestion(view)
-  if (!d) return
-  const step = itemStep(view)
-  box.appendChild(el('div', 'q', `${s.item.decisions.length > 1 ? `${step + 1}/${s.item.decisions.length} ` : ''}${d.question}`))
-  for (const b of buttons(view)) {
-    if (!b.n) continue
-    const key = `${s.id}/${step}/${b.n}`
-    const o = d.options[b.n - 1]
-    const x = el('button', b.rec ? 'opt rec' : 'opt', phoneItemArmed === key ? tr('{0} 한 번 더 눌러 확인', b.n) : `${choiceText(b)}${o.detail ? ` · ${o.detail}` : ''}`)
-    x.onclick = () => {
-      if (b.arm && phoneItemArmed !== key) phoneItemArmed = key
-      else return void phoneAnswer(s, o.label)
-      phoneHome()
-    }
-    box.appendChild(x)
-  }
-  if (step) {
-    const back = el('button', 'opt other', tr('앞 질문으로'))
-    back.onclick = () => {
-      ui.picks = { id: s.id, list: ui.picks!.list.slice(0, -1) }
-      phoneItemArmed = ''
-      phoneHome()
-    }
-    box.appendChild(back)
-  }
-}
-
-async function phoneAnswer(s: Session, text: string): Promise<void> {
-  phoneItemArmed = ''
-  for (const b of Array.from($('sopts').querySelectorAll('button'))) b.disabled = true
-  await sendText(text, s, 'direct')
-  const open = ui.sessions.some((x) => x.id === s.id)
-  if (!open || itemStep({ ...ui, session: s })) $<HTMLTextAreaElement>('sprompt').value = ''
-  if (!open) phoneGo('bot')
-  $('homemsg').textContent = open ? (ui.toast ?? '') : tr('{0} 에게 답을 보냈어요', botName(ui))
-  phoneKey = ''
-  phoneHome()
-}
-
-/** The phone's PC list: tap opens that PC's bots; one that is off can be taken from the list. */
-function phonePcs(): void {
-  const list = $('pclist')
-  list.replaceChildren()
-  for (const p of ui.pcs ?? []) {
-    const c = el('button', p.key === ui.pc ? 'card here' : 'card')
-    const t = el('div', 't')
-    t.append(el('b', '', `${PC_ICON[p.state]} ${p.name}`), el('small', '', pcCardState(p)))
-    c.append(t, el('div', 's', pcCardLine(p)))
-    if (p.note && p.bots.length) c.append(el('div', 's', p.note))
-    c.onclick = () => void openPc(p.key)
-    list.appendChild(c)
-    const extra = p.kind === 'direct' ? links.slice(1).find((l) => l.id === p.link) : undefined
-    const forget = p.state === 'off' && !ownPc(p) && p.up
-    if (!extra && !forget) continue
-    const what = extra ? tr('이 폰에서 PC 빼기') : tr('목록에서 지우기')
-    const b = el('button', 'kill small', phonePcArmed === p.key ? tr('한 번 더: {0}', what) : what)
-    b.onclick = async () => {
-      if (phonePcArmed !== p.key) {
-        phonePcArmed = p.key
-        phoneKey = ''
-        return phoneHome()
-      }
-      phonePcArmed = null
-      b.disabled = true
-      try {
-        if (extra) await removeLink(extra)
-        else await linkClient(p.link).forgetPc(p.id)
-        $('homemsg').textContent = tr('{0} 을(를) 목록에서 뺐어요', p.name)
-      } catch (err) {
-        $('homemsg').textContent = errText(err)
-      }
-      phoneKey = ''
-      await refreshPcs(true)
-    }
-    list.appendChild(b)
-  }
-}
-
-/** "봇 삭제" on the phone: the warning (취소 focused), 삭제, then one more tap. Anything else cancels. */
-function phoneBotDelete(): void {
-  const box = $('botdel')
-  box.hidden = !phoneDel
-  box.replaceChildren()
-  if (!phoneDel) return
-  const d = phoneDel
-  const no = el('button', 'alt', tr('취소'))
-  const yes = el('button', 'kill', phoneDelArmed ? tr('한 번 더 누르면 삭제') : tr('삭제'))
-  no.onclick = (e) => {
-    e.stopPropagation()
-    phoneDelCancel()
-  }
-  yes.onclick = async (e) => {
-    e.stopPropagation()
-    if (!phoneDelArmed) {
-      phoneDelArmed = true
-      return phoneBotDelete()
-    }
-    phoneDel = null
-    phoneDelArmed = false
-    phoneBotDelete()
-    await deleteBot(d.id)
-  }
-  const acts = el('div', 'wacts')
-  acts.append(no, yes)
-  box.append(el('b', '', tr('봇 삭제: {0}', d.name)), el('p', '', deleteWarning(d.name)), acts)
-  if (phoneDelArmed) box.appendChild(el('small', '', tr('다른 곳을 누르면 취소돼요')))
-  no.focus()
-}
-function phoneDelCancel(): void {
-  if (!phoneDel) return
-  phoneDel = null
-  phoneDelArmed = false
-  phoneBotDelete()
-  $('homemsg').textContent = tr('삭제를 취소했어요')
-}
-// Any tap outside the warning cancels it.
-document.addEventListener('click', (e) => {
-  if (phoneDel && !$('botdel').contains(e.target as Node)) phoneDelCancel()
-}, true)
-
-/** "연결된 기기" in the phone settings: every paired device, 연결 끊기 on the second tap. */
-async function phoneDevices(reload = true): Promise<void> {
-  const box = $('devlist')
-  if (reload) {
-    try {
-      phoneDevList = (await client.devices()).devices
-    } catch (err) {
-      box.textContent = tr('기기 목록 실패: {0}', errText(err))
-      return
-    }
-  }
-  box.replaceChildren()
-  for (const d of phoneDevList ?? []) {
-    const row = el('div', d.self ? 'dev self' : 'dev')
-    const t = el('div', 'dt')
-    t.append(
-      el('b', '', `${d.name}${d.self ? tr(' (이 기기)') : ''}`),
-      el('small', '', tr('처음 {0} · 마지막 {1}{2}', shortTime(d.first), shortTime(d.last), d.legacy ? tr(' · 0.7.1 이전 기기들이 함께 쓰는 토큰') : '')),
-      el('small', 'ua', d.ua || ' '),
-    )
-    const k = el('button', 'kill small', phoneDevArmed === d.id ? tr('한 번 더 눌러 끊기') : tr('연결 끊기'))
-    k.onclick = async () => {
-      if (phoneDevArmed !== d.id) {
-        phoneDevArmed = d.id
-        return void phoneDevices(false)
-      }
-      phoneDevArmed = null
-      k.disabled = true
-      await revokeDevice(d)
-    }
-    row.append(t, k)
-    box.appendChild(row)
-  }
-}
-
-/** Model / effort pickers on the phone (Level 1 "모델·노력"). */
-function phoneSettings(): void {
-  const box = $('settingsbox')
-  box.hidden = !phoneSettingsOpen
-  box.replaceChildren()
-  const st = ui.settings
-  if (!phoneSettingsOpen || !st) return
-  fillPicks(box, st, async (change) => {
-    $('homemsg').textContent = tr('바꾸는 중…')
-    try {
-      ui.settings = await client.setAgentSettings(change)
-      $('homemsg').textContent = tr('바꿨어요: {0} (다음 답부터)', settingsText(ui.settings))
-    } catch (err) {
-      $('homemsg').textContent = tr('바꾸기 실패: {0}', errText(err))
-    }
-    phoneKey = ''
-    phoneHome()
-    draw()
-  })
-}
-
-/** The phone's model / effort rows (the bot's or a session's): current marked "(지금)". */
-function fillPicks(box: HTMLElement, st: AgentSettings, pick: (change: { model?: string; effort?: string }) => void): void {
-  if (st.busy) box.appendChild(el('div', 'empty', st.busy))
-  const row = (label: string, values: Array<{ id: string; label: string }>, current: string | null, key: 'model' | 'effort') => {
-    const wrap = el('div', 'pick')
-    wrap.appendChild(el('span', '', label))
-    for (const v of values) {
-      const b = el('button', v.id === current ? 'on' : 'alt', v.id === current ? tr('{0} (지금)', v.label) : v.label)
-      b.onclick = () => pick({ [key]: v.id })
-      wrap.appendChild(b)
-    }
-    box.appendChild(wrap)
-  }
-  row(tr('모델'), st.models, st.model, 'model')
-  if (st.efforts.length) row(tr('노력'), st.efforts.map((e) => ({ id: e, label: e })), st.effort, 'effort')
-  else box.appendChild(el('div', 'empty', tr('이 모델은 노력 단계가 없어요')))
 }
 
 function toast(msg: string, ms = 2500): void {
@@ -1029,7 +470,6 @@ function toPcs(): void {
   ui.armed = false
   ui.banner = undefined
   ui.pcFocus = Math.max(0, (ui.pcs ?? []).findIndex((p) => p.key === ui.pc))
-  phoneGo('pcs')
   draw()
   void refreshPcs(true)
 }
@@ -1076,6 +516,8 @@ async function openPc(key: string): Promise<boolean> {
   if (!ownPc(pc) || !pc.up) ui.bots = pc.bots
   diag('pc', { kind: pc.kind, state: pc.state, bots: pc.bots.length })
   toBots(pc.lastBot ?? ui.bot.id)
+  // The PC is shared: the phone shows its bots too.
+  phoneGo('bots')
   return true
 }
 
@@ -1090,7 +532,6 @@ async function addLink(pc: { url: string; token: string; id: string; addr: strin
   await askLink(links.find((l) => l.id === pc.id)!)
   await refreshPcs(true)
   ui.pcs = mergeNow()
-  phoneKey = ''
   draw()
   return tr('{0} 을(를) 추가했어요', links.find((l) => l.id === pc.id)?.name || 'PC')
 }
@@ -1150,14 +591,13 @@ async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: 
     client.bot = id
     ui.sessions = card?.group ? [] : [mainStub()]
     ui.listFocus = 0
-    phoneGo('bot')
+    phoneBotChanged()
   }
   if (ui.banner?.bot === id) ui.banner = undefined
   diag('bot', { bot: id, changed })
   if (!singleBot) void client.openBot(id).catch(() => {})
   // 0.7.4: a group (a bot elsewhere) opens on its bot screen too (reach line, the four buttons).
   if (card?.group) {
-    if (!changed) phoneGo('bot')
     ui.listFocus = 0
     toBot()
     await refreshSessions()
@@ -1187,8 +627,7 @@ async function loadSettings(): Promise<void> {
   // Not under an open model picker: its own change may be newer than this answer.
   if (st && bot === ui.bot.id && ui.screen !== 'model') {
     ui.settings = st
-    phoneKey = ''
-    draw()
+      draw()
   }
 }
 
@@ -1200,7 +639,6 @@ function toBots(focusId?: string): void {
   ui.banner = undefined
   const want = focusId ?? ui.bot.id
   ui.botFocus = Math.max(0, botItems(ui).findIndex((b) => b.id === want))
-  phoneGo('bots')
   draw()
   void refreshBots()
   if (severalPcs(ui)) void refreshPcs()
@@ -1232,7 +670,7 @@ async function deleteBot(id: string): Promise<void> {
     const r = await client.deleteBot(id)
     diag('bot-delete', { bot: id, stopped: r.stopped, warn: r.warnings.join('; ').slice(0, 80) })
     toast(tr('{0} 봇을 삭제했어요{1}{2}', name, r.stopped ? tr(' · 세션 {0}개 끔', r.stopped) : '', r.warnings.length ? tr(' (일부 정리 실패)') : ''), 5000)
-    $('homemsg').textContent = tr('{0} 봇을 삭제했어요{1}', name, r.warnings.length ? tr(' · 경고: {0}', r.warnings.join('; ')) : '')
+    phoneNote(tr('{0} 봇을 삭제했어요{1}', name, r.warnings.length ? tr(' · 경고: {0}', r.warnings.join('; ')) : ''))
     ui.bots = ui.bots.filter((b) => b.id !== id)
     const def = ui.bots.find((b) => b.default) ?? GLASS
     if (ui.bot.id === id) await switchBot(def.id)
@@ -1276,7 +714,7 @@ async function revokeDevice(d: DeviceInfo): Promise<void> {
     toast(tr('끊기 실패: {0}', errText(err)))
   }
   if (ui.screen === 'devices') await openDevices()
-  phoneDevices()
+  void phoneDevices()
 }
 
 /** The bridge refused our token: it was cut off (or is wrong). Forget it and ask for a code. */
@@ -1300,7 +738,7 @@ async function unauthorized(): Promise<void> {
   await saveActive()
   follower?.abort()
   following = null
-  $<HTMLDetailsElement>('settings').open = !PUBLIC
+  if (!PUBLIC) phoneSettings()
   $('pair-msg').textContent = tr('이 기기의 연결이 끊겼어요. 새 연결 코드로 다시 연결하세요.')
   if (PUBLIC) showSetup(true, tr('이 기기의 연결이 끊겼어요. 새 연결 코드로 다시 연결하세요.'))
   setLink('pair', { error: undefined })
@@ -1332,7 +770,7 @@ async function deviceState(d?: DeviceState): Promise<void> {
   if (seen !== n.id) await save('glass_seen_device', n.id)
   if (seen && seen !== n.id && n.id !== d.self) {
     toast(tr('새 기기가 연결됐어요: {0}', n.name), 8000)
-    $('homemsg').textContent = tr('새 기기가 연결됐어요: {0} ({1}) · 설정 > 연결된 기기', n.name, shortTime(n.first))
+    phoneNote(tr('새 기기가 연결됐어요: {0} ({1}) · 설정 > 연결된 기기', n.name, shortTime(n.first)))
   }
 }
 
@@ -1400,6 +838,8 @@ function onEvent(ev: BridgeEvent): void {
       break
     case 'done':
       void refreshMemory()
+      following = null
+      void loadChat()
       ui.active = false
       ui.approval = undefined
       ui.armed = false
@@ -1432,8 +872,14 @@ function follow(turnId: string, prompt?: string): void {
   if (prompt !== undefined) ui.prompt = prompt
   turnPrompt = prompt ?? ui.prompt
   const signal = follower.signal
+  const log = chatLog()
+  log.begin(turnId, prompt)
   diag('follow', { turn: turnId })
-  void client.follow(turnId, onEvent, signal, (what, detail) => {
+  void client.follow(turnId, (ev) => {
+    if (signal.aborted) return
+    log.event(ev)
+    onEvent(ev)
+  }, signal, (what, detail) => {
     diag(what, { turn: turnId, detail })
     if (what !== 'sse-event') diagFlush()
   }).then(() => {
@@ -1445,6 +891,7 @@ function follow(turnId: string, prompt?: string): void {
     ui.approval = undefined
     draw()
     void refreshSessions()
+    void loadChat()
   })
 }
 
@@ -1833,108 +1280,120 @@ function pcOf(ref: string): string | undefined {
 }
 
 async function sendText(text: string, about?: Session, intent: Intent = 'glass'): Promise<void> {
-  const worker = about && !about.main && !about.test ? about : undefined
-  if (isGroup(ui) && intent !== 'direct') {
-    // 0.7.4: to the bot behind the group (a question in its own chat elsewhere); its reply is not shown here.
-    try {
-      const r = await client.turn(text)
-      // The answer comes in that bot's own conversation, on its PC: open it there.
-      const at = r.open && r.turnId ? pcOf(r.open) : undefined
-      if (at) return switchBot(r.open!, { follow: { turnId: r.turnId, prompt: text } }, at)
-      toast(tr('{0} 에게 보냈어요. 답은 그 봇 쪽에서 와요', botName(ui)), 5000)
-    } catch (err) {
-      toast(errText(err), 6000)
-    }
-    return toBot()
-  }
   try {
-    if (worker?.item) {
-      // The owner's answer to an Orca Item: after its last question it goes to the bot that owns it.
-      const a = itemAnswer(ui, worker, text)
-      if ('picks' in a) {
-        ui.picks = a.picks
-        toast(tr('답 {0}/{1}. 다음 질문이에요', a.picks.list.length, worker.item.decisions.length))
-        return open(ui.sessions.find((s) => s.id === worker.id) ?? worker)
-      }
-      const r = await client.direct(worker.id, a.text)
-      diag('item-answer', { steered: r.steered })
-      ui.picks = undefined
-      ui.sessions = ui.sessions.filter((s) => s.id !== worker.id)
-      if (r.turnId && !r.steered) follow(r.turnId, `[#${worker.item.number} ${worker.name}] ${a.text}`)
-      toast(tr('{0} 에게 답을 보냈어요', botName(ui)), 4000)
-      void refreshSessions()
+    await deliver(text, about, intent)
+  } catch (err) {
+    if (isGroup(ui) && intent !== 'direct') {
+      toast(errText(err), 6000)
       return toBot()
     }
-    if (intent === 'direct' && worker) {
-      const r = await client.direct(worker.id, text)
-      diag('direct', { id: worker.id.slice(0, 24), via: r.via })
-      if (r.via === 'glass') {
-        // The worker had no live input left (terminal released): Glass carries it.
-        if (r.turnId && !r.steered) follow(r.turnId, `[${worker.name}] ${text}`)
-        toast(tr('세션이 닫혀 있어 {0} 를 거쳐 보냈어요', botName(ui)), 4000)
-        void refreshSessions()
-        return toBot()
-      }
-      toast(tr('{0} 에 바로 보냈어요', worker.name))
+    toast(errText(err), about?.item ? 6000 : undefined)
+    if (about?.item) {
+      // Not sent: the item stays open (or the next refresh says it is gone); back from the voice screen.
+      ui.session = about
+      ui.screen = 'session'
+      ui.focus = 0
+      ui.armed = false
+      draw()
+      void refreshSessions()
+    }
+  }
+}
+
+/** The glasses are in the middle of something: words sent from the phone do not take its screen away. */
+const BUSY = new Set<ScreenId>(['speak', 'heard', 'wake', 'wakerec', 'stop', 'botoff', 'botdel', 'model', 'where'])
+
+/** Sends it; throws when that failed. `stay`: the glasses keep their screen. */
+async function deliver(text: string, about?: Session, intent: Intent = 'glass', from: { phone?: boolean; stay?: boolean } = {}): Promise<void> {
+  const worker = about && !about.main && !about.test ? about : undefined
+  const home = () => (from.stay ? draw() : toBot())
+  if (isGroup(ui) && intent !== 'direct') {
+    // 0.7.4: to the bot behind the group (a question in its own chat elsewhere); its reply is not shown here.
+    const r = await client.turn(text)
+    // The answer comes in that bot's own conversation, on its PC: open it there.
+    const at = r.open && r.turnId ? pcOf(r.open) : undefined
+    if (at) return switchBot(r.open!, { follow: { turnId: r.turnId, prompt: text } }, at)
+    toast(tr('{0} 에게 보냈어요. 답은 그 봇 쪽에서 와요', botName(ui)), 5000)
+    return home()
+  }
+  if (worker?.item) {
+    // The owner's answer to an Orca Item: after its last question it goes to the bot that owns it.
+    const a = itemAnswer(ui, worker, text)
+    if ('picks' in a) {
+      ui.picks = a.picks
+      toast(tr('답 {0}/{1}. 다음 질문이에요', a.picks.list.length, worker.item.decisions.length))
+      return from.stay ? draw() : open(ui.sessions.find((s) => s.id === worker.id) ?? worker)
+    }
+    const r = await client.direct(worker.id, a.text)
+    diag('item-answer', { steered: r.steered })
+    ui.picks = undefined
+    ui.sessions = ui.sessions.filter((s) => s.id !== worker.id)
+    if (r.turnId && !r.steered) follow(r.turnId, `[#${worker.item.number} ${worker.name}] ${a.text}`)
+    toast(tr('{0} 에게 답을 보냈어요', botName(ui)), 4000)
+    void refreshSessions()
+    return home()
+  }
+  if (intent === 'direct' && worker) {
+    const r = await client.direct(worker.id, text)
+    diag('direct', { id: worker.id.slice(0, 24), via: r.via })
+    if (r.via === 'glass') {
+      // The worker had no live input left (terminal released): Glass carries it.
+      if (r.turnId && !r.steered) follow(r.turnId, `[${worker.name}] ${text}`)
+      toast(tr('세션이 닫혀 있어 {0} 를 거쳐 보냈어요', botName(ui)), 4000)
+      void refreshSessions()
+      return home()
+    }
+    toast(tr('{0} 에 바로 보냈어요', worker.name))
+    if (!from.stay) {
       ui.session = ui.sessions.find((s) => s.id === worker.id) ?? worker
       ui.screen = 'session'
       ui.focus = 0
       ui.armed = false
-      draw()
-      setTimeout(() => void refreshSessions(), 1200)
-      return
     }
-    if (intent === 'notify') {
-      await editorDo('notify', { text })
-      if (ui.editor) ui.editor.note = tr('알림을 띄웠어요: {0}', text)
-      ui.screen = 'editor'
-      ui.focus = 0
-      return draw()
-    }
-    const where = ui.where
-    if (intent === 'new' && where?.agent && where.cwd) {
-      // An agent session in the chosen folder, on this bot's list (bridge POST /sessions/start).
-      ui.where = undefined
-      const r = await client.startSession(where.agent, where.cwd, text)
-      toast(tr('{0} 에서 새 세션을 시작했어요', folderName(where.cwd)))
-      await refreshSessions()
-      return toList(r.id)
-    }
-    if (intent === 'new' || (intent === 'tell' && worker)) {
-      // Orchestration through Glass: it starts the worker / answers about it. Follow Glass's reply.
-      const r = intent === 'new' ? await client.newSession(text) : await client.tell(worker!.id, text, true)
-      const shown = intent === 'new' ? tr('새 세션으로 시작: {0}', text) : `[${worker!.name}] ${text}`
-      if (!r.steered) follow(r.turnId, shown)
-      else ui.prompt = shown
-      toast(intent === 'new' ? tr('새 세션을 {0} 에게 맡겼어요', botName(ui)) : tr('{0} 에게 물었어요', botName(ui)))
-      void refreshSessions()
-    } else if (ui.approval && !worker) {
-      const r = await client.answerText(ui.approval.id, text)
-      ui.prompt = text
-      if (r.turnId && r.turnId !== following) follow(r.turnId, text)
-    } else {
-      const body = worker ? `[${worker.name}] ${text}` : text
-      const r = await client.steer(body)
-      if (!r.steered) follow(r.turnId, body)
-      else ui.prompt = body
-    }
-    ui.session = mainSession()
-    ui.screen = 'convo'
-    ui.focus = 0
-    ui.armed = false
     draw()
-  } catch (err) {
-    toast(errText(err), worker?.item ? 6000 : undefined)
-    if (worker?.item) {
-      // Not sent: the item stays open (or the next refresh says it is gone); back from the voice screen.
-      ui.session = worker
-      ui.screen = 'session'
-      ui.focus = 0
-      ui.armed = false
-      draw()
-      void refreshSessions()
-    }
+    setTimeout(() => void refreshSessions(), 1200)
+    return
   }
+  if (intent === 'notify') {
+    await editorDo('notify', { text })
+    if (ui.editor) ui.editor.note = tr('알림을 띄웠어요: {0}', text)
+    ui.screen = 'editor'
+    ui.focus = 0
+    return draw()
+  }
+  const where = from.phone ? undefined : ui.where
+  if (intent === 'new' && where?.agent && where.cwd) {
+    // An agent session in the chosen folder, on this bot's list (bridge POST /sessions/start).
+    ui.where = undefined
+    const r = await client.startSession(where.agent, where.cwd, text)
+    toast(tr('{0} 에서 새 세션을 시작했어요', folderName(where.cwd)))
+    await refreshSessions()
+    return toList(r.id)
+  }
+  if (intent === 'new' || (intent === 'tell' && worker)) {
+    // Orchestration through Glass: it starts the worker / answers about it. Follow Glass's reply.
+    const r = intent === 'new' ? await client.newSession(text) : await client.tell(worker!.id, text, true)
+    const shown = intent === 'new' ? tr('새 세션으로 시작: {0}', text) : `[${worker!.name}] ${text}`
+    if (!r.steered) follow(r.turnId, shown)
+    else ui.prompt = shown
+    toast(intent === 'new' ? tr('새 세션을 {0} 에게 맡겼어요', botName(ui)) : tr('{0} 에게 물었어요', botName(ui)))
+    void refreshSessions()
+  } else if (ui.approval && !worker) {
+    const r = await client.answerText(ui.approval.id, text)
+    ui.prompt = text
+    if (r.turnId && r.turnId !== following) follow(r.turnId, text)
+  } else {
+    const body = worker ? `[${worker.name}] ${text}` : text
+    const r = await client.steer(body)
+    if (!r.steered) follow(r.turnId, body)
+    else ui.prompt = body
+  }
+  if (from.stay) return draw()
+  ui.session = mainSession()
+  ui.screen = 'convo'
+  ui.focus = 0
+  ui.armed = false
+  draw()
 }
 
 // ── Voice ────────────────────────────────────────────────────────────────────────────────────
@@ -2005,6 +1464,11 @@ async function flushVoice(): Promise<void> {
  */
 async function startSpeak(want?: Intent): Promise<void> {
   const again = ui.screen === 'speak' || ui.screen === 'heard'
+  // Talking instead of recording: the recording lets go of the microphone first.
+  if (wake?.view.rec) {
+    if (ui.screen === 'wakerec') wakeEnded()
+    await wake.cancel()
+  }
   const back: ScreenId = again ? (voice?.back ?? 'result') : ui.screen
   // On the bot list, speaking is for "+ 새 봇": the name first, then (botpurpose) what it is for.
   if (want === 'botname' || want === 'botpurpose' || (!want && !again && back === 'bots') || (again && (voice?.intent === 'botname' || voice?.intent === 'botpurpose'))) {
@@ -2076,6 +1540,7 @@ function onAudio(pcm: Uint8Array): void {
   const v = voice
   if (!v || v.closed || ui.screen !== 'speak') {
     if (PUBLIC && !v) wakeAudio(pcm)
+    if (ui.screen === 'wakerec') showLevel(level(pcm))
     return
   }
   v.chunks.push(pcm)
@@ -2091,6 +1556,10 @@ function onAudio(pcm: Uint8Array): void {
     if ((v.spoke ?? 0) > 3 && v.quietSince && now - v.quietSince > 1500) void finishSpeak()
     else if (now - v.startedAt > 20_000) void finishSpeak()
   }
+  showLevel(lv)
+}
+
+function showLevel(lv: number): void {
   ui.levels.push(lv)
   if (ui.levels.length > 32) ui.levels.splice(0, ui.levels.length - 32)
   if (Date.now() - lastLevelDraw > 150) {
@@ -2139,7 +1608,7 @@ async function cancelSpeak(): Promise<void> {
     ui.screen = back
     return draw()
   }
-  if (['full', 'botset', 'status', 'asks', 'editor'].includes(back)) {
+  if (['full', 'botset', 'wake', 'status', 'asks', 'editor'].includes(back)) {
     ui.screen = back
     return draw()
   }
@@ -2162,6 +1631,64 @@ function runDemoVoice(v: Voice): void {
     if (t % 4 === 0) ui.heard = words.slice(0, Math.min(words.length, t / 4)).join(' ')
     draw()
   }, 150)
+}
+
+// ── The wake word's settings on the glasses (wake-control.ts holds the state) ─────────────────
+/** A recording was started on the glasses: it ends with its screen. */
+let wakeHere = false
+
+/** Records with the recording screen; `start` begins it. */
+function wakeRecord(start: () => unknown): void {
+  ui.screen = 'wakerec'
+  ui.focus = 0
+  ui.armed = false
+  ui.levels = []
+  start()
+  wakeHere = true
+  draw()
+}
+
+/** The recording ended (done or cancelled): its settings again. */
+function wakeEnded(): void {
+  wakeHere = false
+  ui.screen = 'wake'
+  ui.focus = 0
+  ui.armed = false
+}
+
+async function wakeAct(action: string): Promise<void> {
+  if (!wake) return
+  switch (action) {
+    case 'wake':
+      ui.screen = 'wake'
+      ui.focus = 0
+      ui.armed = false
+      return draw()
+    case 'wake:on':
+      if (wake.view.takes < 3) return wakeRecord(() => wake!.setOn(true))
+      await wake.setOn(true)
+      return toast(tr('웨이크 워드를 켰어요'))
+    case 'wake:off':
+      await wake.setOn(false)
+      return toast(tr('웨이크 워드를 껐어요'))
+    case 'wake:rec':
+      return wakeRecord(() => void wake!.record())
+    case 'wake:again':
+      return wakeRecord(() => void wake!.again())
+    case 'wake:clear':
+      if (!ui.armed) {
+        ui.armed = true
+        return draw()
+      }
+      ui.armed = false
+      await wake.clear()
+      ui.focus = 0
+      return toast(tr('녹음을 지웠어요'))
+    case 'wake:cancel':
+      wakeEnded()
+      await wake.cancel()
+      return draw()
+  }
 }
 
 // ── Gestures ─────────────────────────────────────────────────────────────────────────────────
@@ -2242,6 +1769,7 @@ async function act(action: string): Promise<void> {
     ui.focus = Math.max(0, ui.pick === 'effort' ? (st?.efforts.indexOf(st.effort ?? '') ?? 0) : (st?.models.findIndex((m) => m.id === st.model) ?? 0))
     return draw()
   }
+  if (action === 'wake' || action.startsWith('wake:')) return wakeAct(action)
   switch (action) {
     case 'speak':
     case 'again':
@@ -2396,7 +1924,7 @@ async function act(action: string): Promise<void> {
       return connect()
     case 'repair':
       if (PUBLIC) showSetup(true)
-      else $<HTMLDetailsElement>('settings').open = true
+      else phoneSettings()
       return setLink('pair')
     case 'stop':
       return finishSpeak()
@@ -2438,6 +1966,8 @@ function goBack(): Promise<void> | void {
     case 'stop': return act('resume')
     case 'botoff': return act('offcancel')
     case 'botdel': return cancelDelete()
+    case 'wake': return act('botset')
+    case 'wakerec': return act('wake:cancel')
     case 'model': return b.patch?.pick ? act('pick:model') : modelBack()
     case 'editor': return b.to === 'editor' ? act('ed:menu') : toBots('+editors')
     case 'devices': return toBots('+devices')
@@ -2460,6 +1990,7 @@ async function onGesture(g: Gesture): Promise<void> {
   diag('gesture', { g, screen: ui.screen, focus: ui.screen === 'list' ? ui.listFocus : ui.focus })
   console.log('[g2] gesture', g, ui.screen)
   if (g === 'long_release') return
+  void wake?.away(false) // somebody is here, whatever the exit events said
   if (g === 'double') return goBack()
   if (ui.screen === 'history') {
     // Saved history (Continuity): works the same with the PC off.
@@ -2592,6 +2123,8 @@ async function onGesture(g: Gesture): Promise<void> {
     case 'asks':
     case 'botset':
     case 'botoff':
+    case 'wake':
+    case 'wakerec':
     case 'stop':
     case 'session':
     case 'speak':
@@ -2618,7 +2151,7 @@ function toOrigin(): void {
 
 /** Root-page double tap: the system exit confirmation (mode 1), as Even Hub review requires. */
 async function exitApp(): Promise<void> {
-  // Nothing is stopped here: the owner may answer "no" and stay.
+  // Nothing is stopped here: the owner may answer "no" and stay. (Leaving for real: main()'s exit event.)
   await sdk.shutDownPageContainer(1)
 }
 
@@ -2627,6 +2160,7 @@ async function exitApp(): Promise<void> {
 // "retry" with a countdown (RETRY_S), then "offline". The screen the owner was on is kept.
 const RETRY_S = [2, 4, 8, 15, 30]
 let countdown: ReturnType<typeof setInterval> | undefined
+let everConnected = false
 
 function setLink(link: Link, extra: Partial<Ui> = {}): void {
   ui.connected = false
@@ -2647,7 +2181,7 @@ function scheduleRetry(): void {
   clearInterval(countdown)
   const n = (ui.attempt ?? 0) + 1
   if (n > RETRY_S.length) {
-    $<HTMLDetailsElement>('settings').open = true
+    phoneSettings()
     return setLink('offline')
   }
   let left = RETRY_S[n - 1]
@@ -2664,7 +2198,7 @@ async function connect(): Promise<void> {
   ui.host = client.settings.url
   if (!client.settings.token && !(await tryOtherLink())) {
     if (PUBLIC) showSetup(true)
-    else $<HTMLDetailsElement>('settings').open = true
+    else phoneSettings()
     ui.error = undefined
     return setLink('pair')
   }
@@ -2685,6 +2219,8 @@ async function connect(): Promise<void> {
     }
     await client.health()
     ui.connected = true
+    everConnected = true
+    if (PUBLIC) showSetup(false)
     ui.link = undefined
     ui.attempt = 0
     ui.error = undefined
@@ -2717,10 +2253,11 @@ async function connect(): Promise<void> {
     await syncMain()
     await refreshSessions()
     void loadSettings()
+    void loadChat()
     void refreshMemory(true)
     void refreshPcs(true)
     if (ui.screen === 'bots' || ui.screen === 'pcs') draw()
-    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff', 'botset'].includes(ui.screen)) ui.screen = 'result'
+    else if (isGroup(ui) && !['session', 'full', 'list', 'status', 'asks', 'botoff', 'botset', 'wake', 'wakerec'].includes(ui.screen)) ui.screen = 'result'
     else if (!ui.session || (ui.session.main && ['convo', 'result'].includes(ui.screen))) {
       ui.session = mainSession()
       ui.screen = ui.approval || ui.active ? 'convo' : 'result'
@@ -2736,8 +2273,11 @@ async function connect(): Promise<void> {
       return
     }
     if (retrying) return scheduleRetry()
-    if (PUBLIC) showSetup(true)
-    else $<HTMLDetailsElement>('settings').open = true
+    if (PUBLIC) {
+      // A conversation is on the phone already: it stays, with how to connect again above it.
+      if (!everConnected) showSetup(true)
+    }
+    else phoneSettings()
     setLink('offline')
   }
   draw()
@@ -2783,8 +2323,7 @@ function wirePhoneUi(settings: Settings): void {
       $('pair-msg').textContent = tr('연결 코드 실패: {0}', err instanceof Error ? err.message : err)
     }
   }
-  // 0.7.1: the paired devices, and a code for a new one (only a connected device can make it).
-  $('devload').onclick = () => void phoneDevices()
+  // 0.7.1: a code for a new device (only a connected device can make it).
   $('newcode').onclick = async () => {
     try {
       const { code, expiresIn } = await client.pairCode()
@@ -2793,122 +2332,36 @@ function wirePhoneUi(settings: Settings): void {
       $('codemsg').textContent = tr('코드 만들기 실패: {0}', errText(err))
     }
   }
-  // Bot list: "+ 새 봇" (name + what it is for), made on the second tap.
-  $('botmake').onclick = () => {
-    const name = $<HTMLInputElement>('botname').value.trim()
-    const purpose = $<HTMLTextAreaElement>('botpurpose').value.trim()
-    if (!name || !purpose) {
-      $('homemsg').textContent = tr('봇 이름과 할 일을 모두 쓰세요')
-      return
-    }
-    if (!phoneNewArmed) {
-      phoneNewArmed = true
-      phoneKey = ''
-      return phoneHome()
-    }
-    phoneNewArmed = false
-    $<HTMLButtonElement>('botmake').disabled = true
-    $('homemsg').textContent = tr('{0} 봇을 만드는 중…', name)
-    void createBot(name, purpose).finally(() => {
-      $<HTMLButtonElement>('botmake').disabled = false
-      $<HTMLInputElement>('botname').value = ''
-      $<HTMLTextAreaElement>('botpurpose').value = ''
-    })
-  }
-  // Level 1: to the open bot.
-  $('send').onclick = () => {
-    const box = $<HTMLTextAreaElement>('prompt')
-    const text = box.value.trim()
-    if (!text) return
-    void sendText(text).then(() => (box.value = ''))
-  }
-  // Level 2: a new session through Glass, then show Glass's reply (Level 1).
-  $('newsess').onclick = () => {
-    const box = $<HTMLTextAreaElement>('newtext')
-    const text = box.value.trim()
-    if (!text) {
-      $('homemsg').textContent = tr('새 세션에서 할 일을 쓰고 누르세요')
-      return box.focus()
-    }
-    void sendText(text, undefined, 'new').then(() => {
-      box.value = ''
-      phoneGo('bot')
-      $('homemsg').textContent = tr('새 세션을 {0} 에게 맡겼어요', botName(ui))
-    })
-  }
-  // Level 3: straight to the worker, or ask Glass about it; close with a second tap.
-  const sessionText = (): [Session, string] | null => {
-    const s = ui.sessions.find((x) => x.id === phoneSession)
-    const box = $<HTMLTextAreaElement>('sprompt')
-    const text = box.value.trim()
-    if (!s) return null
-    if (!text) {
-      $('homemsg').textContent = tr('먼저 위 칸에 쓰세요')
-      box.focus()
-      return null
-    }
-    return [s, text]
-  }
-  $('sdirect').onclick = () => {
-    const got = sessionText()
-    if (!got) return
-    if (got[0].item) return void phoneAnswer(got[0], got[1])
-    void sendText(got[1], got[0], 'direct').then(() => {
-      $<HTMLTextAreaElement>('sprompt').value = ''
-      $('homemsg').textContent = tr('{0} 에 보냈어요', got[0].name)
-    })
-  }
-  $('sask').onclick = () => {
-    const got = sessionText()
-    if (!got) return
-    void sendText(got[1], got[0], 'tell').then(() => {
-      $<HTMLTextAreaElement>('sprompt').value = ''
-      phoneGo('bot')
-      $('homemsg').textContent = tr('{0} 에게 물었어요', botName(ui))
-    })
-  }
-  $('sset').onclick = () => {
-    const s = ui.sessions.find((x) => x.id === phoneSession)
-    if (!s) return
-    phoneSessSetup = phoneSessSetup === s.id ? null : s.id
-    phoneSessSettings = null
-    phoneKillArmed = null
-    phoneKey = ''
-    phoneHome()
-  }
-  $('ssettings').onclick = async () => {
-    const s = ui.sessions.find((x) => x.id === phoneSession)
-    if (!s) return
-    phoneSessSettings = phoneSessSettings === s.id ? null : s.id
-    phoneKey = ''
-    phoneHome()
-    if (phoneSessSettings) {
-      const st = await client.sessionSettings(s.id).catch((err) => (($('homemsg').textContent = tr('모델 정보를 못 읽었어요: {0}', errText(err))), null))
-      if (st) ui.sessionSettings = { ...st, id: s.id }
-      phoneKey = ''
-      phoneHome()
-    }
-  }
-  $('skill').onclick = async () => {
-    const s = ui.sessions.find((x) => x.id === phoneSession)
-    if (!s) return
-    if (phoneKillArmed !== s.id) {
-      phoneKillArmed = s.id
-      phoneKey = ''
-      return phoneHome()
-    }
-    phoneKillArmed = null
-    try {
-      const r = await client.closeSession(s.id)
-      $('homemsg').textContent = `${s.name}: ${r.action === 'stopped' ? tr('껐어요') : tr('닫았어요')}${r.warning ? tr(' (Orca 정리 실패: {0})', r.warning) : ''}`
-      await refreshSessions()
-      if (r.action !== 'stopped') phoneGo('sessions')
-    } catch (err) {
-      $('homemsg').textContent = tr('닫기 실패: {0}', errText(err))
-    }
-    phoneKey = ''
-    phoneHome()
-  }
+}
+
+/** A PC that can be taken off the list: registered on this phone directly, or off and known to the first PC. */
+const extraLink = (p: MergedPc) => (p.kind === 'direct' ? links.slice(1).find((l) => l.id === p.link) : undefined)
+
+function wirePhone(): void {
+  setupPhone({
+    ui, load, save, draw, isPublic: PUBLIC, version: VERSION,
+    client: () => client,
+    chatKey: () => `${active}|${ui.bot.id}`,
+    singleBot: () => singleBot,
+    following: () => following,
+    send: (text, about, intent) => deliver(text, about, intent, { phone: true, stay: BUSY.has(ui.screen) }),
+    answer, botOff, deleteBot, createBot, revokeDevice, refreshSessions, refreshBots, openPc,
+    openBot: (id) => switchBot(id),
+    stop: () => client.stop(),
+    canRemovePc: (p) => (extraLink(p) ? tr('이 폰에서 PC 빼기') : p.state === 'off' && !ownPc(p) && p.up ? tr('목록에서 지우기') : undefined),
+    async removePc(p) {
+      const extra = extraLink(p)
+      if (extra) await removeLink(extra)
+      else await linkClient(p.link).forgetPc(p.id)
+      await refreshPcs(true)
+    },
+    refreshPcs: () => refreshPcs(true),
+    retry: () => {
+      ui.link = undefined
+      void connect()
+    },
+    repair: () => (PUBLIC ? showSetup(true) : phoneSettings()),
+  })
 }
 
 /**
@@ -2953,8 +2406,10 @@ async function main(): Promise<void> {
   ui.memory = await loadMemory(load).catch(() => undefined)
   client.onUnauthorized = () => void unauthorized()
   wirePhoneUi(settings)
+  wirePhone()
   if (PUBLIC) {
     translateDom()
+    phonePaint()
     wireAddPc(addLink)
     await wireNotify()
     setupPublic({
@@ -2973,7 +2428,17 @@ async function main(): Promise<void> {
       token: () => client.settings.token,
       microphone: (on) => glasses.microphone(on),
       onAudio: (fn) => glasses.onAudio(fn),
-      idle: () => ui.connected && !voice && !['speak', 'heard'].includes(ui.screen) && !ui.approval,
+      idle: () => ui.connected && !voice && !['speak', 'heard', 'wakerec'].includes(ui.screen) && !ui.approval,
+      speaking: () => !!voice && !voice.closed,
+      changed: () => {
+        // A glasses recording leaves `wakerec` when the final take is saved. Keep the
+        // screen at the shared settings page; otherwise the finished screen would only
+        // offer "그만하기" and trap the user there.
+        if (wakeHere && !wake?.view.rec) wakeEnded()
+        wakeUi()
+        draw()
+      },
+      setup: phoneSetup,
       wake: () => {
         diag('wake', {})
         void startSpeak().then(() => voice && (voice.wake = true))
@@ -2982,6 +2447,17 @@ async function main(): Promise<void> {
   }
   glasses.onGesture((g) => void onGesture(g))
   glasses.onAudio(onAudio)
+  // The app is left (the glasses' exit dialog, another app): nothing records or listens for the phrase.
+  glasses.onLeave((gone) => {
+    diag('leave', { gone })
+    void wake?.away(gone)
+  })
+  window.addEventListener('pagehide', () => void wake?.away(true))
+  window.addEventListener('pageshow', () => void wake?.away(false))
+  // A recording started on the phone ends when its page goes; one started on the glasses goes on (phone in the pocket).
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !wakeHere) void wake?.cancel()
+  })
   // Hook for scripted demos and debugging from the WebView inspector.
   Object.assign(window, { g2: { ui, sendText, open, draw } })
   // Design mockups (simulator only): `?fixture=extra-8-result` draws a fixed state, no bridge.
@@ -2990,29 +2466,13 @@ async function main(): Promise<void> {
     const { extraScreens } = await import('./fixtures')
     const promo = fixture.startsWith('promo-') ? (await import('./promo-fixtures.ts')).promoScreens()[fixture] : undefined
     Object.assign(ui, extraScreens[fixture] ?? promo ?? {})
-    // `&phone=sessions|session:<id>`: the phone page at that level (screenshots).
+    // `&phone=chat|sessions|session:<id>|…`: that part of the phone page (screenshots; phone.ts phoneShow).
     const phone = params.get('phone')
-    if (phone) {
-      const [lv, ...rest] = phone.split(':')
-      const id = rest.join(':') || undefined
-      phoneLevel = lv === 'session' ? 'session' : lv === 'sessions' ? 'sessions' : lv === 'bots' ? 'bots' : 'bot'
-      phoneSession = id ?? null
-      phoneSettingsOpen = params.has('phone_settings')
-      const del = params.get('phone_botdel')
-      if (del) {
-        phoneDel = { id: del, name: ui.bots.find((b) => b.id === del)?.name ?? del }
-        phoneDelArmed = params.has('phone_armed')
-      }
-      if (params.has('phone_devices')) {
-        $<HTMLDetailsElement>('settings').open = true
-        phoneDevList = ui.devices ?? []
-        void phoneDevices(false).then(() => setTimeout(() => $('devlist').scrollIntoView(), 300))
-      }
-    }
-    return draw()
+    draw()
+    if (params.has('phone_devices')) void phoneDevices(false, ui.devices ?? [])
+    if (phone) phoneShow(phone)
+    return
   }
-  $('version').textContent = VERSION
-  $('mirror-status').textContent = `${APP_NAME} ${VERSION}`
   ui.toast = `${APP_NAME} ${VERSION}`
   draw()
   diagFlush = startDiag(
@@ -3041,6 +2501,7 @@ async function main(): Promise<void> {
       void refreshBots()
       void refreshPcs()
       refreshModel()
+      phoneTick()
     }
   }, 5000)
 }

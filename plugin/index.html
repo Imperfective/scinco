@@ -2,223 +2,313 @@
 <html lang="ko">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Orca Glass</title>
     <style>
-      body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 14px; background: #111; color: #eee; }
-      h1 { font-size: 17px; margin: 0 0 10px; }
+      :root {
+        color-scheme: dark;
+        --bg: #0e110f; --panel: #171c19; --line: #2a332d; --text: #eaf1ec; --soft: #a3b3a8;
+        --green: #2f8f5b; --mine: #1f5c40; --lit: #6fe3a0; --warn: #e5b765; --bad: #ff9c90; --kill: #7a3030;
+      }
+      * { box-sizing: border-box; }
       [hidden] { display: none !important; }
-      label { display: block; margin: 10px 0 4px; color: #aaa; font-size: 13px; }
-      /* Inputs must stay selectable/pastable inside the iOS WebView. */
-      input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
-      .row { display: flex; gap: 6px; align-items: center; }
-      .row input { flex: 1; }
-      .row button { margin-top: 0; white-space: nowrap; }
-      #pair-msg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
-      input, textarea { width: 100%; box-sizing: border-box; background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 8px; font: inherit; }
-      button { margin-top: 8px; padding: 9px 14px; border: 0; border-radius: 6px; background: #3a7; color: #fff; font: inherit; }
-      .mirror { margin-top: 14px; background: #000; color: #4f4; font: 13px/1.35 ui-monospace, monospace; padding: 8px; border-radius: 6px; white-space: pre-wrap; min-height: 140px; }
-      .mirror b { display: block; color: #8f8; border-bottom: 1px solid #2a2; margin-bottom: 4px; }
-      details { margin-top: 14px; }
-      #ask { margin: 12px 0; border: 1px solid #3a5a3a; border-radius: 10px; padding: 10px; background: #132013; }
-      #ask .q { font-weight: 600; margin-bottom: 6px; }
-      #ask code { display: block; color: #ffd27f; font-size: 13px; margin-bottom: 6px; }
-      #sopts .q { font-weight: 600; margin: 10px 0 0; white-space: pre-wrap; }
-      #ask .opt, #sopts .opt { display: block; width: 100%; text-align: left; margin-top: 6px; background: #2b4a2b; }
-      #ask .opt.rec, #sopts .opt.rec { background: #3a7; }
-      #ask .opt.other, #sopts .opt.other { background: #333; }
-      .card { display: block; width: 100%; text-align: left; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #151a15; color: #eee; }
-      .card .t { display: flex; gap: 6px; align-items: baseline; }
-      .card .t b { flex: 1; font-weight: 600; }
-      .card .t small { color: #8a9; }
-      .card .s { color: #bcc; font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #nav { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
-      #nav .crumb { margin: 0; padding: 5px 10px; background: #2b4a2b; font-size: 13px; }
-      #nav .crumb.here { background: #333; opacity: 1; }
-      #nav .crumb + .crumb::before { content: '› '; color: #8a9; }
-      #botreply { background: #0b0f0b; border: 1px solid #243024; border-radius: 10px; padding: 10px; max-height: 45vh; overflow-y: auto; white-space: pre-wrap; }
-      #botreply .me { color: #9fd0ff; margin-bottom: 6px; }
-      #botreply .me::before { content: '나 › '; color: #567; }
-      #botacts .status, #botacts .confirm { margin-top: 10px; background: #0b0f0b; border: 1px solid #243024; border-radius: 10px; padding: 10px; white-space: pre-wrap; }
-      #botacts .confirm { border-color: #6a5a2b; }
-      #botacts .status b, #botacts .confirm b { display: block; margin-bottom: 6px; }
-      #botacts .confirm button { margin: 8px 8px 0 0; }
-      .acts button { margin: 8px 6px 0 0; }
-      button.alt { background: #333; }
-      button.kill { background: #6a2b2b; }
-      button.wide { display: block; width: 100%; margin-top: 10px; }
-      #stext { background: #0b0f0b; border: 1px solid #243024; border-radius: 10px; padding: 10px; max-height: 45vh; overflow-y: auto; white-space: pre-wrap; font-size: 14px; }
-      #stitle { font-weight: 600; margin-bottom: 6px; }
-      #ssettingsbox { margin-top: 8px; border: 1px solid #243024; border-radius: 10px; padding: 8px; }
-      #settingsbox { margin-top: 8px; border: 1px solid #243024; border-radius: 10px; padding: 8px; }
-      .pick span { color: #8a9; font-size: 13px; margin-right: 6px; }
-      .pick button { margin: 4px 4px 0 0; padding: 5px 10px; font-size: 13px; }
-      .pick button.on { background: #3a7; }
-      .empty { color: #8a9; font-size: 13px; margin-top: 8px; }
-      .card.here { border-color: #3a7; }
-      .card .p { color: #9ab; font-size: 13px; margin-top: 2px; }
-      button.small { padding: 4px 10px; font-size: 12px; margin: 4px 0 4px auto; display: block; }
-      #newbot { margin-top: 12px; border: 1px solid #243024; border-radius: 10px; padding: 8px 10px; }
-      #newbot input, #newbot textarea { margin-bottom: 6px; }
-      #botdel { margin: 10px 0; border: 2px solid #c05050; border-radius: 12px; padding: 12px; background: #1c1010; }
-      #botdel b { color: #ff9a90; display: block; margin-bottom: 6px; }
-      #botdel p { margin: 0 0 10px; }
-      #botdel small { color: #b88; display: block; margin-top: 8px; }
-      .wacts { display: flex; gap: 8px; }
-      .wacts button { flex: 1; margin-top: 0; }
-      .wacts button:focus { outline: 3px solid #7fe07f; outline-offset: 2px; }
-      .dev { display: flex; gap: 8px; align-items: center; border: 1px solid #2c3a2c; border-radius: 10px; padding: 8px 10px; margin-top: 6px; background: #151a15; }
-      .dev.self { border-color: #3a7; }
+      html { -webkit-text-size-adjust: 100%; }
+      body { margin: 0; font: 15px/1.5 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+      /* The page is as tall as what is left above the phone keyboard (phone.ts follows visualViewport). */
+      #app { position: fixed; left: 0; right: 0; top: var(--top, 0); height: var(--height, 100dvh); max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; overflow: hidden; }
+      button, input, textarea { font: inherit; color: inherit; }
+      button { border: 0; border-radius: 10px; background: var(--green); color: #fff; padding: 10px 14px; min-height: 42px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      button:disabled { opacity: .5; }
+      button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--lit); outline-offset: 2px; }
+      button.alt { background: #2a322d; }
+      button.kill { background: var(--kill); }
+      button.small { min-height: 36px; padding: 6px 12px; font-size: 13px; }
+      /* 16px: iOS zooms the page into anything smaller. Inputs must stay selectable inside its WebView. */
+      input, textarea { width: 100%; font-size: 16px; background: #101412; border: 1px solid #3a463e; border-radius: 10px; padding: 10px 12px; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+      input::placeholder, textarea::placeholder { color: #84948a; }
+      input[type='checkbox'] { width: 20px; height: 20px; flex: none; accent-color: var(--green); margin: 0; }
+      label { display: block; margin: 12px 0 4px; color: var(--soft); font-size: 13px; }
+      small { color: var(--soft); font-size: 12.5px; }
+      .row { display: flex; gap: 8px; align-items: center; }
+      .row input { flex: 1; min-width: 0; }
+      .row button { white-space: nowrap; }
+      .msg { color: var(--lit); font-size: 13px; margin-top: 6px; }
+      .msg:empty { display: none; }
+
+      header { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; }
+      header button { background: none; }
+      .icon { width: 42px; min-width: 42px; padding: 0; display: grid; place-items: center; }
+      .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      #where { flex: 1; min-width: 0; text-align: left; padding: 0 4px; line-height: 1.25; }
+      #title { display: block; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #views { display: flex; flex: none; background: #1d2420; border-radius: 10px; padding: 3px; }
+      #views button { min-height: 36px; padding: 0 11px; font-size: 14px; color: var(--soft); border-radius: 8px; }
+      #views button[aria-selected='true'] { background: var(--green); color: #fff; }
+      #link { flex: none; display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 12px; background: #33280f; border-bottom: 1px solid #5c4a20; font-size: 14px; }
+      #link span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+      #link.wait { background: #16211b; border-color: var(--line); }
+
+      .page { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+      #lv-chat { display: flex; flex-direction: column; padding: 0; overflow: hidden; position: relative; }
+      #strip { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 8px 10px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+      #strip::-webkit-scrollbar { display: none; }
+      #strip button { flex: none; max-width: 190px; min-height: 36px; padding: 0 12px; font-size: 13.5px; background: #1d2420; border-radius: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #strip button.here { background: #24503a; box-shadow: inset 0 0 0 1px var(--green); }
+      #strip button.answer { color: var(--warn); }
+      #log { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+      #items { display: flex; flex-direction: column; gap: 8px; min-height: 100%; justify-content: flex-end; }
+      .b { max-width: 88%; padding: 9px 12px; border-radius: 16px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+      .b p { margin: 0; white-space: pre-wrap; }
+      .b p + p, .b p + pre, .b pre + p, .b pre + pre { margin-top: 8px; }
+      .b .h { font-weight: 650; }
+      .b code { background: #0c0f0d; border-radius: 4px; padding: 1px 4px; font: 0.9em/1.4 ui-monospace, monospace; }
+      .b pre { margin: 0; background: #0c0f0d; border-radius: 8px; padding: 8px 10px; overflow-x: auto; font: 13px/1.45 ui-monospace, monospace; }
+      .b time, .b .facts { display: block; margin-top: 4px; font-size: 12px; color: var(--soft); }
+      .me { align-self: flex-end; background: var(--mine); border-bottom-right-radius: 5px; }
+      .me time { color: #b5d6c4; text-align: right; }
+      .me.sending { opacity: .65; }
+      .me.failed { background: #4a2525; }
+      .me .why { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 13px; color: #ffc4bc; }
+      .bot { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+      .bot.bad { border-color: #8a4038; }
+      .note { align-self: center; color: var(--soft); font-size: 13px; text-align: center; padding: 2px 10px; }
+      .error { align-self: flex-start; color: var(--bad); font-size: 13.5px; padding: 0 4px; overflow-wrap: anywhere; }
+      .work { align-self: flex-start; max-width: 100%; display: flex; gap: 8px; align-items: center; color: var(--soft); font-size: 13.5px; padding: 2px 4px; }
+      .work span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .work i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--lit); animation: pulse 1.2s ease-in-out infinite; }
+      @keyframes pulse { 50% { opacity: .25; } }
+      @media (prefers-reduced-motion: reduce) { .work i { animation: none; } }
+      .steps { align-self: flex-start; max-width: 100%; color: var(--soft); font-size: 13px; padding: 0 4px; }
+      .steps summary { padding: 4px 0; }
+      .steps ol { margin: 2px 0 4px; padding-left: 22px; overflow-wrap: anywhere; }
+      .ask { align-self: stretch; background: #1b1e14; border: 1px solid #6b5b2c; border-radius: 14px; padding: 12px; overflow-wrap: anywhere; }
+      .ask.past { background: none; border-color: var(--line); }
+      .ask .tag { display: block; color: var(--warn); font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
+      .ask.past .tag { color: var(--soft); }
+      .ask .q { font-weight: 600; white-space: pre-wrap; }
+      .ask .more { color: var(--soft); white-space: pre-wrap; margin-top: 4px; }
+      .ask code { display: block; color: #ffd27f; font: 13px/1.45 ui-monospace, monospace; margin-top: 4px; }
+      .ask .a { margin-top: 4px; color: var(--lit); }
+      .ask button { display: block; width: 100%; margin-top: 8px; text-align: left; background: #2c3a31; }
+      .ask button.rec { background: var(--green); }
+      .ask button.armed { background: #8a5a1c; }
+      .ask button small { display: block; color: #c4d2c9; }
+      .older { align-self: center; }
+      #jump { position: absolute; right: 12px; bottom: 12px; border-radius: 21px; box-shadow: 0 2px 10px #0008; background: #2c5a43; }
+      #logwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      #composer { flex: none; border-top: 1px solid var(--line); padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--bg); }
+      #modes { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+      #modes button { min-height: 34px; padding: 0 12px; font-size: 13.5px; background: #1d2420; color: var(--soft); border-radius: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      #modes button.on { background: #24503a; color: #fff; box-shadow: inset 0 0 0 1px var(--green); }
+      #box { display: flex; gap: 8px; align-items: flex-end; }
+      #prompt { resize: none; min-height: 44px; max-height: 132px; height: 44px; border-radius: 14px; line-height: 1.4; }
+      #send, #stop { flex: none; min-height: 44px; border-radius: 14px; }
+      #send { width: 48px; }
+      #stop { font-size: 13.5px; padding: 0 12px; }
+      #blocked { color: var(--soft); font-size: 13.5px; padding: 8px 4px; }
+      #homemsg { position: absolute; left: 12px; right: 12px; bottom: 84px; z-index: 5; background: #2b3a31; border: 1px solid #47604f; border-radius: 12px; padding: 10px 14px; font-size: 14px; box-shadow: 0 4px 16px #000a; pointer-events: none; overflow-wrap: anywhere; }
+      #homemsg:empty { display: none; }
+
+      .card { display: block; width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel); }
+      .cards > * + * { margin-top: 8px; }
+      .card.here { border-color: var(--green); }
+      .card .t { display: flex; gap: 8px; align-items: baseline; }
+      .card .t b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+      .card .p, .card .s { color: var(--soft); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .line { display: flex; gap: 6px; align-items: stretch; }
+      .line .card { flex: 1; min-width: 0; }
+      .line .icon { min-height: 0; height: auto; background: var(--panel); border: 1px solid var(--line); }
+      .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+      .empty { color: var(--soft); font-size: 14px; padding: 8px 2px; }
+      .wide { display: block; width: 100%; }
+      section.box, #newbot, #addpc { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-top: 12px; background: #121614; }
+      section.box:first-child { margin-top: 0; }
+      section.box > h2, #setup h2 { font-size: 15px; margin: 0 0 8px; }
+      #newbot > label:first-child, #addpc > label:first-child { margin-top: 0; color: var(--text); font-size: 14.5px; }
+      #newbot textarea { margin: 8px 0; }
+      #newbot button { width: 100%; }
+      .check { display: flex; gap: 10px; align-items: center; color: var(--text); font-size: 15px; min-height: 38px; margin: 0; }
+      section.box > small, section.box details { display: block; margin-top: 8px; }
+      summary { cursor: pointer; }
+      section.box ol { padding-left: 20px; color: var(--soft); font-size: 13.5px; }
+      .usage { color: var(--soft); font-size: 13.5px; white-space: pre-line; }
+      .pick { margin-top: 8px; }
+      .pick > span { display: block; color: var(--soft); font-size: 13px; margin-bottom: 4px; }
+      .pick > div { display: flex; flex-wrap: wrap; gap: 6px; }
+      .pick button { min-height: 38px; padding: 4px 12px; font-size: 14px; }
+      .confirm { margin-top: 10px; border: 1px solid #6b5b2c; border-radius: 12px; padding: 12px; background: #1b1e14; }
+      .confirm b { display: block; margin-bottom: 4px; }
+      .status { white-space: pre-wrap; }
+      .dev { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
       .dev .dt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-      .dev small { color: #8a9; font-size: 12px; }
-      .dev small.ua { color: #6c7a6c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .dev button.small { margin: 0; }
-      #setup { border: 1px solid #3a7; border-radius: 12px; padding: 12px; margin-bottom: 12px; background: #101a12; }
-      #setup h2 { font-size: 16px; margin: 0 0 8px; }
-      #setup code { display: block; background: #000; color: #ffd27f; padding: 6px; border-radius: 6px; font-size: 12px; margin: 4px 0 8px; word-break: break-all; -webkit-user-select: text; user-select: text; }
-      #setup small { color: #8a9; display: block; }
-      #setup-msg, #wake-msg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
-      #wakebox small { color: #8a9; display: block; font-size: 12px; margin-top: 6px; }
-      .usage { color: #8a9; font-size: 13px; white-space: pre-line; }
-      #notifybox { margin-top: 14px; border: 1px solid #243024; border-radius: 10px; padding: 8px 10px; }
-      #notifybox label { color: #eee; font-size: 15px; margin: 6px 0; }
-      #notifybox input { width: auto; }
-      #notifybox ol { margin: 6px 0; padding-left: 20px; color: #bcc; font-size: 13px; }
-      #notifybox small { color: #8a9; display: block; font-size: 12px; margin-top: 6px; }
-      #notify-msg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
-      #codemsg { color: #8f8; font-size: 13px; min-height: 1em; margin-top: 6px; }
+      .dev small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dev.self b { color: var(--lit); }
+      #botdel { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6; border: 2px solid #c05050; border-radius: 16px; padding: 14px; background: #221212; box-shadow: 0 -6px 30px #000c; }
+      #botdel b { color: var(--bad); display: block; margin-bottom: 6px; }
+      #botdel p { margin: 0 0 12px; }
+      #botdel small { display: block; margin-top: 8px; }
+      .wacts { display: flex; gap: 8px; }
+      .wacts button { flex: 1; }
+      #setup code { display: block; background: #000; color: #ffd27f; padding: 8px; border-radius: 8px; font: 12.5px/1.45 ui-monospace, monospace; margin: 4px 0 10px; word-break: break-all; -webkit-user-select: text; user-select: text; }
+      #setup > button { margin-top: 12px; }
+
+      #screen { display: block; width: 100%; aspect-ratio: 2 / 1; background: #000; border: 1px solid var(--line); border-radius: 14px; }
+      #screen rect { fill: none; stroke: #1fae5e; }
+      #screen text { font: 500 20px/1 'Noto Sans KR', 'Apple SD Gothic Neo', system-ui, sans-serif; text-anchor: middle; }
+      #screen g { fill: #3dff8b; }
+      #glassnote { margin: 10px 2px 0; color: var(--soft); font-size: 13.5px; }
+      #glassview dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 16px 2px 0; font-size: 14px; color: var(--soft); }
+      #glassview dt { color: var(--text); }
+      #glassview dd { margin: 0; }
     </style>
   </head>
   <body>
-    <h1>Orca Glass <small id="version" style="color:#8a9;font-weight:400"></small></h1>
-    <section id="setup" hidden>
-      <h2>PC에서 scinco 를 실행하고 6자리 코드를 입력하세요</h2>
-      <small>처음이면 PC 터미널에서 설치 (macOS, Linux):</small>
-      <code id="setup-install"></code>
-      <small>Windows(베타)는 PowerShell 이나 명령 프롬프트에서:</small>
-      <code id="setup-install-windows"></code>
-      <small>이미 설치했으면 새 코드:</small>
-      <code>scinco pair</code>
-      <label for="setup-addr">PC 주소</label>
-      <input id="setup-addr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PC 주소 (예: abcd-efgh-jkmn)" />
-      <label for="setup-code">6자리</label>
-      <div class="row">
-        <input id="setup-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
-        <button id="setup-go">연결</button>
-      </div>
-      <div id="setup-msg"></div>
-    </section>
-    <div id="nav"></div>
-    <section id="lv-pcs" hidden>
-      <div id="pclist"></div>
-      <div id="addpc" hidden>
-        <label for="pc-addr">+ PC 추가 (그 PC 에도 Scinco 를 설치한 경우)</label>
-        <input id="pc-addr" autocomplete="off" autocapitalize="off" placeholder="PC 주소 (PC 화면에 나온 그대로)" />
-        <div class="row">
-          <input id="pc-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
-          <button id="pc-go">추가</button>
+    <div id="app">
+      <header>
+        <button id="back" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+        <button id="where"><b id="title">Orca Glass</b><small id="sub"></small></button>
+        <div id="views" role="tablist">
+          <button id="v-chat" role="tab">채팅</button><button id="v-glasses" role="tab">안경</button>
         </div>
-        <div id="pc-msg"></div>
-        <small>그 PC 에서 scinco pair 를 실행하면 주소와 코드가 나와요.</small>
-      </div>
-    </section>
-    <section id="lv-bots" hidden>
-      <div id="botdel" hidden></div>
-      <div id="blist"></div>
-      <div id="newbot">
-        <label for="botname">+ 새 봇 (자기 폴더와 규칙으로 따로 도는 채팅)</label>
-        <input id="botname" maxlength="24" placeholder="이름 (예: 리서치)" />
-        <textarea id="botpurpose" rows="2" placeholder="할 일 (예: 논문을 찾아 3줄로 요약)"></textarea>
-        <button id="botmake" style="background:#2b4a6a">+ 새 봇 만들기</button>
-      </div>
-    </section>
-    <section id="lv-bot" hidden>
-      <div id="botreply"></div>
-      <div id="ask" hidden></div>
-      <div class="usage" id="botusage"></div>
-      <div class="acts" id="botacts"></div>
-      <div id="settingsbox" hidden></div>
-      <label for="prompt" id="promptlabel">Glass 에게 (안경은 길게 눌러 말하기)</label>
-      <textarea id="prompt" rows="3" placeholder="예: 로그인 버그 고쳐줘"></textarea>
-      <button id="send">보내기</button>
-    </section>
-    <section id="lv-sessions" hidden>
-      <label for="newtext" id="newlabel">새 세션 (Glass 가 워커를 시작)</label>
-      <textarea id="newtext" rows="2" placeholder="예: 결제 모듈에 환불 API 추가"></textarea>
-      <button id="newsess" style="background:#2b4a6a">+ 새 세션으로 시작</button>
-      <div id="slist"></div>
-    </section>
-    <section id="lv-session" hidden>
-      <div id="stitle"></div>
-      <div class="usage" id="susage"></div>
-      <div id="stext"></div>
-      <div id="sopts" hidden></div>
-      <textarea id="sprompt" rows="2" placeholder="이 세션에 보낼 말"></textarea>
-      <div class="acts">
-        <button id="sdirect">직접 지시</button>
-        <button id="sask" class="alt">Glass에게 묻기</button>
-        <button id="sset" class="alt">설정</button>
-      </div>
-      <div class="acts" id="ssetrow" hidden>
-        <button id="ssettings" class="alt" hidden>모델·노력</button>
-        <button id="skill" class="kill">세션 닫기</button>
-      </div>
-      <div id="ssettingsbox" hidden></div>
-    </section>
-    <div id="homemsg" style="color:#8f8;font-size:13px;min-height:1em;margin-top:6px"></div>
+        <button id="gear" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" /></svg></button>
+      </header>
+      <div id="link" role="status" hidden></div>
 
-    <div class="mirror"><b id="mirror-status"></b><span id="mirror"></span></div>
+      <div id="setuppage" class="page" hidden>
+        <section id="setup">
+          <h2>PC에서 scinco 를 실행하고 6자리 코드를 입력하세요</h2>
+          <small>처음이면 PC 터미널에서 설치 (macOS, Linux):</small>
+          <code id="setup-install"></code>
+          <small>Windows(베타)는 PowerShell 이나 명령 프롬프트에서:</small>
+          <code id="setup-install-windows"></code>
+          <small>이미 설치했으면 새 코드:</small>
+          <code>scinco pair</code>
+          <label for="setup-addr">PC 주소</label>
+          <input id="setup-addr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PC 주소 (예: abcd-efgh-jkmn)" />
+          <label for="setup-code">6자리</label>
+          <div class="row">
+            <input id="setup-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
+            <button id="setup-go">연결</button>
+          </div>
+          <div id="setup-msg" class="msg" role="status"></div>
+        </section>
+      </div>
 
-    <details id="settings">
-      <summary>설정</summary>
-      <label for="pair-code">연결 코드 (이미 연결된 기기 — 웹 채팅 /chat 의 "새 기기 연결 코드" — 에서 받은 6자리)</label>
-      <div class="row">
-        <input id="pair-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
-        <button id="pair-go">코드로 연결</button>
-      </div>
-      <div id="pair-msg"></div>
-      <label>연결된 기기</label>
-      <div id="devlist"></div>
-      <div class="row"><button id="devload" class="alt">기기 목록 보기</button><button id="newcode" class="alt">새 기기 연결 코드</button></div>
-      <div id="codemsg"></div>
-      <div id="notifybox" hidden>
-        <b>안경 알림</b>
-        <label><input type="checkbox" id="notify-answer" /> <span>확인이 필요할 때</span></label>
-        <label><input type="checkbox" id="notify-failed" /> <span>작업이 실패했을 때</span></label>
-        <label><input type="checkbox" id="notify-done" /> <span>작업이 끝났을 때</span></label>
-        <label><input type="checkbox" id="notify-report" /> <span>봇이 먼저 보고할 때</span></label>
-        <div id="notify-msg"></div>
-        <details>
-          <summary>알림이 안 뜨면</summary>
-          <ol>
-            <li>Even 앱 2.5.0 이상인지 확인하세요.</li>
-            <li>Even 앱에서 Settings → General → Notifications → Glasses 의 Glasses notifications 를 켜세요.</li>
-            <li>같은 화면의 Sources → Plugins 에서 Scinco 를 켜세요.</li>
-            <li>같은 화면의 Display → Notification pop-ups 를 켜세요.</li>
-            <li>폰에서 Even 앱을 종료하지 마세요. 앱이 꺼져 있으면 알림을 확인하지 못해요.</li>
-          </ol>
-        </details>
-        <small>약 1분마다 확인해요. 안경에서 플러그인을 열어 둔 동안에는 알림이 뜨지 않고, 앱에서 이미 본 일은 다시 알리지 않아요.</small>
-        <small>세션 제목과 한 줄 요약이 릴레이를 지나 안경으로 가요. 릴레이는 내용을 저장하지 않아요.</small>
-      </div>
-      <div id="wakebox" hidden>
-        <label><input type="checkbox" id="wake-on" style="width:auto" /> <span>웨이크 워드</span></label>
-        <div id="wake-desc"></div>
-        <div class="row"><button id="wake-rec" class="alt"></button><button id="wake-clear" class="alt">등록 지우기</button></div>
-        <div id="wake-msg"></div>
-        <small id="wake-note"></small>
-      </div>
-      <div id="advanced">
-      <label for="url">브리지 URL</label>
-      <input id="url" autocomplete="off" />
-      <label for="token">토큰 (Bearer)</label>
-      <div class="row">
-        <input id="token" type="password" autocomplete="off" />
-        <button id="paste">붙여넣기</button>
-      </div>
-      <button id="save">저장 후 연결</button>
-      </div>
-    </details>
+      <section id="lv-pcs" class="page" hidden>
+        <div id="pclist" class="cards"></div>
+        <div id="addpc" hidden>
+          <label for="pc-addr">+ PC 추가 (그 PC 에도 Scinco 를 설치한 경우)</label>
+          <input id="pc-addr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PC 주소 (PC 화면에 나온 그대로)" />
+          <div class="row" style="margin: 8px 0">
+            <input id="pc-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" aria-label="6자리" />
+            <button id="pc-go">추가</button>
+          </div>
+          <div id="pc-msg" class="msg" role="status"></div>
+          <small>그 PC 에서 scinco pair 를 실행하면 주소와 코드가 나와요.</small>
+        </div>
+      </section>
+
+      <section id="lv-bots" class="page" hidden>
+        <div id="blist" class="cards"></div>
+        <div id="newbot">
+          <label for="botname">+ 새 봇 (자기 폴더와 규칙으로 따로 도는 채팅)</label>
+          <input id="botname" maxlength="24" placeholder="이름 (예: 리서치)" />
+          <textarea id="botpurpose" rows="2" placeholder="할 일 (예: 논문을 찾아 3줄로 요약)"></textarea>
+          <button id="botmake">+ 새 봇 만들기</button>
+        </div>
+      </section>
+
+      <section id="lv-sessions" class="page cards" hidden></section>
+
+      <section id="lv-chat" class="page" hidden>
+        <nav id="strip"></nav>
+        <div id="logwrap">
+          <div id="log"><div id="items"></div></div>
+          <button id="jump" class="small" hidden>↓ 최신으로</button>
+        </div>
+        <div id="composer">
+          <div id="modes" hidden></div>
+          <div id="blocked" hidden></div>
+          <div id="box">
+            <textarea id="prompt" rows="1" enterkeyhint="enter"></textarea>
+            <button id="stop" class="kill" hidden></button>
+            <button id="send" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <section id="glassview" class="page" hidden>
+        <svg id="screen" viewBox="0 0 576 288" role="img" translate="no"></svg>
+        <p id="glassnote">안경에 지금 보이는 화면이에요. 여기서는 보기만 하고, 조작은 안경에서 해요.</p>
+        <dl>
+          <dt>위·아래로 쓸기</dt><dd>이동</dd>
+          <dt>한 번 누르기</dt><dd>선택</dd>
+          <dt>두 번 누르기</dt><dd>뒤로</dd>
+          <dt>길게 누르기</dt><dd>말하기</dd>
+        </dl>
+      </section>
+
+      <section id="settings" class="page" hidden>
+        <section id="chatset" class="box" hidden></section>
+        <section id="wakebox" class="box" hidden>
+          <h2>웨이크 워드</h2>
+          <label class="check"><input type="checkbox" id="wake-on" /> <span id="wake-desc"></span></label>
+          <div id="wake-msg" class="msg" role="status"></div>
+          <div class="acts"><button id="wake-rec" class="alt"></button><button id="wake-stop" class="alt" hidden>그만하기</button><button id="wake-clear" class="kill" hidden></button></div>
+          <small>안경의 설정 → 웨이크 워드에서도 똑같이 할 수 있어요.</small>
+          <small id="wake-note"></small>
+        </section>
+        <section id="notifybox" class="box" hidden>
+          <h2>안경 알림</h2>
+          <label class="check"><input type="checkbox" id="notify-answer" /> <span>확인이 필요할 때</span></label>
+          <label class="check"><input type="checkbox" id="notify-failed" /> <span>작업이 실패했을 때</span></label>
+          <label class="check"><input type="checkbox" id="notify-done" /> <span>작업이 끝났을 때</span></label>
+          <label class="check"><input type="checkbox" id="notify-report" /> <span>봇이 먼저 보고할 때</span></label>
+          <div id="notify-msg" class="msg" role="status"></div>
+          <details>
+            <summary>알림이 안 뜨면</summary>
+            <ol>
+              <li>Even 앱 2.5.0 이상인지 확인하세요.</li>
+              <li>Even 앱에서 Settings → General → Notifications → Glasses 의 Glasses notifications 를 켜세요.</li>
+              <li>같은 화면의 Sources → Plugins 에서 Scinco 를 켜세요.</li>
+              <li>같은 화면의 Display → Notification pop-ups 를 켜세요.</li>
+              <li>폰에서 Even 앱을 종료하지 마세요. 앱이 꺼져 있으면 알림을 확인하지 못해요.</li>
+            </ol>
+          </details>
+          <small>약 1분마다 확인해요. 안경에서 플러그인을 열어 둔 동안에는 알림이 뜨지 않고, 앱에서 이미 본 일은 다시 알리지 않아요.</small>
+          <small>세션 제목과 한 줄 요약이 릴레이를 지나 안경으로 가요. 릴레이는 내용을 저장하지 않아요.</small>
+        </section>
+        <section class="box">
+          <h2>연결</h2>
+          <div id="pairbox">
+            <label for="pair-code">연결 코드 (이미 연결된 기기 — 웹 채팅 /chat 의 "새 기기 연결 코드" — 에서 받은 6자리)</label>
+            <div class="row">
+              <input id="pair-code" inputmode="numeric" pattern="[0-9]*" maxlength="7" autocomplete="one-time-code" placeholder="6자리" />
+              <button id="pair-go">코드로 연결</button>
+            </div>
+          </div>
+          <div id="pair-msg" class="msg" role="status"></div>
+          <div class="acts"><button id="pcsopen" class="alt">PC 목록 · PC 추가</button><button id="devload" class="alt">연결된 기기 보기</button><button id="newcode" class="alt">새 기기 연결 코드</button></div>
+          <div id="codemsg" class="msg" role="status"></div>
+          <div id="devlist"></div>
+          <div id="advanced">
+            <label for="url">브리지 URL</label>
+            <input id="url" autocomplete="off" />
+            <label for="token">토큰 (Bearer)</label>
+            <div class="row">
+              <input id="token" type="password" autocomplete="off" />
+              <button id="paste">붙여넣기</button>
+            </div>
+            <div class="acts"><button id="save">저장 후 연결</button></div>
+          </div>
+        </section>
+        <p class="empty">Orca Glass <span id="version"></span></p>
+      </section>
+
+      <div id="homemsg" role="status"></div>
+      <div id="botdel" role="alertdialog" hidden></div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
