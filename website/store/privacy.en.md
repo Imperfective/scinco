@@ -1,6 +1,6 @@
 # Scinco privacy policy
 
-Effective 2026-12-16
+Effective 2026-12-17
 
 Scinco (the app `dev.scinco.glasses`, the PC bridge and the relay) lets you **use the AI coding agents on your own PC
 from your glasses.** The people who make Scinco ("we") do not collect or store your conversations, code or voice.
