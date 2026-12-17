@@ -15,11 +15,14 @@ These live **only on your PC and your AI account**. Your AI provider's own polic
 
 ## Stored
 
-%NAME% has no accounts and no payments. The only thing stored is routing info, when you use the relay.
+%NAME% has no accounts and no payments. The only thing we store is routing info, when you use the relay.
 
 | What | Why | Where |
 |---|---|---|
 | Bridge id, current tunnel URL, hash of the registration secret, relay key, last registration time (deleted after 60 days without a registration) | so your phone can find your PC (only with the relay) | relay |
+| With glasses notifications: a hash of the Even app's recipient id, the bridge ids of your PCs, the time (deleted after 60 days without use) | so your glasses only get news from your own PCs | relay |
+
+The title and one-line summary of a notification pass through the relay to the Even app and your glasses. The relay does not store them.
 
 The relay does not log the content of requests passing through (logs and observability off). Turn it off with `scinco setup --no-relay`.
 

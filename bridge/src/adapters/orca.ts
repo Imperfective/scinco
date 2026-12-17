@@ -703,6 +703,7 @@ export class OrcaAdapter implements Adapter {
         text: (text || fallback).slice(0, 6000),
         updatedAt: Number(a?.updatedAt ?? 0) || task?.completedAt || task?.createdAt || undefined,
         ...(w ? { dispatchId: String(w.dispatchId), canStop } : {}),
+        ...(state === 'done' && w?.outcome === 'failed' ? { failed: true } : {}),
         ...(a?.agent ? { agent: String(a.agent) } : {}),
         ...(settings ? { settings } : {}),
       }

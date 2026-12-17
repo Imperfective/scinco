@@ -41,6 +41,12 @@ const pub = {
   ],
 }
 fs.writeFileSync("dist-public/app.json", JSON.stringify(pub, null, 2) + "\n")
+// The Widget and the notifications ask the relay of this edition (one fixed address for all users).
+const wf = "dist-public/widget/manifest.json"
+const w = JSON.parse(fs.readFileSync(wf, "utf8"))
+w.data.endpoint = w.data.request.url = e.relayOrigin + "/even/widget"
+w.notify.endpoint = e.relayOrigin + "/even/notify"
+fs.writeFileSync(wf, JSON.stringify(w, null, 2) + "\n")
 ' "$root/edition.json"
 npx evenhub pack dist-public/app.json dist-public -o "$out" --sdk-ver "$sdk" >/dev/null
 echo "$out ($(node -p 'const a=require("./dist-public/app.json"); a.package_id+" "+a.version'), SDK $sdk)"

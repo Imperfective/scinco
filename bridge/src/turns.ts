@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { replaceFile } from './platform.ts'
 import { dirname, join } from 'node:path'
 import { classify } from './policy.ts'
+import type { TurnNews } from './notify.ts'
 import { summarize, type TurnSummary } from './summary.ts'
 import type { SessionInfo } from './types.ts'
 import {
@@ -588,12 +589,17 @@ export class TurnManager {
     return { ...base, state: 'done', summary: line(sum.headline), text: sum.text, updatedAt: turn.events.at(-1)?.at }
   }
 
-  /** Glass first, then the backend's other sessions and its open Orca Items; needs-answer, working, done; newest first. */
-  async sessions(): Promise<SessionInfo[]> {
+  /** The backend's other sessions without the ones the owner closed; rejects when they cannot be read. */
+  async backendSessions(): Promise<SessionInfo[]> {
     const now = Date.now()
-    const others = (this.opts.adapter.sessions ? await this.opts.adapter.sessions().catch(() => []) : [])
+    return (this.opts.adapter.sessions ? await this.opts.adapter.sessions() : [])
       .filter((s) => !this.isDismissed(s))
       .map((s) => (s.state === 'done' && now - (s.updatedAt ?? 0) > OLD_SESSION_MS ? { ...s, old: true } : s))
+  }
+
+  /** Glass first, then the backend's other sessions and its open Orca Items; needs-answer, working, done; newest first. */
+  async sessions(): Promise<SessionInfo[]> {
+    const others = await this.backendSessions().catch(() => [])
     const rank = { answer: 0, working: 1, done: 2 }
     const test = this.testSession()
     const main = this.mainSession()
@@ -614,6 +620,36 @@ export class TurnManager {
     const done = t.events.findLast((e) => e.type === 'done')
     const text = done?.type === 'done' && done.text ? done.text : summarize(t.id, t.prompt, t.events).headline
     return { turnId: t.id, at: t.startedAt, text }
+  }
+
+  /** The id this conversation has among its PC's sessions, when they list it too. */
+  chatId(): string | undefined {
+    return this.opts.adapter.chatId?.()
+  }
+
+  /**
+   * What the owner would want to know (notify.ts): the open question, and how each turn ended. A turn
+   * that was stopped, or that ended on a question (asked again as its own), is no news.
+   */
+  news(): TurnNews[] {
+    const out: TurnNews[] = []
+    for (const t of this.turns) {
+      if (t.test) continue
+      const asks = t.events.filter((e) => e.type === 'approval_request')
+      if (!t.closed) {
+        const a = asks.findLast((e) => t.pending.has((e as { id: string }).id))
+        if (a?.type === 'approval_request') out.push({ key: `q:${a.id}`, kind: 'answer', at: a.at, text: a.summary, ...(a.command && !a.options ? { command: a.command } : {}) })
+        continue
+      }
+      const done = t.events.findLast((e) => e.type === 'done')
+      if (done?.type !== 'done' || done.status === 'cancelled') continue
+      const own = isNoticePrompt(t.prompt)
+      if (own && asks.length) continue // it was a question
+      const last = t.events.findLast((e) => e.type === 'approval_resolved')
+      if (done.status === 'completed' && last?.type === 'approval_resolved' && last.by === 'timeout' && done.text && parseQuestion(done.text)) continue
+      out.push({ key: `t:${t.id}`, kind: done.status === 'failed' ? 'failed' : own ? 'report' : 'done', at: done.at, text: summarize(t.id, t.prompt, t.events).text || t.prompt })
+    }
+    return out
   }
 
   /** Stop background polling (the bot was removed). */

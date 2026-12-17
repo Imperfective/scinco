@@ -52,6 +52,10 @@ It starts **after you sign in** to Windows. If it does not, look at `scinco stat
 
 The app must be open. Record your voice again in the phone settings. See [Voice and wake word](/en/voice/).
 
+## No notifications on the glasses
+
+Open Scinco once on your phone and read the line under **Glasses notifications** in its settings, then check the Even app's switches. See [Glasses notifications](/en/notifications/).
+
 ## A bot does not answer
 
 Open that bot's chat in your agent tool (Orca) and check your AI account sign-in and usage.

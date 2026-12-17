@@ -83,6 +83,7 @@ export default defineConfig({
           items: ['start/requirements', 'start/install', 'start/pairing', 'start/first-conversation'],
         },
         { ...t('안경에서 쓰기', 'On the glasses', 'メガネで使う', '在眼镜上使用'), items: ['glasses/gestures', 'glasses/screens'] },
+        { slug: 'notifications' },
         { slug: 'multi-pc' },
         { slug: 'bots-sessions' },
         { slug: 'voice' },

@@ -46,8 +46,14 @@ and the content of your conversations, code and voice.
 - **The relay stores no content.** The relay (a Cloudflare Worker, code in `relay/`) only maps a bridge id to the
   PC's current tunnel URL. TLS ends at Cloudflare, so the relay has each request in memory while it passes, but it
   logs and stores none of it (Worker logs and observability are off). It stores: bridge id, current tunnel URL, a
-  hash of the registration secret, the relay key, the last registration time. You can run without the relay
+  hash of the registration secret, the relay key, the last registration time, and for glasses notifications a hash
+  of the Even app's recipient id with the bridge ids to ask. You can run without the relay
   (`scinco setup --no-relay`) or deploy your own.
+- **Glasses notifications.** The queue stays on the PC; the relay forwards one title and one-line summary when the Even
+  app asks. A phone is tied to a PC by a 256-bit code that only a paired device gets (the PC keeps its hash), locked to
+  the first recipient id that uses it and ended when the device is revoked. The Even app authenticates its polls with
+  that recipient id alone, so a captured full id can read that phone's notifications; it is never logged, stored only
+  hashed, and each PC sees only a value derived from it. Texts are masked for secrets, commands shortened to the program name.
 - **No telemetry.** No analytics, tracking or crash reporting anywhere.
 - **Least privilege on the PC.** The installer needs no sudo; everything runs as your user. Bots ask before push,
   deploy, delete and similar, and risky choices need a second tap on the glasses — but that is a rule for the
@@ -57,7 +63,8 @@ and the content of your conversations, code and voice.
 
 - The bridge (`bridge/`): authentication, pairing codes, device tokens, rate limits, the admin socket, anything
   that lets someone without a paired device reach a bot or the PC.
-- The relay (`relay/`): forwarding to the wrong PC, reading or keeping data that passes through it, taking over a bridge id.
+- The relay (`relay/`): forwarding to the wrong PC, reading or keeping data that passes through it, taking over a bridge id,
+  getting another user's notifications.
 - The glasses app (`plugin/`): sending a token to a PC it was not paired with, leaking tokens or voice.
 - The installers and CLI (`install.sh`, `install.ps1`, `scripts/add-pc.*`, `cli/`): file permissions, secrets in logs or output.
 - The editor extension (`vscode/`): running commands or reading files without the user's confirmation.

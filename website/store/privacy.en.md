@@ -15,7 +15,7 @@ from your glasses.** The people who make Scinco ("we") do not collect or store y
 ## 2. Where data goes
 
 - **Your PC**: the app talks only to the Scinco bridge on the PC you paired. Conversations and the device list are
-  stored on that PC (tokens as hashes only).
+  stored on that PC (tokens as hashes only), and so are recent notifications until they expire (at most 12 hours).
 - **Your AI accounts**: the bots and agents on your PC (Orca, Claude Code, Codex, …) use those services **with your
   own accounts**, under each provider's own privacy policy.
 - **The relay (relay.scinco.dev, a Cloudflare Worker)** gives your PC a fixed address; phone ⇄ PC requests pass
@@ -26,6 +26,11 @@ from your glasses.** The people who make Scinco ("we") do not collect or store y
   keeps it in memory for the lockout period (at most 15 minutes) and writes it to the PC's own local log for pairing
   and device events (on your PC only). You can run without the relay
   (`scinco setup --no-relay`) or host your own.
+- **Glasses notifications and the Widget (Even app 2.5.0+)**: the Even app asks the relay for news, and the relay asks
+  your PC. The session title and a one-line summary then pass through the relay to the Even app and your glasses; the
+  relay neither logs nor stores them. To know which PCs to ask, the relay stores a hash of the recipient id the Even app
+  sends, the bridge ids of your PCs and the time, for 60 days after the last use. Your PC gets a different id derived from
+  it. How the Even app handles what it shows is covered by Even Realities' privacy policy. You can turn notifications off in the Even app or per kind in Scinco's settings.
 - **Cloudflare** runs the relay and tunnels and may process connection data to operate its network (see Cloudflare's privacy policy).
 - **Continuity (only if you turn it on)**: carrying bots and sessions over to a new PC stores that data **in a
   private repository in your own GitHub account.** We have no access to it. By default it is encrypted on your PC first;
@@ -40,7 +45,7 @@ from your glasses.** The people who make Scinco ("we") do not collect or store y
   **your PC** for speech-to-text, and deleted there once converted. The wake word is off by default, detected on the phone only; your enrolled voice is
   stored on the phone as features (MFCC), never as audio.
 
-**4. Stored on the phone**: the PC address, this device's token, language and display settings, (if on) the
+**4. Stored on the phone**: the PC address, this device's token, the notification codes of your PCs, language and display settings, (if on) the
 wake-word features, and (if Continuity is on) a copy of past conversations, at most 2 MB, readable while the PC is
 off. Removing the app removes them.
 

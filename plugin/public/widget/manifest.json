@@ -1,0 +1,42 @@
+{
+  "layout": "layout.json",
+  "config": {
+    "code": { "type": "string", "source": { "localStorage": "pub_notify_code" }, "required": true },
+    "lang": { "type": "string", "source": { "localStorage": "pub_notify_lang" }, "required": true, "enum": ["ko", "en"] }
+  },
+  "interval": { "seconds": 300 },
+  "data": {
+    "interval": 300,
+    "endpoint": "https://relay.scinco.dev/even/widget",
+    "request": {
+      "method": "GET",
+      "url": "https://relay.scinco.dev/even/widget",
+      "query": {
+        "code": { "from": "config.code" },
+        "lang": { "from": "config.lang" }
+      }
+    },
+    "responseMap": { "head": "$.head", "top": "$.top", "item1": "$.item1", "item2": "$.item2", "item3": "$.item3" }
+  },
+  "notify": {
+    "interval": 60,
+    "endpoint": "https://relay.scinco.dev/even/notify"
+  },
+  "defaultData": {
+    "config": { "code": "sample", "lang": "en" },
+    "response": {
+      "head": "Ask 1 · Busy 2 · Done 3",
+      "top": "● Fix login\nRun the tests?",
+      "item1": "● Fix login\nRun the tests?",
+      "item2": "○ Tidy docs\n3 of 5 files",
+      "item3": "■ Add tests\n12 passed"
+    }
+  },
+  "bindings": {
+    "head": { "from": "data.head" },
+    "top": { "from": "data.top" },
+    "item1": { "from": "data.item1" },
+    "item2": { "from": "data.item2" },
+    "item3": { "from": "data.item3" }
+  }
+}

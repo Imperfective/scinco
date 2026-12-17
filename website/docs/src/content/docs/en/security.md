@@ -41,7 +41,8 @@ Your PC's master token only works on the PC's local admin socket (`~/.config/sci
 By default requests pass through the **relay** (a Cloudflare Worker), which lets your phone find your PC even when the tunnel URL changes.
 
 - TLS ends at Cloudflare, so the relay has each request in memory while it passes, but **logs and stores none of it** (logs and observability off).
-- The relay stores: bridge id, current tunnel URL, a hash of the registration secret, last registration time.
+- The relay stores: bridge id, current tunnel URL, a hash of the registration secret, the relay key, last registration time. With [glasses notifications](/en/notifications/) also: a hash of the Even app's recipient id and the bridge ids of your PCs.
+- Notification titles and summaries stay on your PC and pass through the relay only when the Even app asks for them. A 256-bit code that only a paired phone gets ties your glasses to your PC. Revoking the device ends it at once.
 - Prefer not? `scinco setup --no-relay`: phone ⇄ Cloudflare tunnel ⇄ your PC.
 
 ## What bots may do

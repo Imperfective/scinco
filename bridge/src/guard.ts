@@ -1,6 +1,7 @@
 // Brute-force guard (0.7.1): failed token or pairing-code attempts are counted per client IP;
 // too many in a window lock that IP out for a while (429), and every failure is logged.
 
+import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 
 /**
@@ -31,6 +32,16 @@ export function clientIp(req: IncomingMessage, adminOnly = false, relayKey?: str
     return { ip: ip.slice(0, 64), local: false }
   }
   return { ip: req.socket.remoteAddress || 'local', local: true }
+}
+
+/**
+ * A request the relay made itself for the Even app (notify.ts), not one it forwarded for somebody: it
+ * has this bridge's relay key and a mark the relay removes from everything it forwards.
+ */
+export function fromRelay(req: IncomingMessage, relayKey?: string): boolean {
+  const key = Buffer.from(String(req.headers['x-orca-relay-key'] ?? ''))
+  const want = Buffer.from(relayKey ?? '')
+  return want.length > 0 && key.length === want.length && timingSafeEqual(key, want) && req.headers['x-orca-relay-notify'] === '1'
 }
 
 /** Set on requests that arrived on the admin unix socket (see main.ts). */
