@@ -660,7 +660,7 @@ export function setButtons(ui: Ui): Button[] {
         ...(!isGroup(ui) && ui.bot && !ui.bot.default ? [{ label: tr('봇 삭제'), action: 'botdel' }] : []),
       ]
   // The wake word is the app's own setting: under 설정 of every bot, a group and another PC's bot too.
-  if (!session && ui.wake) list.push({ label: tr('웨이크 워드'), action: 'wake' })
+  if (!session && ui.wake) list.push({ label: tr('헤이 신코'), action: 'wake' })
   return [...list.map((b, i) => ({ ...b, n: i + 1 })), { label: tr('돌아가기'), action: 'setback' }]
 }
 
@@ -1954,7 +1954,7 @@ export function render(ui: Ui): Page {
     case 'wake': {
       // The wake word ("헤이 신코"): on or off, the recordings, and what it costs.
       const w = ui.wake
-      head = header(tr('◁ 웨이크 워드'), w ? (w.on ? tr('켜짐') : tr('꺼짐')) : '')
+      head = header(tr('◁ 헤이 신코'), w ? (w.on ? tr('켜짐') : tr('꺼짐')) : '')
       const lines = !w ? [tr('불러오는 중…')] : [
         ...wrap(tr('"{0}" 라고 하면 듣기 시작', w.phrase), LEFT_TEXT_W).slice(0, 2),
         fit(`${tr('내 목소리 녹음')} ${'●'.repeat(w.takes)}${'○'.repeat(WAKE_TAKES - w.takes)} ${w.takes}/${WAKE_TAKES}`, LEFT_TEXT_W),

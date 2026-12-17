@@ -296,6 +296,15 @@ export class TurnManager {
     const turn = this.turns.findLast((t) => t.pending.has(approvalId))
     if (!turn) throw new HttpError(404, `no pending approval ${approvalId}`)
     const options = turn.options.get(approvalId)
+    // A backend permission request has no answer options. Free text must never be
+    // interpreted as the affirmative `once` choice (this is especially easy to hit
+    // from the phone keyboard or voice input). Deny it, then make the caller choose
+    // an explicit Allow/Deny button. Bot/Glass questions (`turn.ask`) retain their
+    // long-standing free-form answer behaviour.
+    if (free && option !== undefined && !options && !turn.ask) {
+      await this.resolve(turn, approvalId, 'deny', 'user')
+      throw new HttpError(409, 'Free text cannot allow this command; choose Allow or Deny')
+    }
     if (option !== undefined && !free && !options?.includes(option)) {
       throw new HttpError(400, options ? `option must be one of: ${options.join(' | ')}` : 'this approval takes no option')
     }

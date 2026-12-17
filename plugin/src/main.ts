@@ -1379,9 +1379,19 @@ async function deliver(text: string, about?: Session, intent: Intent = 'glass', 
     toast(intent === 'new' ? tr('새 세션을 {0} 에게 맡겼어요', botName(ui)) : tr('{0} 에게 물었어요', botName(ui)))
     void refreshSessions()
   } else if (ui.approval && !worker) {
-    const r = await client.answerText(ui.approval.id, text)
-    ui.prompt = text
-    if (r.turnId && r.turnId !== following) follow(r.turnId, text)
+    // Permission requests (Claude/Codex/ACP) have no options. Never send keyboard
+    // or voice text through /approve: an older bridge could treat it as `once`.
+    // Explicit Allow/Deny buttons remain available; free text is intentionally not
+    // sent for this safety-sensitive case.
+    if (!ui.approval.options?.length) {
+      await client.approve(ui.approval.id, 'deny')
+      ui.prompt = tr('거부함 (말은 보내지 않음)')
+      toast(tr('명령은 거부했어요. 말한 내용은 보내지 않았어요. Allow 또는 Deny 버튼을 선택하세요.'), 6000)
+    } else {
+      const r = await client.answerText(ui.approval.id, text)
+      ui.prompt = text
+      if (r.turnId && r.turnId !== following) follow(r.turnId, text)
+    }
   } else {
     const body = worker ? `[${worker.name}] ${text}` : text
     const r = await client.steer(body)

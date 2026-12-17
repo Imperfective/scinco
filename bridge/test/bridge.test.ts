@@ -73,6 +73,26 @@ test('deny is passed to the backend and the turn still finishes', async () => {
   }
 })
 
+test('free text cannot approve a permission request', async () => {
+  const b = await startBridge(new FakeAdapter({ stepMs: 1 }))
+  try {
+    const turnId = (await b.api('POST', '/turn', { text: 'push it' })).json.turnId
+    let tried = false
+    const evs = await b.events(turnId, async (ev) => {
+      if (ev.type === 'approval_request' && !tried) {
+        tried = true
+        const r = await b.api('POST', '/approve', { id: ev.id, text: 'Fix the login bug' })
+        assert.equal(r.status, 409)
+      }
+    })
+    const resolved = evs.find((ev: any) => ev.type === 'approval_resolved' && ev.by === 'user') as any
+    assert.equal(resolved.choice, 'deny')
+    assert.equal(evs.some((ev: any) => ev.type === 'tool' && /push origin/.test(ev.detail ?? '')), false)
+  } finally {
+    await b.close()
+  }
+})
+
 test('stop cancels a turn waiting on approval; a new turn can then start', async () => {
   const b = await startBridge(new FakeAdapter({ stepMs: 1 }))
   try {

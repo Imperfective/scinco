@@ -91,7 +91,10 @@ test('widget files: the declared rules', () => {
 
 test('the phone page: every notification text has an English one', () => {
   const html = read('../index.html')
-  const box = html.slice(html.indexOf('<div id="notifybox"'), html.indexOf('<div id="wakebox"'))
+  // Wake settings now precede notifications in the page. Select the notification
+  // section itself instead of assuming the old DOM order.
+  const start = html.indexOf('<section id="notifybox"')
+  const box = html.slice(start, html.indexOf('</section>', start) + '</section>'.length)
   const texts = [...box.matchAll(/>([^<>]*[가-힣][^<>]*)</g)].map((m) => m[1].trim())
   const main = read('../src/main.ts')
   const sync = main.slice(main.indexOf('async function syncNotify'), main.indexOf('async function wireNotify'))

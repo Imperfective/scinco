@@ -770,7 +770,7 @@ function paintComposer(s?: Session): void {
     : group ? [] : [['bot', tr('{0} 에게', bot)], ['new', tr('새 세션으로')]]
   const hint = s?.item ? (s.item.decisions.length ? tr('다른 답을 쓰세요') : tr('답을 쓰세요'))
     : s ? (mode === 'direct' ? tr('이 세션에 보낼 말') : tr('이 세션에 대해 {0} 에게 물을 말', bot))
-    : mode === 'new' ? tr('새 세션에서 할 일') : ui.approval ? tr('답을 쓰세요') : running ? tr('하던 일에 덧붙일 말') : tr('메시지')
+    : mode === 'new' ? tr('새 세션에서 할 일') : ui.approval ? (ui.approval.options?.length ? tr('답을 쓰세요') : tr('Allow 또는 Deny 버튼을 선택하세요 (말은 보내지 않아요)')) : running ? tr('하던 일에 덧붙일 말') : tr('메시지')
   if (!changed('composer', [choices, mode, blocked, hint, running, !!s, ui.connected, armed === 'stop'])) return
   $('modes').hidden = !choices.length || !!blocked
   $('modes').replaceChildren(...choices.map(([m, label]) => {

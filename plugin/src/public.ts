@@ -163,8 +163,8 @@ export function wakeUi(): void {
   $('wake-stop').hidden = !v.rec
   $('wake-clear').hidden = busy || !v.takes
   $('wake-clear').textContent = clearArmed ? tr('한 번 더 눌러 {0}', tr('녹음 지우기')) : tr('녹음 지우기')
-  $('wake-msg').textContent = v.rec ? wakeSays(v.rec.phase, v.rec.n, v.phrase) : v.on ? tr('웨이크 워드 듣는 중') : ''
-  $('wake-note').textContent = tr('웨이크 워드는 이 폰에서만 처리돼요: 안경 마이크 소리를 폰에서 등록한 목소리와 비교하고, "{0}" 를 들은 뒤에만 말한 내용이 PC 로 가요. 앱이 열려 있는 동안만 동작하고, 폰이 앱을 백그라운드로 보내면 멈출 수 있어요. 마이크가 계속 켜져 있어 안경과 폰 배터리를 더 써요.', v.phrase)
+  $('wake-msg').textContent = v.rec ? wakeSays(v.rec.phase, v.rec.n, v.phrase) : v.on ? tr('헤이 신코 듣는 중') : ''
+  $('wake-note').textContent = tr('헤이 신코는 이 폰에서만 처리돼요: 안경 마이크 소리를 폰에서 등록한 목소리와 비교하고, "{0}" 를 들은 뒤에만 말한 내용이 PC 로 가요. 앱이 열려 있는 동안만 동작하고, 폰이 앱을 백그라운드로 보내면 멈출 수 있어요. 마이크가 계속 켜져 있어 안경과 폰 배터리를 더 써요.', v.phrase)
 }
 
 function wakeSays(phase: string, n: number, phrase: string): string {
