@@ -14,7 +14,7 @@ import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, LANG, t as tr, translateDom } from './i18n.ts'
 import { NOTIFY_KINDS, codeValue, parseCodes, parseKinds, syncCodes, type NotifyKind, type SeenItem } from './notify.ts'
 import { RELAY, checkBridge, setupPublic, showSetup, wake, wakeAudio, wakeUi, wireAddPc } from './public.ts'
-import { chatLog, loadChat, phoneBotChanged, phoneDevices, phoneGo, phoneNote, phonePaint, phoneSettings, phoneSetup, phoneShow, phoneTick, setupPhone } from './phone.ts'
+import { chatLog, loadChat, phoneBotChanged, phoneDevices, phoneGo, phoneNote, phoneGlasses, phonePaint, phoneSettings, phoneSetup, phoneShow, phoneTick, setupPhone } from './phone.ts'
 import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
 import { itemAnswer, itemQuestion, itemStep, itemText, workItems } from './screens'
@@ -96,10 +96,15 @@ async function paint(): Promise<void> {
     diag('screen', { screen: where, cards: ui.sessions.map((s) => `${s.id.slice(0, 12)}=${s.state}`).join(','), approval: !!ui.approval, active: ui.active })
     diagFlush()
   }
-  // Keep the phone mirror in sync with the page we just rendered even when the
-  // glasses are disconnected (show() then rejects or never accepts the page).
+  // The phone shows the page also when the glasses do not take it (not connected): then it says so.
   phonePaint({ boxes: page.boxes, mirror: page.mirror })
-  await glasses.show(page.boxes)
+  try {
+    await glasses.show(page.boxes)
+  } catch (err) {
+    phoneGlasses(false)
+    throw err
+  }
+  phoneGlasses(true)
   reportSeen()
 }
 

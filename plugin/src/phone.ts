@@ -245,7 +245,15 @@ function second(key: string, run: () => void): void {
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────────────────────
-/** After every change (main.ts paint). With `now`: the page the glasses were just sent. */
+/** The glasses took the last page. */
+let onGlasses = true
+export function phoneGlasses(took: boolean): void {
+  if (took === onGlasses) return
+  onGlasses = took
+  phonePaint()
+}
+
+/** After every change (main.ts paint). With `now`: the page the glasses are sent. */
 export function phonePaint(now?: { boxes: Box[]; mirror: string }): void {
   if (now) ({ boxes, mirror } = now)
   if (!host) return
@@ -311,12 +319,10 @@ function paintLink(page: string): void {
 }
 
 function paintGlasses(): void {
-  const disconnected = !host.ui.connected
-  const sig = [disconnected, ...boxes.map((b) => [b.name, b.x, b.y, b.w, b.h, b.text, b.color])]
-  $('glassnote').textContent = disconnected
-    ? tr('안경이 연결되지 않았어요. 마지막 화면을 보여줘요.')
-    : tr('안경에 지금 보이는 화면이에요. 여기서는 보기만 하고, 조작은 안경에서 해요.')
-  if (document.hidden || !changed('glasses', sig)) return
+  if (document.hidden || !changed('glasses', [onGlasses, boxes.map((b) => [b.name, b.x, b.y, b.w, b.h, b.text, b.color])])) return
+  $('glassnote').textContent = onGlasses
+    ? tr('안경에 지금 보이는 화면이에요. 여기서는 보기만 하고, 조작은 안경에서 해요.')
+    : tr('안경이 연결되지 않았어요. 연결되면 이 화면이 안경에 떠요.')
   const svg = $<SVGSVGElement>('screen')
   svg.innerHTML = drawBoxes(boxes)
   svg.setAttribute('aria-label', mirror)
