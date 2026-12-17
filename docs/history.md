@@ -16,3 +16,6 @@ the PC off. Design: [design/continuity.md](design/continuity.md).
 
 **0.9.0**: glasses notifications and a Widget (Even app 2.5.0 or newer), questions from Orca Items under "Needs you", what is left
 of the AI account's limit in the header, the names of buttons out of view, stricter automatic approvals, and Windows (beta).
+The phone app has a chat view next to the picture of the glasses, and the wake word ("Hey Scinco") can be turned on and
+recorded on the glasses. Written or spoken words never allow a command any more: they deny it and are passed on; only the
+Allow button allows.
