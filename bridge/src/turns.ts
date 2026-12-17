@@ -292,18 +292,16 @@ export class TurnManager {
    * Returns the turn that carries on: the same one, or for a notice question the new turn that
    * sends the answer to the backend.
    */
-  async approve(approvalId: string, choice: ApprovalChoice, option?: string, free = false): Promise<{ turnId: string }> {
+  async approve(approvalId: string, choice: ApprovalChoice, option?: string, free = false): Promise<{ turnId: string; denied?: true; sent?: boolean }> {
     const turn = this.turns.findLast((t) => t.pending.has(approvalId))
     if (!turn) throw new HttpError(404, `no pending approval ${approvalId}`)
     const options = turn.options.get(approvalId)
-    // A backend permission request has no answer options. Free text must never be
-    // interpreted as the affirmative `once` choice (this is especially easy to hit
-    // from the phone keyboard or voice input). Deny it, then make the caller choose
-    // an explicit Allow/Deny button. Bot/Glass questions (`turn.ask`) retain their
-    // long-standing free-form answer behaviour.
     if (free && option !== undefined && !options && !turn.ask) {
+      // A permission request (Claude Code, Codex, ACP) takes allow or deny, not words. Words never allow:
+      // the command is denied, and they go to the bot as an instruction if it takes one while it works.
       await this.resolve(turn, approvalId, 'deny', 'user')
-      throw new HttpError(409, 'Free text cannot allow this command; choose Allow or Deny')
+      const sent = await this.steer(option).catch(() => null)
+      return { turnId: sent?.turnId ?? turn.id, denied: true, sent: !!sent }
     }
     if (option !== undefined && !free && !options?.includes(option)) {
       throw new HttpError(400, options ? `option must be one of: ${options.join(' | ')}` : 'this approval takes no option')

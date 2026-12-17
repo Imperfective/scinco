@@ -5,7 +5,7 @@
 // tap = select, double tap = back, long press = speak (voice reply) from anywhere.
 
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { BridgeClient, CLIENT_HEADER, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
+import { BridgeClient, CLIENT_HEADER, denyAndTell, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
 import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, usageLines, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
@@ -1379,14 +1379,19 @@ async function deliver(text: string, about?: Session, intent: Intent = 'glass', 
     toast(intent === 'new' ? tr('새 세션을 {0} 에게 맡겼어요', botName(ui)) : tr('{0} 에게 물었어요', botName(ui)))
     void refreshSessions()
   } else if (ui.approval && !worker) {
-    // Permission requests (Claude/Codex/ACP) have no options. Never send keyboard
-    // or voice text through /approve: an older bridge could treat it as `once`.
-    // Explicit Allow/Deny buttons remain available; free text is intentionally not
-    // sent for this safety-sensitive case.
     if (!ui.approval.options?.length) {
-      await client.approve(ui.approval.id, 'deny')
-      ui.prompt = tr('거부함 (말은 보내지 않음)')
-      toast(tr('명령은 거부했어요. 말한 내용은 보내지 않았어요. Allow 또는 Deny 버튼을 선택하세요.'), 6000)
+      // A permission request takes allow or deny, not words. Bridges up to 0.8.10 read words sent to /approve
+      // as "allow", so it is denied here and the words go as an instruction of their own (denyAndTell).
+      const r = await denyAndTell(client, ui.approval.id, text)
+      if (r) {
+        ui.prompt = text
+        if (!r.steered && r.turnId !== following) follow(r.turnId, text)
+        toast(tr('명령은 거부하고 말을 전했어요'), 4000)
+      } else {
+        const lost = tr('명령은 거부했어요. 말은 못 전했으니 일이 끝난 뒤 다시 보내세요')
+        if (from.phone) throw new Error(lost)
+        toast(lost, 6000)
+      }
     } else {
       const r = await client.answerText(ui.approval.id, text)
       ui.prompt = text

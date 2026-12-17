@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
 import { ACP_AGENTS, AcpProvider, pickPermission } from '../src/integrations/acp.ts'
-import { AgentHub } from '../src/integrations/hub.ts'
+import { AgentHub, permissionWord } from '../src/integrations/hub.ts'
 import { disposeProviders, integrationAdapter, setProvider, withAgentBots } from '../src/integrations/index.ts'
 import { SessionAdapter } from '../src/integrations/session-adapter.ts'
 import { BotRegistry } from '../src/bots.ts'
@@ -172,4 +172,10 @@ test('bots on an agent: POST /bots {agent, folder} runs the bot there, card show
     await hub.dispose()
     await disposeProviders()
   }
+})
+
+test('a permission request of a session: only a whole yes allows', () => {
+  for (const t of ['허용', '1. 허용', '네', '네.', '좋아요', 'Yes', 'OK!']) assert.equal(permissionWord(t), 'once', t)
+  for (const t of ['거부', '3. 거부', '허용하지 마', '아니 하지 마', "don't allow", 'do not approve it', 'No']) assert.equal(permissionWord(t), 'deny', t)
+  for (const t of ['네트워크 오류부터 고쳐', '응답이 느려', '허용 목록을 보여 줘', 'look at the token first', 'ok but wait', '']) assert.equal(permissionWord(t), '', t)
 })

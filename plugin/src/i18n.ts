@@ -357,9 +357,10 @@ export const EN: Record<string, string> = {
   // wake word
   '웨이크 워드': 'Wake word',
   '헤이 신코': 'Hey Scinco',
-  '거부함 (말은 보내지 않음)': 'Denied (your words were not sent)',
-  '명령은 거부했어요. 말한 내용은 보내지 않았어요. Allow 또는 Deny 버튼을 선택하세요.': 'The command was denied. Your words were not sent. Choose the Allow or Deny button.',
-  'Allow 또는 Deny 버튼을 선택하세요 (말은 보내지 않아요)': 'Choose Allow or Deny (your words will not be sent)',
+  // Words in place of allow or deny: never an allow.
+  '명령은 거부하고 말을 전했어요': 'Command denied, your words were sent',
+  '명령은 거부했어요. 말은 못 전했으니 일이 끝난 뒤 다시 보내세요': 'Command denied. Your words were not sent: send them again when the work is done',
+  '쓰면 거부하고 이 말을 전해요': 'Writing denies it and sends this',
   '"{0}" 로 말하기 시작 (앱이 열려 있을 때만)': 'Say "{0}" to start speaking (only while the app is open)',
   '목소리 등록 ({0}/3)': 'Record your voice ({0}/3)',
   '"{0}" 라고 말하세요…': 'Say "{0}"…',

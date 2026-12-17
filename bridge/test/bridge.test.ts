@@ -73,21 +73,21 @@ test('deny is passed to the backend and the turn still finishes', async () => {
   }
 })
 
-test('free text cannot approve a permission request', async () => {
+test('words never allow a permission request: denied, and passed on as an instruction', async () => {
   const b = await startBridge(new FakeAdapter({ stepMs: 1 }))
   try {
     const turnId = (await b.api('POST', '/turn', { text: 'push it' })).json.turnId
-    let tried = false
     const evs = await b.events(turnId, async (ev) => {
-      if (ev.type === 'approval_request' && !tried) {
-        tried = true
-        const r = await b.api('POST', '/approve', { id: ev.id, text: 'Fix the login bug' })
-        assert.equal(r.status, 409)
-      }
-    })
-    const resolved = evs.find((ev: any) => ev.type === 'approval_resolved' && ev.by === 'user') as any
-    assert.equal(resolved.choice, 'deny')
-    assert.equal(evs.some((ev: any) => ev.type === 'tool' && /push origin/.test(ev.detail ?? '')), false)
+      if (ev.type !== 'approval_request') return
+      if (ev.options) return void (await b.api('POST', '/approve', { id: ev.id, text: '초안으로 해 줘' })) // a question still takes words
+      const r = await b.api('POST', '/approve', { id: ev.id, text: 'yes, but fix the login bug first' })
+      assert.equal(r.status, 200)
+      assert.deepEqual(r.json, { ok: true, turnId, denied: true, sent: true })
+    }) as any[]
+    const mine = evs.filter((e) => e.type === 'approval_resolved' && e.by === 'user')
+    assert.deepEqual(mine.map((e) => [e.choice, e.option]), [['deny', undefined], ['once', '초안으로 해 줘']])
+    assert.ok(evs.some((e) => e.type === 'tool' && e.detail === 'yes, but fix the login bug first'), 'the words reach the bot')
+    assert.ok(!evs.some((e) => e.type === 'delta' && /push 했습니다/.test(e.text)), 'nothing was pushed')
   } finally {
     await b.close()
   }

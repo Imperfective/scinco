@@ -46,6 +46,18 @@ const CHOICE_LABEL: Record<string, string> = LANG === 'en'
   ? { once: 'Allow', session: 'Allow for this session', always: 'Always allow', deny: 'Deny' }
   : { once: '허용', session: '이 세션 동안 허용', always: '항상 허용', deny: '거부' }
 
+/**
+ * Words given to a permission request. Only a whole answer allows ("허용", "1. 허용", "네", "yes"): a sentence that merely
+ * contains such a word ("네트워크부터 고쳐", "허용하지 마") does not. Anything that refuses denies; '' is neither.
+ */
+export function permissionWord(text: string): Answer['choice'] | '' {
+  const t = text.trim().replace(/^\d+[.)]\s*/, '').replace(/[\s.!。]+$/, '')
+  const label = Object.entries(CHOICE_LABEL).find(([, l]) => t === l)
+  if (label) return label[0] as Answer['choice']
+  if (/거부|아니|안\s?돼|하지\s?마|\bno\b|\bnot\b|n't\b|deny|reject/i.test(t)) return 'deny'
+  return /^(허용(해|해요|해 ?줘|할게요?)?|좋아요?|네|예|응|yes|ok|okay|allow|approve)$/i.test(t) ? 'once' : ''
+}
+
 export class AgentHub {
   private owned = new Map<string, Owned>()
   private recent: Recent[] = []
@@ -205,8 +217,7 @@ export class AgentHub {
       const opt = ask.options.find((x) => x === t) ?? ask.options.find((x) => t.includes(x))
       if (ask.options.length) a = opt ? { choice: 'once', option: opt } : { choice: 'once', option: t }
       else {
-        const hit = Object.entries(CHOICE_LABEL).find(([, l]) => t === l) ?? Object.entries(CHOICE_LABEL).sort((x, y) => y[1].length - x[1].length).find(([, l]) => t.includes(l))
-        const choice = (hit?.[0] ?? (/(거부|아니|안 돼|하지 마|\bno\b|deny|reject)/i.test(t) ? 'deny' : /(허용|좋아|네|응|\byes\b|\bok\b|allow|approve)/i.test(t) ? 'once' : '')) as Answer['choice'] | ''
+        const choice = permissionWord(t)
         if (!choice) throw new HttpError(409, `"${ask.summary}" 에는 ${ask.choices.map((c) => CHOICE_LABEL[c] ?? c).join(' / ')} 중 하나로 답해 주세요`)
         a = { choice }
       }

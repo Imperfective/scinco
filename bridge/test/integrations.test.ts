@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ClaudeCodeProvider } from '../src/integrations/claude-code.ts'
 import { CodexProvider } from '../src/integrations/codex.ts'
+import { ACP_AGENTS, AcpProvider } from '../src/integrations/acp.ts'
 import { SessionAdapter } from '../src/integrations/session-adapter.ts'
 import { startBridge } from './helpers.ts'
 
@@ -222,3 +223,30 @@ test('codex: every resume carries the configured rules and its own folder, also 
     await provider.dispose()
   }
 })
+
+for (const [name, make, sent] of [
+  ['claude code', (log: string) => new ClaudeCodeProvider({ bin: fixture('fake-claude.mjs'), env: { FAKE_LOG: log } }), true],
+  ['codex', (log: string) => new CodexProvider({ bin: fixture('fake-codex.mjs'), env: { FAKE_LOG: log } }), true],
+  ['acp', (log: string) => new AcpProvider({ ...ACP_AGENTS.find((a) => a.id === 'opencode')!, prepare: undefined, command: fixture('fake-acp.mjs'), args: [], env: { FAKE_LOG: log } }), false], // takes nothing while it works
+] as const) {
+  test(`${name}: words given to a permission request deny it, whatever they say`, async () => {
+    const { dir, log } = setup()
+    const provider = make(log)
+    const b = await startBridge(new SessionAdapter({ provider, cwd: dir }))
+    try {
+      const turnId = (await b.api('POST', '/turn', { text: 'go' })).json.turnId
+      const replies: any[] = []
+      const evs = await b.events(turnId, async (ev) => {
+        if (ev.type !== 'approval_request') return
+        if (ev.options) return void (await b.api('POST', '/approve', { id: ev.id, choice: 'once', option: ev.options[0] }))
+        replies.push((await b.api('POST', '/approve', { id: ev.id, text: 'yes, allow it' })).json)
+      }) as any[]
+      assert.ok(replies.length > 0)
+      for (const r of replies) assert.deepEqual([r.denied, r.sent], [true, sent])
+      assert.ok(evs.filter((e) => e.type === 'approval_resolved' && e.by === 'user' && !e.option).every((e) => e.choice === 'deny'))
+    } finally {
+      await b.close()
+      await provider.dispose()
+    }
+  })
+}

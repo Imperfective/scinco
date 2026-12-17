@@ -311,6 +311,7 @@ $('f').onsubmit = async (e) => {
       const r = await api('POST', '/approve', { id: pendingAsk.id, text })
       add('me', text); $('text').value = ''
       pendingAsk.box.querySelectorAll('button').forEach((x) => (x.disabled = true)); pendingAsk.done()
+      if (r.denied) add('', r.sent ? '명령은 거부하고 말을 전했어요' : '명령은 거부했어요. 말은 못 전했으니 일이 끝난 뒤 다시 보내세요')
       if (r.turnId && r.turnId !== current) { if (current) nextTurn = r.turnId; else follow(r.turnId) }
       return
     }

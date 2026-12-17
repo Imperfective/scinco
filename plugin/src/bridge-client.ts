@@ -224,3 +224,13 @@ export class BridgeClient {
     }
   }
 }
+
+/**
+ * Words given while a permission request (allow or deny, no options) is open: the command is denied first, then they go as
+ * an instruction. Null: denied, but the bot takes no instruction while it works. Never through /approve with the
+ * words: bridges up to 0.8.10 take any words there as "allow".
+ */
+export async function denyAndTell(c: Pick<BridgeClient, 'approve' | 'steer'>, id: string, text: string): Promise<{ turnId: string; steered: boolean } | null> {
+  await c.approve(id, 'deny')
+  return c.steer(text).catch(() => null)
+}
