@@ -6,9 +6,9 @@
 // session it shows, the view, what is typed. Looking around here never moves the glasses.
 
 import type { BridgeClient } from './bridge-client'
-import { ChatLog, PAGE, SessionLog, blocksOf, choicesOf, itemsOf, turnOf, type Item } from './chat.ts'
+import { ChatLog, PAGE, SessionLog, blocksOf, choicesOf, clockOf, dayLabel, groupsOf, itemsOf, turnOf, whenOf, type Block, type Item, type Row, type Span } from './chat.ts'
 import { drawBoxes } from './draw.ts'
-import { APP_NAME, t as tr } from './i18n.ts'
+import { t as tr } from './i18n.ts'
 import type { MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
 import {
@@ -76,6 +76,8 @@ let level: PhoneLevel = 'chat'
 let session: string | null = null
 let view: PhoneView = 'chat'
 let settingsOpen = false
+/** The sheet to switch bot or PC and to reach the lists and the settings. */
+let sheetOpen = false
 /** The setup card is needed (no PC yet, or it cannot be reached); `peek`: the owner looks at the glasses view meanwhile. */
 let setupOn = false
 let peek = false
@@ -89,6 +91,8 @@ let delArmed = false
 /** 작업 현황 정리: its lines, null while it loads. */
 let status: string[] | null | undefined
 let devices: DeviceInfo[] | null = null
+/** The settings row whose choices are open (모델, 노력). */
+let pickOpen: '' | 'model' | 'effort' = ''
 /** Where the next message goes: to the bot or a new session; in a session: straight to it, or to the bot about it. */
 let mode: 'bot' | 'new' | 'direct' | 'tell' = 'bot'
 let boxes: Box[] = []
@@ -131,6 +135,7 @@ export function phoneGo(to: PhoneLevel, id: string | null = null): void {
   level = to
   session = to === 'chat' ? id : null
   settingsOpen = false
+  sheetOpen = false
   armed = ''
   botMenu = ''
   offAsk = false
@@ -171,15 +176,15 @@ function loadDraft(): void {
   grow()
 }
 
+/** Back always ends at the open bot's conversation; the sheet (☰ or the title) leads everywhere else. */
 function goBack(): void {
+  if (sheetOpen) return closeSheet()
   if (settingsOpen) return closeSettings()
   if (view === 'glasses') return setView('chat')
-  if (level === 'chat' && session) return phoneGo('chat')
-  if (level === 'sessions') return phoneGo('chat')
-  if (level === 'chat' && !host.singleBot()) return lists('bots')
-  return lists('pcs')
+  return phoneGo('chat')
 }
-const canBack = () => settingsOpen || view === 'glasses' || (level === 'pcs' ? false : level !== 'bots' && !host.singleBot() || !!session || level === 'sessions' || host.isPublic || severalPcs(host.ui))
+/** The page is the open bot's conversation: ☰ in place of ←. */
+const atRoot = (page: string) => page === 'lv-chat' && !session
 
 function lists(to: 'pcs' | 'bots'): void {
   phoneGo(to)
@@ -188,7 +193,9 @@ function lists(to: 'pcs' | 'bots'): void {
 
 export function phoneSettings(open = true): void {
   settingsOpen = open
+  sheetOpen = false
   armed = ''
+  pickOpen = ''
   if (open) $('settings').scrollTop = 0
   phonePaint()
   if (open && host.ui.connected) void readSettings()
@@ -203,6 +210,7 @@ function closeSettings(): void {
 function setView(v: PhoneView): void {
   view = v
   settingsOpen = false
+  sheetOpen = false
   peek = v === 'glasses'
   void host.save('phone_view', v)
   phonePaint()
@@ -267,9 +275,12 @@ export function phonePaint(now?: { boxes: Box[]; mirror: string }): void {
   }
   const page = settingsOpen ? 'settings' : setupOn && !peek ? 'setuppage' : view === 'glasses' ? 'glassview' : `lv-${level}`
   for (const id of ['settings', 'setuppage', 'glassview', 'lv-pcs', 'lv-bots', 'lv-sessions', 'lv-chat']) $(id).hidden = id !== page
+  // The session row lives in the top layer; only the conversation has it (paintStrip decides there).
+  if (page !== 'lv-chat') $('strip').hidden = true
   paintHeader(page, s)
   paintLink(page)
   paintDelete()
+  paintSheet(page)
   if (page === 'settings') paintSettings(s)
   else if (page === 'glassview') paintGlasses()
   else if (page === 'lv-pcs') paintPcs()
@@ -277,6 +288,9 @@ export function phonePaint(now?: { boxes: Box[]; mirror: string }): void {
   else if (page === 'lv-sessions') paintSessions()
   else if (page === 'lv-chat') paintChat(s)
 }
+
+/** The info pages: a teal band with a round ✕ in place of the bar. */
+const INFO = new Set(['settings', 'lv-pcs', 'lv-bots'])
 
 function paintHeader(page: string, s?: Session): void {
   const { ui } = host
@@ -286,20 +300,139 @@ function paintHeader(page: string, s?: Session): void {
   let title = bot
   let sub = [several ? pc : '', isGroup(ui) || ui.bot.remote || !ui.settings ? '' : settingsText(ui.settings)].filter(Boolean).join(' · ')
   if (page === 'settings') [title, sub] = [tr('설정'), '']
-  else if (page === 'setuppage') [title, sub] = [APP_NAME, '']
+  else if (page === 'setuppage') [title, sub] = ['', ''] // the page says the name itself
   else if (page === 'lv-pcs') [title, sub] = [tr('PC 목록'), '']
-  else if (page === 'lv-bots') [title, sub] = [several ? pc : tr('봇'), several ? tr('봇') : '']
+  else if (page === 'lv-bots') [title, sub] = [several ? tr('{0} 의 봇', pc) : tr('봇'), '']
   else if (page === 'lv-sessions') [title, sub] = [tr('세션'), bot]
   else if (page === 'glassview') sub = tr('안경에 보이는 화면')
   else if (s) [title, sub] = [s.name, `${s.item ? tr('Orca 항목 #{0}', s.item.number) : tr(s.state === 'answer' ? '답변 필요' : s.state === 'working' ? '작업 중' : '지난 세션')} · ${bot}`]
-  if (changed('header', [title, sub, page, view, canBack()])) {
+  if (changed('header', [title, sub, page, view, session])) {
+    const root = atRoot(page)
+    const setup = page === 'setuppage'
+    const band = INFO.has(page)
+    $('chrome').classList.toggle('band', band)
     $('title').textContent = title
     $('sub').textContent = sub
     $('sub').hidden = !sub
-    $('back').style.visibility = page !== 'setuppage' && canBack() ? '' : 'hidden'
-    for (const v of ['chat', 'glasses'] as const) $(`v-${v}`).setAttribute('aria-selected', String(page === 'glassview' ? v === 'glasses' : v === 'chat'))
-    $('gear').setAttribute('aria-pressed', String(page === 'settings'))
+    $('menu').hidden = !root
+    $('back').hidden = root || setup
+    $('back').setAttribute('aria-label', band ? tr('닫기') : tr('뒤로'))
+    // The title opens the sheet too, except where there is nothing to switch.
+    const sheet = !band && !setup
+    $('chev').style.display = sheet ? '' : 'none'
+    $('where').tabIndex = sheet ? 0 : -1
+    $('where').setAttribute('aria-label', sheet ? tr('{0}: 봇·PC 바꾸기', title) : title)
+    $('v-glasses').hidden = band
+    $('v-glasses').setAttribute('aria-pressed', String(page === 'glassview'))
+    $('v-info').hidden = band || setup
   }
+}
+
+// ── The sheet: switch bot or PC, reach the lists and the settings ─────────────────────────────
+function openSheet(): void {
+  sheetOpen = true
+  armed = ''
+  // The bots and PCs are read every 5 s (main.ts): the sheet shows what is known now.
+  phonePaint()
+  ;($('sheet').querySelector('.here') as HTMLElement | null ?? $('sheet').querySelector('button'))?.focus({ preventScroll: true })
+}
+function closeSheet(): void {
+  if (!sheetOpen) return
+  sheetOpen = false
+  phonePaint()
+}
+
+/** Line icons (24×24, drawn with a stroke). */
+const ICON = {
+  sessions: 'M4 6h16M4 12h16M4 18h10',
+  bots: 'M5 9h14v10H5zM12 5v4M9.5 14h.01M14.5 14h.01M3 13v2M21 13v2',
+  pcs: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  glasses: 'M3 14a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M14 14a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M10 13.5c1.2-.8 2.8-.8 4 0',
+  chat: 'M4 5h16v11H9l-5 4z',
+  settings: 'M4 7h9M19 7h1M4 17h1M11 17h9M13.4 7a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0-5.2 0M5.4 17a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0-5.2 0',
+  add: 'M12 5v14M5 12h14',
+  person: 'M12 12a4 4 0 1 0 0-8a4 4 0 1 0 0 8M4.5 20.5a7.5 7.5 0 0 1 15 0',
+  file: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4',
+  check: 'M4.5 12.5l4.5 4.5 10.5-10.5',
+  steps: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  model: 'M8 8h8v8H8zM10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3',
+  effort: 'M4 17a8 8 0 1 1 16 0M12 17l4-5',
+  power: 'M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  close: 'M6 6l12 12M18 6L6 18',
+  status: 'M4 20V10M10 20V4M16 20v-7M20 20H3',
+} as const
+type IconName = keyof typeof ICON
+
+function opt(cls: string, mark: HTMLElement, name: string, meta: string, here: boolean, tap: () => void): HTMLButtonElement {
+  const b = button(`opt${here ? ' here' : ''}${cls ? ` ${cls}` : ''}`, '', tap)
+  const t = el('span', 'ot')
+  t.append(el('b', '', name))
+  if (meta) t.append(el('small', '', meta))
+  b.append(mark, t)
+  // The open one is marked by an accent bar (CSS) and for screen readers.
+  if (here) b.setAttribute('aria-current', 'true')
+  return b
+}
+/** The first letter of a name, for its avatar. */
+const initial = (name: string) => (Array.from(name.trim())[0] ?? '?').toUpperCase()
+/** A small round avatar (a letter or an icon) with a dot for how it is doing. */
+function mini(mark: string | IconName, state = '', on = false): HTMLElement {
+  const m = el('span', `mini${on ? ' on' : ''}`)
+  if (mark in ICON) m.append(svgIcon(ICON[mark as IconName]))
+  else m.textContent = mark
+  if (state) m.append(el('span', `dot ${state}`))
+  m.setAttribute('aria-hidden', 'true')
+  return m
+}
+function svgIcon(d: string): HTMLElement {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d', d)
+  svg.append(path)
+  return svg as unknown as HTMLElement
+}
+
+function paintSheet(page: string): void {
+  const { ui } = host
+  const show = sheetOpen && page !== 'settings' && page !== 'setuppage'
+  $('scrim').hidden = $('sheet').hidden = !show
+  if (!show) return void keys.delete('sheet')
+  const pcs = ui.pcs ?? []
+  if (!changed('sheet', [ui.bot.id, ui.bots.map((b) => [b.id, b.name, b.state, b.live, b.group]), ui.pc, pcs.map((p) => [p.key, p.name, p.state, pcCardState(p)]), view, session])) return
+  const box = $('sheet')
+  box.replaceChildren(el('div', 'grab'), el('h2', '', tr('봇·PC 바꾸기')))
+  box.setAttribute('aria-label', tr('봇·PC 바꾸기'))
+  const pc = currentPc(ui)
+  const word = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
+  box.append(el('h3', '', pc && severalPcs(ui) ? tr('{0} 의 봇', pc.name) : tr('봇')))
+  for (const b of ui.bots) {
+    const here = b.id === ui.bot.id && !session && view === 'chat'
+    box.append(opt('', mini(initial(b.name), b.group ? 'group' : b.state), b.name, b.group ? botCardState(b) : `${word[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`, here, () => {
+      sheetOpen = false
+      if (b.id === ui.bot.id) return phoneGo('chat')
+      void openBot(b.id)
+    }))
+  }
+  if (!ui.bots.length) box.append(opt('', mini(initial(botName(ui))), botName(ui), '', !session, () => phoneGo('chat')))
+  if (pcs.length > 1) {
+    box.append(el('h3', '', tr('PC')))
+    for (const p of pcs) box.append(opt('', mini('pcs', p.state), p.name, pcCardState(p), p.key === ui.pc, () => {
+      sheetOpen = false
+      if (p.key === ui.pc) return lists('bots')
+      void told(host.openPc(p.key))
+    }))
+  }
+  box.append(el('h3', '', tr('메뉴')))
+  const go = (icon: IconName, name: string, tap: () => void) => box.append(opt('act', svgIcon(ICON[icon]), name, '', false, tap))
+  if (!isGroup(ui)) go('sessions', tr('세션 전체'), () => phoneGo('sessions'))
+  if (!host.singleBot()) go('bots', tr('봇 관리 · 새 봇'), () => lists('bots'))
+  go('pcs', tr('PC 목록 · PC 추가'), () => lists('pcs'))
+  go(view === 'glasses' ? 'chat' : 'glasses', view === 'glasses' ? tr('채팅으로 돌아가기') : tr('안경 화면 보기'), () => setView(view === 'glasses' ? 'chat' : 'glasses'))
+  go('settings', tr('설정'), () => phoneSettings())
 }
 
 /** Not connected: what is going on, and how to go on. */
@@ -328,44 +461,127 @@ function paintGlasses(): void {
   svg.setAttribute('aria-label', mirror)
 }
 
-// ── PCs, bots, sessions ─────────────────────────────────────────────────────────────────────
-function card(here: boolean, name: string, state: string, lines: string[], tap: () => void): HTMLButtonElement {
-  const c = button(here ? 'card here' : 'card', '', tap)
-  const t = el('div', 't')
-  t.append(el('b', '', name), el('small', '', state))
-  c.append(t, ...lines.filter(Boolean).map((l) => el('div', 's', l)))
-  return c
+// ── PCs, bots, sessions: info pages (a heading, three tiles for what is used most, then rows) ──
+interface Tile { icon: IconName; label: string; tap: () => void }
+
+function infoTop(box: HTMLElement, mark: HTMLElement, name: string, sub: string, tiles: Tile[], more: HTMLElement[] = []): void {
+  const head = el('div', 'ihead')
+  const t = el('div')
+  t.append(el('b', '', name))
+  if (sub) t.append(el('small', '', sub))
+  head.append(mark, t)
+  const row = el('div', 'tiles')
+  for (const x of tiles.slice(0, 3)) {
+    const b = button('tile', '', x.tap)
+    b.append(svgIcon(ICON[x.icon]), el('span', '', x.label))
+    row.append(b)
+  }
+  box.replaceChildren(head, ...more, ...(tiles.length ? [row] : []), el('hr', 'sep'))
+}
+
+/** A row: icon, label (and grey lines under it), a grey value and a chevron on the right. */
+function lrow(cls: string, icon: HTMLElement | null, label: string, o: { sub?: string[]; val?: string; chev?: boolean }, tap: () => void): HTMLButtonElement {
+  const b = button(`lrow${cls ? ` ${cls}` : ''}`, '', tap)
+  const t = el('span', 'lt')
+  t.append(el('span', '', label))
+  for (const x of o.sub ?? []) if (x) t.append(el('small', '', x))
+  if (icon) b.append(icon)
+  b.append(t)
+  if (o.val) b.append(el('span', 'val', o.val))
+  if (o.chev !== false) {
+    const c = svgIcon('M9 6l6 6-6 6')
+    c.setAttribute('class', 'chev')
+    b.append(c)
+  }
+  return b
+}
+
+/** Scrolls to a box on the page and puts the cursor in it. */
+function focusOn(id: string): void {
+  const e = $(id)
+  e.scrollIntoView({ block: 'center' })
+  e.focus({ preventScroll: true })
+}
+
+const tile = {
+  sessions: (): Tile => ({ icon: 'sessions', label: tr('세션 전체'), tap: () => phoneGo('sessions') }),
+  bots: (): Tile => ({ icon: 'bots', label: tr('봇'), tap: () => lists('bots') }),
+  pcs: (): Tile => ({ icon: 'pcs', label: tr('PC 목록'), tap: () => lists('pcs') }),
+  glasses: (): Tile => ({ icon: 'glasses', label: tr('안경 화면'), tap: () => setView('glasses') }),
+  settings: (): Tile => ({ icon: 'settings', label: tr('설정'), tap: () => phoneSettings() }),
 }
 
 function paintPcs(): void {
   const { ui } = host
-  if (!changed('pcs', [ui.pc, ui.pcs?.map((p) => [p.key, p.name, p.state, p.up, pcCardState(p), pcCardLine(p), p.note, p.bots.length]), armed])) return
+  const adding = !$('addpc').hidden
+  if (!changed('pcs', [ui.pc, ui.pcs?.map((p) => [p.key, p.name, p.state, p.up, pcCardState(p), pcCardLine(p), p.note, p.bots.length]), armed, adding, host.singleBot()])) return
+  const pc = currentPc(ui)
+  const tiles: Tile[] = []
+  if (adding) tiles.push({ icon: 'add', label: tr('PC 추가'), tap: () => focusOn('pc-addr') })
+  if (!host.singleBot()) tiles.push(tile.bots())
+  tiles.push(tile.glasses(), tile.settings())
+  infoTop($('pcinfo'), mini('pcs', pc?.state ?? '', true), pc?.name ?? tr('PC'), pc ? pcCardState(pc) : '', tiles)
   const list = $('pclist')
+  const danger = $('pcdanger')
   list.replaceChildren()
+  danger.replaceChildren()
   for (const p of ui.pcs ?? []) {
-    list.append(card(p.key === ui.pc, `${PC_ICON[p.state]} ${p.name}`, pcCardState(p), [pcCardLine(p), p.note && p.bots.length ? p.note : ''], () => void told(host.openPc(p.key))))
+    const here = p.key === ui.pc
+    list.append(lrow(here ? 'here' : '', mini('pcs', p.state, here), p.name, { sub: [pcCardState(p), pcCardLine(p), p.note && p.bots.length ? p.note : ''] }, () => void told(host.openPc(p.key))))
     const what = host.canRemovePc(p)
-    if (what) list.append(button('kill small', armed === `pc/${p.key}` ? tr('한 번 더: {0}', what) : what, () => second(`pc/${p.key}`, () => void host.removePc(p).then(() => phoneNote(tr('{0} 을(를) 목록에서 뺐어요', p.name)), (err) => phoneNote(errText(err))))))
+    if (!what) continue
+    const key = `pc/${p.key}`
+    danger.append(lrow(`danger${armed === key ? ' armed' : ''}`, svgIcon(ICON.close), armed === key ? tr('한 번 더: {0}', what) : what, { sub: [p.name], chev: false },
+      () => second(key, () => void host.removePc(p).then(() => phoneNote(tr('{0} 을(를) 목록에서 뺐어요', p.name)), (err) => phoneNote(errText(err))))))
   }
   if (!list.childElementCount) list.append(el('div', 'empty', tr('불러오는 중…')))
+  if (danger.childElementCount) danger.prepend(el('hr', 'sep'))
+}
+
+/**
+ * A bot as a chat room: its avatar and name, its last words on one line, when, and a badge while it works or waits.
+ * (GET /bots already has the last line and the time.)
+ */
+function roomRow(b: Ui['bots'][number], here: boolean): HTMLButtonElement {
+  const r = button(`room${here ? ' here' : ''}`, '', () => void openBot(b.id))
+  const t = el('span', 'rt')
+  const top = el('span', 'r1')
+  top.append(el('b', '', b.name))
+  if (b.updatedAt) top.append(el('time', '', whenOf(b.updatedAt)))
+  const line = el('span', 'r2')
+  line.append(el('span', 'pv', b.last || (b.group ? botCardState(b) : b.purpose) || tr('아직 말이 없어요')))
+  if (b.state === 'answer') line.append(el('span', 'badge warn', b.asks && b.asks > 1 ? tr('답변 필요 {0}', b.asks) : tr('답변 필요')))
+  else if (b.state === 'working') line.append(el('span', 'badge', b.live ? tr('작업 중 {0}', b.live) : tr('작업 중')))
+  t.append(top, line)
+  r.append(mini(b.group ? 'sessions' : initial(b.name), '', here), t)
+  if (here) r.setAttribute('aria-current', 'true')
+  return r
 }
 
 function paintBots(): void {
   const { ui } = host
   const pc = currentPc(ui)
   const own = ownPc(pc)
-  if (!changed('bots', [ui.bot.id, ui.bots, pc?.key, pc?.state, pc?.note, armed, botMenu, ui.canCreate])) return
+  const canMake = ui.canCreate !== false && own
+  if (!changed('bots', [ui.bot.id, ui.bots, pc?.key, pc?.state, pc?.note, armed, botMenu, ui.canCreate, own, host.singleBot()])) return
+  const word = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
+  const state = (b: (typeof ui.bots)[number]) => (b.group ? botCardState(b) : `${word[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`)
+  const cur = ui.bots.find((b) => b.id === ui.bot.id)
+  const tiles: Tile[] = []
+  if (canMake) tiles.push({ icon: 'add', label: tr('새 봇'), tap: () => focusOn('botname') })
+  if (!isGroup(ui)) tiles.push(tile.sessions())
+  tiles.push(tile.settings(), tile.pcs())
+  infoTop($('botinfo'), mini(initial(botName(ui)), cur ? (cur.group ? 'group' : cur.state) : '', true), botName(ui), [severalPcs(ui) ? pc?.name ?? '' : '', cur ? state(cur) : ''].filter(Boolean).join(' · '), tiles)
   const list = $('blist')
   list.replaceChildren()
   if (pc && pc.state !== 'on') list.append(el('div', 'empty', pc.note ?? pcCardState(pc)))
-  const icon = { answer: '●', working: '●', idle: '○' } as const
-  const word = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
   for (const b of ui.bots) {
-    const c = card(b.id === ui.bot.id, `${b.group ? '◇' : icon[b.state]} ${b.name}`, b.group ? botCardState(b) : `${word[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`,
-      [b.purpose, b.last ? `› ${b.last}` : tr('아직 말이 없어요')], () => void openBot(b.id))
+    const here = b.id === ui.bot.id
     // Groups (0.7.2) cannot be turned off or deleted: they are not bots.
-    if (b.default || b.group || b.remote || !own) {
-      list.append(c)
+    const fixed = b.default || b.group || b.remote || !own
+    const r = roomRow(b, here)
+    if (fixed) {
+      list.append(r)
       continue
     }
     const more = button('icon', '⋯', () => {
@@ -374,10 +590,12 @@ function paintBots(): void {
       phonePaint()
     })
     more.setAttribute('aria-label', tr('{0}: 끄기, 삭제', b.name))
+    more.setAttribute('aria-expanded', String(botMenu === b.id))
     const row = el('div', 'line')
-    row.append(c, more)
+    row.append(r, more)
     list.append(row)
     if (botMenu !== b.id) continue
+    const under = el('div', 'under')
     const acts = el('div', 'acts')
     acts.append(
       button('kill small', armed === `off/${b.id}` ? tr('한 번 더 눌러 {0} 끄기', b.name) : tr('봇 끄기'), () => second(`off/${b.id}`, () => {
@@ -386,9 +604,10 @@ function paintBots(): void {
       })),
       button('kill small', tr('봇 삭제'), () => askDelete(b.id, b.name)),
     )
-    list.append(acts)
+    under.append(acts)
+    list.append(under)
   }
-  $('newbot').hidden = ui.canCreate === false || !own
+  $('newbot').hidden = !canMake
   $('botmake').textContent = armed === 'newbot' ? tr('한 번 더 눌러 만들기') : tr('+ 새 봇 만들기')
 }
 
@@ -473,7 +692,9 @@ function paintSessions(): void {
     box.append(b)
   }
   if (group) box.append(el('div', 'empty', tr('{0}: 다른 곳에서 이 서버에 띄운 세션이에요.', bot)))
-  for (const r of rows) box.append(card(false, `${S_ICON[r.state]} ${r.name}`, tr(r.state === 'answer' ? '답변 필요' : r.state === 'working' ? '작업 중' : '지난 세션'), [r.summary], () => phoneGo('chat', r.main ? null : r.id)))
+  const list = el('div', 'rows')
+  for (const r of rows) list.append(lrow('', mini('sessions', r.state === 'done' ? '' : r.state), r.name, { sub: [tr(r.state === 'answer' ? '답변 필요' : r.state === 'working' ? '작업 중' : '지난 세션'), r.summary] }, () => phoneGo('chat', r.main ? null : r.id)))
+  box.append(list)
   if (!rows.length) box.append(el('div', 'empty', tr('아직 세션이 없어요.')))
   if (note) box.append(el('div', 'empty', note))
   if (past) box.append(button('kill wide', armed === 'closeall' ? tr('한 번 더 눌러 {0}개 닫기', past) : tr('지난 세션 모두 닫기 ({0})', past), () => second('closeall', () => void closePast())))
@@ -586,13 +807,20 @@ function paintItems(items: Item[], more: number): void {
     want.push(d!.node)
   }
   if (more) put('older', String(more), () => button('older alt small', tr('이전 대화 보기 ({0})', more), older))
-  for (const it of items) {
+  const bot = botName(host.ui)
+  // Each sender's message starts with its avatar, name and time; a date line where the day changes.
+  for (const row of groupsOf(items)) {
+    const it = row.item
+    if (row.day !== undefined) {
+      const day = dayLabel(row.day)
+      put(`day/${day}`, day, () => el('div', 'day', day))
+    }
     const mark = it.k === 'ask' ? [armed.startsWith(`ask/${it.ask.id}/`) ? armed : '', asking] : it.k === 'me' ? it.pending?.state : ''
-    put(it.key, JSON.stringify([it, mark]), () => itemNode(it))
+    put(it.key, JSON.stringify([it, mark, row.head, row.side === 'bot' ? bot : '']), () => rowNode(row, bot))
   }
   const s = openSession()
   const ask = s && sessionAsk(s)
-  if (ask) put(ask.key, ask.sig, ask.make)
+  if (ask) put(ask.key, ask.sig, () => talkRow('bot', false, ask.make(), bot))
   for (const [k, d] of drawn) if (!seen.has(k)) (d.node.remove(), drawn.delete(k))
   want.forEach((n, i) => box.children[i] !== n && box.insertBefore(n, box.children[i] ?? null))
   if (stick) toEnd()
@@ -608,28 +836,106 @@ function older(): void {
   void loadChat()
 }
 
-function bubble(cls: string, text: string): HTMLElement {
-  const b = el('div', `b ${cls}`)
-  for (const x of blocksOf(text)) {
-    if (x.code) {
-      b.append(el('pre', '', x.text))
-      continue
-    }
-    const p = el('p', x.head ? 'h' : '')
-    for (const t of x.spans) p.append(t.code ? el('code', '', t.text) : t.b ? el('b', '', t.text) : t.text)
-    b.append(p)
+/** A reply's text as elements. Only text nodes: nothing the bot wrote is ever read as HTML. */
+export function mdNode(text: string): HTMLElement {
+  const box = el('div', 'md')
+  const spans = (into: HTMLElement, list: Span[]) => {
+    for (const t of list) into.append(t.code ? el('code', '', t.text) : t.b ? el('b', '', t.text) : document.createTextNode(t.text))
+    return into
   }
-  return b
+  for (const x of blocksOf(text) as Block[]) {
+    if (x.code) box.append(codeNode(x.lang, x.text))
+    else if (x.list) {
+      const l = el(x.list)
+      if (x.list === 'ol' && x.start !== 1) l.setAttribute('start', String(x.start))
+      for (const item of x.items) l.append(spans(el('li'), item))
+      box.append(l)
+    } else box.append(spans(el('p', x.head ? 'h' : ''), x.spans))
+  }
+  return box
 }
 
-function itemNode(it: Item): HTMLElement {
+/** A code block: its language and a copy button above it. */
+function codeNode(lang: string, text: string): HTMLElement {
+  const box = el('div', 'code')
+  const head = el('div', 'ch')
+  const pre = el('pre', '', text)
+  const copy = button('', tr('복사'), () => {
+    const done = () => phoneNote(tr('복사했어요'), 2500)
+    const fail = () => {
+      // No clipboard in this WebView: the text is selected to copy by hand.
+      const r = document.createRange()
+      r.selectNodeContents(pre)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      sel?.addRange(r)
+      phoneNote(tr('복사하지 못했어요. 선택된 글을 길게 눌러 복사하세요.'))
+    }
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, fail)
+    else fail()
+  })
+  copy.setAttribute('aria-label', tr('코드 복사'))
+  head.append(el('span', '', lang || tr('코드')), copy)
+  pre.translate = false
+  box.append(head, pre)
+  return box
+}
+
+/** A message row: the avatar column, then (where a sender starts) the name and time over what was said. */
+function talkRow(side: 'me' | 'bot', head: boolean, body: HTMLElement, bot: string, it?: Item): HTMLElement {
+  const p = it?.k === 'me' ? it.pending : undefined
+  const m = el('div', `m ${side}${head ? ' head' : ''}${p ? ` ${p.state}` : ''}`)
+  const mb = el('div', 'mb')
+  if (head) {
+    const av = el('span', 'av')
+    if (side === 'me') av.append(svgIcon(ICON.person))
+    else av.textContent = initial(bot)
+    av.setAttribute('aria-hidden', 'true')
+    const h = el('div', 'mh')
+    h.append(el('b', '', side === 'me' ? tr('나') : bot))
+    const at = it?.k === 'me' || it?.k === 'bot' ? it.at : undefined
+    if (at) {
+      const t = el('time', '', clockOf(at))
+      t.dateTime = new Date(at).toISOString()
+      h.append(t)
+    } else if (p?.state === 'sending') h.append(el('span', '', tr('보내는 중…')))
+    m.append(av)
+    mb.append(h)
+  }
+  mb.append(body)
+  m.append(mb)
+  return m
+}
+
+function rowNode(r: Row, bot: string): HTMLElement {
+  const body = itemNode(r.item, r.head)
+  return r.side === 'page' ? body : talkRow(r.side, r.head, body, bot, r.item)
+}
+
+/** What changed and the tests, as a box under the reply (like a file in a messenger). */
+function factsNode(it: Extract<Item, { k: 'bot' }>): HTMLElement | null {
+  if (!it.files?.length && !it.tests) return null
+  const box = el('div', 'facts')
+  const line = (icon: IconName, title: string, sub: string) => {
+    const r = el('div', 'fact')
+    const t = el('div')
+    t.append(el('b', '', title))
+    if (sub) t.append(el('small', '', sub))
+    r.append(svgIcon(ICON[icon]), t)
+    box.append(r)
+  }
+  if (it.files?.length) line('file', tr('바뀐 파일 {0}개', it.files.length), it.files.map((f) => f.split('/').pop()).join(', '))
+  if (it.tests) line('check', tr('테스트 {0} 통과{1}', it.tests.passed, ''), it.tests.failed ? tr('실패 {0}개', it.tests.failed) : tr('실패 없음'))
+  return box
+}
+
+function itemNode(it: Item, head = false): HTMLElement {
   switch (it.k) {
     case 'me': {
-      const b = el('div', `b me${it.pending ? ` ${it.pending.state}` : ''}`)
+      const b = el('div', 'text')
       b.append(el('p', '', it.text))
-      if (it.at) b.append(el('time', '', shortTime(it.at)))
       const p = it.pending
-      if (p?.state === 'sending') b.append(el('time', '', tr('보내는 중…')))
+      if (p?.state === 'sending' && !head) b.append(el('small', '', tr('보내는 중…')))
       if (p?.state === 'failed') {
         const why = el('div', 'why')
         why.append(el('span', '', tr('못 보냈어요: {0}', p.error ?? '')), button('small alt', tr('다시 쓰기'), () => {
@@ -646,24 +952,49 @@ function itemNode(it: Item): HTMLElement {
       return b
     }
     case 'bot': {
-      const b = bubble(it.bad ? 'bot bad' : 'bot', it.text)
-      if (it.facts) b.append(el('div', 'facts', it.facts))
-      if (it.at) b.append(el('time', '', shortTime(it.at)))
+      const b = el('div', `bot${it.bad ? ' bad' : ''}${it.live ? ' live' : ''}`)
+      b.append(mdNode(it.text))
+      const f = factsNode(it)
+      if (f) b.append(f)
       return b
     }
     case 'steps': {
       const d = el('details', 'steps')
       const ol = el('ol')
       ol.append(...it.list.map((x) => el('li', '', x)))
-      d.append(el('summary', '', tr('한 일 {0}단계', it.list.length)), ol)
+      const sum = el('summary')
+      sum.append(svgIcon(ICON.steps), el('span', '', tr('한 일 {0}단계', it.list.length)))
+      d.append(sum, ol)
       return d
     }
     case 'work': {
-      const w = el('div', 'work')
-      w.append(el('i'), el('span', '', it.text))
-      return w
+      // Typing: three dots in a small bubble and a short quiet line; what it ran opens under it.
+      const dots = el('span', 'dots')
+      dots.append(el('i'), el('i'), el('i'))
+      const line = el('span', '', it.text)
+      line.setAttribute('role', 'status')
+      if (!it.list?.length) {
+        const w = el('div', 'work')
+        w.append(dots, line)
+        return w
+      }
+      const d = el('details', 'steps typing')
+      const sum = el('summary')
+      sum.append(dots, line)
+      const ol = el('ol')
+      ol.append(...it.list.map((x) => el('li', '', x)))
+      d.append(sum, ol)
+      return d
     }
-    case 'note': return el('div', 'note', it.text)
+    case 'note': {
+      if (it.key !== 'hello') return el('div', 'note', it.text)
+      // An empty conversation: the bot's avatar and name, big, and what to do.
+      const h = el('div', 'hello')
+      const av = el('span', 'av', initial(botName(host.ui)))
+      av.setAttribute('aria-hidden', 'true')
+      h.append(av, el('b', '', botName(host.ui)), el('span', '', it.text))
+      return h
+    }
     case 'error': return el('div', 'error', tr('오류: {0}', it.text))
     case 'loading': return el('div', 'note', tr('불러오는 중…'))
     case 'retry': {
@@ -688,7 +1019,7 @@ function askNode(it: Extract<Item, { k: 'ask' }>): HTMLElement {
     const key = `ask/${a.id}/${i}`
     const on = armed === key
     const label = `${c.n ? `${c.n} ` : ''}${c.label}${c.rec ? tr(' (추천)') : ''}`
-    const b = button(on ? 'armed' : c.rec ? 'rec' : '', on ? tr('한 번 더 눌러 확인: {0}', label) : label, () => {
+    const b = button(on ? 'armed' : c.rec ? 'rec' : c.arm ? 'risky' : '', on ? tr('한 번 더 눌러 확인: {0}', label) : label, () => {
       const go = () => {
         asking = a.id
         void told(host.answer(c.option, c.choice)).finally(() => {
@@ -728,7 +1059,7 @@ function sessionAsk(s: Session): { key: string; sig: string; make: () => HTMLEle
         const key = `sask/${s.id}/${step}/${i}`
         const text = d ? d.options[i].label : `${b.n}. ${plain.options[i]}`
         const on = armed === key
-        const x = button(on ? 'armed' : b.rec ? 'rec' : '', on ? tr('한 번 더 눌러 확인: {0}', choiceText(b)) : choiceText(b), () => {
+        const x = button(on ? 'armed' : b.rec ? 'rec' : b.arm ? 'risky' : '', on ? tr('한 번 더 눌러 확인: {0}', choiceText(b)) : choiceText(b), () => {
           if (b.arm) second(key, () => void post(text, 'direct'))
           else void post(text, 'direct')
         })
@@ -752,6 +1083,8 @@ function paintStrip(s?: Session): void {
   const rows = homeItems(ui).filter((x) => !x.kind && !x.main && !x.test)
   const live = rows.filter((x) => x.state !== 'done').slice(0, 12)
   if (s && !live.includes(s)) live.unshift(s)
+  // Nothing runs beside the bot: no row (all sessions are in the sheet).
+  $('strip').hidden = !s && !live.length
   if (!changed('strip', [host.chatKey(), botName(ui), live.map((x) => [x.id, x.name, x.state]), s?.id, sessionsLabel(ui), ui.approval?.id])) return
   const strip = $('strip')
   const left = strip.scrollLeft
@@ -796,19 +1129,24 @@ function paintComposer(s?: Session): void {
   $('blocked').hidden = !blocked
   $('blocked').textContent = blocked ?? ''
   $('box').hidden = !!blocked
+  $('crow').hidden = !!blocked
   $<HTMLTextAreaElement>('prompt').placeholder = hint
   $<HTMLButtonElement>('send').disabled = !ui.connected
   const stop = $('stop')
   stop.hidden = !!s || group || !running || !ui.connected
-  stop.textContent = armed === 'stop' ? tr('한 번 더: 멈추기') : tr('멈추기')
+  const word = armed === 'stop' ? tr('한 번 더: 멈추기') : tr('멈추기')
+  stop.classList.toggle('armed', armed === 'stop')
+  stop.querySelector('span')!.textContent = word
+  stop.setAttribute('aria-label', word)
   grow() // the hint and the stop button change how the lines break
 }
 
-/** The box grows with the text, up to five lines. */
+/** The box grows with the text, up to six lines; send stands out once there is something to send. */
 function grow(): void {
   const box = $<HTMLTextAreaElement>('prompt')
   box.style.height = 'auto'
-  box.style.height = `${Math.max(44, Math.min(132, box.scrollHeight + 2))}px`
+  box.style.height = `${Math.max(44, Math.min(160, box.scrollHeight))}px`
+  $('send').classList.toggle('empty', !box.value.trim())
 }
 
 function submit(): void {
@@ -910,7 +1248,7 @@ async function readSettings(): Promise<void> {
   phonePaint()
 }
 
-/** The first box of the settings: the bot or the session whose conversation is open. */
+/** The settings as an info page: the bot or session whose conversation is open, its model and effort, then the rest. */
 function paintSettings(s?: Session): void {
   const { ui } = host
   const group = isGroup(ui)
@@ -919,13 +1257,22 @@ function paintSettings(s?: Session): void {
   const st = s ? (ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined) : group || !own ? undefined : ui.settings
   const live = s?.state !== 'done'
   const n = liveSessions(ui).filter((x) => x.canStop !== false).length
-  if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usageLines(st), armed, offAsk, own, n])) return
+  const pcName = currentPc(ui)?.name ?? ''
+  if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usageLines(st), armed, offAsk, own, n, pickOpen, pcName, severalPcs(ui), host.singleBot()])) return
+  // The heading: whose settings, where it runs, its model.
+  const where = s ? `${tr(s.state === 'answer' ? '답변 필요' : s.state === 'working' ? '작업 중' : '지난 세션')} · ${botName(ui)}` : [severalPcs(ui) ? pcName : '', st ? settingsText(st) : ''].filter(Boolean).join(' · ')
+  const tiles: Tile[] = []
+  if (!group) tiles.push(tile.sessions())
+  if (!host.singleBot()) tiles.push(tile.bots())
+  tiles.push(tile.pcs(), tile.glasses())
+  const usage = usageLines(st)
+  infoTop($('setinfo'), s ? mini('sessions', s.state === 'done' ? '' : s.state, true) : mini(initial(name), '', true), name, where, tiles, usage.length ? [el('div', 'usage', usage.join('\n'))] : [])
+  // 모델 and 노력: a row with the current one; tapped, its choices open under it.
   const box = $('chatset')
   box.hidden = !ui.connected || !!s?.item
-  box.replaceChildren(el('h2', '', name))
-  const usage = usageLines(st)
-  if (usage.length) box.append(el('div', 'usage', usage.join('\n')))
-  if (st) picks(box, st, async (change) => {
+  box.replaceChildren()
+  const pick = async (change: { model?: string; effort?: string }) => {
+    pickOpen = ''
     phoneNote(tr('바꾸는 중…'), 15_000)
     try {
       const c = host.client()
@@ -935,38 +1282,69 @@ function paintSettings(s?: Session): void {
       phoneNote(tr('바꾸기 실패: {0}', errText(err)))
     }
     host.draw()
-  })
-  else if (s ? s.settings : own && !group) box.append(el('div', 'empty', tr('불러오는 중…')))
+  }
+  if (st) {
+    if (st.busy) box.append(el('div', 'empty', st.busy))
+    const row = (key: 'model' | 'effort', icon: IconName, label: string, values: Array<{ id: string; label: string }>, current: string | null) => {
+      const open = pickOpen === key
+      const r = lrow(open ? 'open' : '', svgIcon(ICON[icon]), label, { val: values.find((v) => v.id === current)?.label ?? current ?? '—' }, () => {
+        pickOpen = open ? '' : key
+        phonePaint()
+      })
+      r.setAttribute('aria-expanded', String(open))
+      box.append(r)
+      if (!open) return
+      const wrap = el('div', 'pick')
+      const list = el('div')
+      list.append(...values.map((v) => {
+        const b = button(v.id === current ? '' : 'alt', v.id === current ? tr('{0} (지금)', v.label) : v.label, () => void pick({ [key]: v.id }))
+        b.setAttribute('aria-pressed', String(v.id === current))
+        return b
+      }))
+      wrap.append(list)
+      box.append(wrap)
+    }
+    row('model', 'model', tr('모델'), st.models, st.model)
+    if (st.efforts.length) row('effort', 'effort', tr('노력'), st.efforts.map((e) => ({ id: e, label: e })), st.effort)
+    else box.append(el('div', 'empty', tr('이 모델은 노력 단계가 없어요')))
+  } else if (s ? s.settings : own && !group) box.append(el('div', 'empty', tr('불러오는 중…')))
   else if (!s && !own) box.append(el('div', 'empty', tr('모델·노력과 끄기는 {0} 에서 해요.', currentPc(ui)?.name ?? tr('그 PC'))))
-  const acts = el('div', 'acts')
-  if (s && (!live || s.canStop)) {
-    const word = live ? tr('끄기') : tr('닫기')
-    acts.append(button('kill', armed === `kill/${s.id}` ? tr('한 번 더 눌러 {0}', word) : tr('세션 {0}', word), () => second(`kill/${s.id}`, () => void closeSession(s))))
+  // What cannot be taken back: red rows at the bottom.
+  const danger = $('dangerbox')
+  danger.replaceChildren()
+  if (ui.connected && !s?.item) {
+    if (s && (!live || s.canStop)) {
+      const word = live ? tr('끄기') : tr('닫기')
+      const key = `kill/${s.id}`
+      danger.append(lrow(`danger${armed === key ? ' armed' : ''}`, svgIcon(ICON[live ? 'power' : 'close']), armed === key ? tr('한 번 더 눌러 {0}', word) : tr('세션 {0}', word), { chev: false }, () => second(key, () => void closeSession(s))))
+    }
+    if (!s && own) {
+      danger.append(lrow('danger', svgIcon(ICON.power), tr('봇 끄기'), { chev: false }, () => {
+        offAsk = true
+        phonePaint()
+      }))
+      if (!group && !ui.bot.default) danger.append(lrow('danger', svgIcon(ICON.trash), tr('봇 삭제'), { chev: false }, () => askDelete(ui.bot.id, botName(ui))))
+    }
   }
-  if (!s && own) {
-    acts.append(button('kill', tr('봇 끄기'), () => {
-      offAsk = true
+  if (offAsk && !s && own) {
+    // The "확인 필요" pattern: the question, what happens, 1 취소 (추천) / 2 봇 끄기.
+    const ask = el('div', 'confirm')
+    ask.append(el('b', '', tr('확인 필요: {0} 를 끌까요?', name)),
+      el('div', '', group ? tr('이 서버에서 도는 세션 {0}개를 멈춰요. {1} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.', n, name)
+        : tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', name) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
+    const row = el('div', 'acts')
+    row.append(button('', tr('1 취소 (추천)'), () => {
+      offAsk = false
       phonePaint()
+    }), button('kill', tr('2 봇 끄기'), () => {
+      offAsk = false
+      void told(host.botOff(ui.bot.id))
     }))
-    if (!group && !ui.bot.default) acts.append(button('kill', tr('봇 삭제'), () => askDelete(ui.bot.id, botName(ui))))
+    ask.append(row)
+    danger.append(ask)
   }
-  if (acts.childElementCount) box.append(acts)
-  if (!offAsk || s) return
-  // The "확인 필요" pattern: the question, what happens, 1 취소 (추천) / 2 봇 끄기.
-  const ask = el('div', 'confirm')
-  ask.append(el('b', '', tr('확인 필요: {0} 를 끌까요?', name)),
-    el('div', '', group ? tr('이 서버에서 도는 세션 {0}개를 멈춰요. {1} 자체는 다른 컴퓨터에 있어 여기서 끌 수 없어요. 끝난 세션은 그대로예요.', n, name)
-      : tr('지금 하던 답{0}를 멈춰요. 폴더·대화·끝난 세션은 그대로예요. {1}', n ? tr('과 작업 중인 세션 {0}개', n) : '', ui.bot.default ? tr('{0} 는 목록에 남고 다음 말에 다시 일해요.', name) : tr('목록에서 빠지고, 같은 이름으로 만들면 돌아와요.'))))
-  const row = el('div', 'acts')
-  row.append(button('', tr('1 취소 (추천)'), () => {
-    offAsk = false
-    phonePaint()
-  }), button('kill', tr('2 봇 끄기'), () => {
-    offAsk = false
-    void told(host.botOff(ui.bot.id))
-  }))
-  ask.append(row)
-  box.append(ask)
+  danger.hidden = !danger.childElementCount
+  if (danger.childElementCount) danger.prepend(el('hr', 'sep'))
 }
 
 async function closeSession(s: Session): Promise<void> {
@@ -978,21 +1356,6 @@ async function closeSession(s: Session): Promise<void> {
     phoneNote(tr('닫기 실패: {0}', errText(err)))
   }
   await host.refreshSessions()
-}
-
-/** The model / effort rows (the bot's or a session's): the current one is marked "(지금)". */
-function picks(box: HTMLElement, st: AgentSettings, pick: (change: { model?: string; effort?: string }) => void): void {
-  if (st.busy) box.append(el('div', 'empty', st.busy))
-  const row = (label: string, values: Array<{ id: string; label: string }>, current: string | null, key: 'model' | 'effort') => {
-    const wrap = el('div', 'pick')
-    const list = el('div')
-    list.append(...values.map((v) => button(v.id === current ? 'on' : 'alt', v.id === current ? tr('{0} (지금)', v.label) : v.label, () => pick({ [key]: v.id }))))
-    wrap.append(el('span', '', label), list)
-    box.append(wrap)
-  }
-  row(tr('모델'), st.models, st.model, 'model')
-  if (st.efforts.length) row(tr('노력'), st.efforts.map((e) => ({ id: e, label: e })), st.effort, 'effort')
-  else box.append(el('div', 'empty', tr('이 모델은 노력 단계가 없어요')))
 }
 
 /** "연결된 기기": every paired device, 연결 끊기 on the second tap. */
@@ -1027,6 +1390,26 @@ export async function phoneDevices(reload = true, given?: DeviceInfo[]): Promise
 
 // ── Wiring ──────────────────────────────────────────────────────────────────────────────────
 /** The page is as tall as what the phone keyboard leaves, so the input stays above it. */
+/**
+ * The top layer and the composer float over the pages: their heights (--head, --comp) are the room the pages keep
+ * free, so the newest message is never under the composer. At the end of the conversation it stays at the end.
+ */
+function layers(): void {
+  const root = document.documentElement.style
+  const watch = (id: string, name: string) => {
+    const e = $(id)
+    const set = () => {
+      const stick = atEnd()
+      root.setProperty(name, `${Math.ceil(e.getBoundingClientRect().height)}px`)
+      if (stick) toEnd()
+    }
+    set()
+    if (typeof ResizeObserver === 'function') new ResizeObserver(set).observe(e)
+  }
+  watch('chrome', '--head')
+  watch('composer', '--comp')
+}
+
 function fit(): void {
   const vv = window.visualViewport
   if (!vv || vv.scale > 1.01) return
@@ -1046,20 +1429,24 @@ export function setupPhone(h: PhoneHost): void {
   })
   const label = (id: string, text: string) => $(id).setAttribute('aria-label', text)
   label('back', tr('뒤로'))
-  label('gear', tr('설정'))
+  label('menu', tr('메뉴'))
   label('send', tr('보내기'))
-  label('views', tr('보기'))
+  label('v-glasses', tr('안경 화면 보기'))
+  label('v-info', tr('설정'))
+  label('jump', tr('↓ 최신으로'))
   $('version').textContent = host.version
   $('back').onclick = goBack
+  $('menu').onclick = () => (sheetOpen ? closeSheet() : openSheet())
   $('where').onclick = () => {
     if (settingsOpen || (setupOn && !peek)) return
-    if (view === 'glasses') return setView('chat')
-    if (level === 'pcs') return phoneGo('chat')
-    lists(level === 'bots' || host.singleBot() ? 'pcs' : 'bots')
+    sheetOpen ? closeSheet() : openSheet()
   }
-  $('gear').onclick = () => (settingsOpen ? closeSettings() : phoneSettings())
-  $('v-chat').onclick = () => setView('chat')
-  $('v-glasses').onclick = () => setView('glasses')
+  $('scrim').onclick = closeSheet
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sheetOpen) closeSheet()
+  })
+  $('v-glasses').onclick = () => setView(view === 'glasses' ? 'chat' : 'glasses')
+  $('v-info').onclick = () => phoneSettings()
   $('pcsopen').onclick = () => {
     if (view === 'glasses') setView('chat')
     lists('pcs')
@@ -1091,17 +1478,23 @@ export function setupPhone(h: PhoneHost): void {
     phonePaint()
     phoneTick()
   })
+  layers()
   fit()
   loadDraft()
   phonePaint()
 }
 
-/** Screenshots (`?fixture=…&phone=…`): chat, sessions, bots, pcs, settings, glasses, session:<id>; botdel:<id> the warning. */
+/**
+ * Screenshots (`?fixture=…&phone=…`): chat, sessions, bots, pcs, settings, glasses, session:<id>; botdel:<id> the warning;
+ * sheet (the switcher open over the chat); setup (the first start).
+ */
 export function phoneShow(what: string): void {
   const [to, ...rest] = what.split(':')
   const id = rest.join(':')
   if (to === 'glasses') view = 'glasses'
   else if (to === 'settings') settingsOpen = true
+  else if (to === 'sheet') (phoneGo('chat'), sheetOpen = true)
+  else if (to === 'setup') phoneSetup(true)
   else if (to === 'session') phoneGo('chat', id)
   else if (to === 'botdel') (phoneGo('bots'), askDelete(id, host.ui.bots.find((b) => b.id === id)?.name ?? id))
   else phoneGo(to as PhoneLevel)

@@ -30,7 +30,9 @@ test('a running turn grows in place and ends as one answer', () => {
   c.event(ev('a', { type: 'delta', text: 'Look' }))
   c.event(ev('a', { type: 'delta', text: 'ing' }))
   c.event(ev('a', { type: 'tool', name: 'Bash', detail: 'npm test' }))
-  assert.deepEqual(show(c, { active: true }), ['me:fix it', 'bot:Looking', 'work:Bash npm test'])
+  assert.deepEqual(show(c, { active: true }), ['me:fix it', 'bot:Looking', 'work:작업 중 · 1단계'])
+  const work = itemsOf(c.turns, [], { active: true }).at(-1) as { list?: string[] }
+  assert.deepEqual(work.list, ['Bash npm test'], 'what it ran is there, one tap away')
   c.event(ev('a', { type: 'done', status: 'completed', text: 'Fixed.' }))
   assert.deepEqual(show(c).filter((x) => !x.startsWith('steps')), ['me:fix it', 'bot:Fixed.'])
 })
@@ -42,7 +44,8 @@ test('a turn that ended while the connection was lost is read again', () => {
   c.list([{ turnId: 'a', prompt: 'fix it', status: 'completed' }])
   assert.deepEqual(c.missing(), ['a'])
   c.summary(text('a', 'Fixed.'))
-  assert.equal(show(c).at(-1), 'bot:Fixed.')
+  // The answer, then the quiet line of what it did ("Look" did not make it into the answer).
+  assert.deepEqual(show(c).slice(-2), ['bot:Fixed.', 'steps:'])
 })
 
 test('a failed send keeps its text and says why; a sent one goes', () => {

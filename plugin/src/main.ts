@@ -2485,9 +2485,11 @@ async function main(): Promise<void> {
   // Design mockups (simulator only): `?fixture=extra-8-result` draws a fixed state, no bridge.
   const fixture = params.get('fixture')
   if (fixture) {
-    const { extraScreens } = await import('./fixtures')
+    const { extraScreens, phoneScreens, phoneTurns } = await import('./fixtures')
     const promo = fixture.startsWith('promo-') ? (await import('./promo-fixtures.ts')).promoScreens()[fixture] : undefined
-    Object.assign(ui, extraScreens[fixture] ?? promo ?? {})
+    Object.assign(ui, extraScreens[fixture] ?? phoneScreens[fixture] ?? promo ?? {})
+    // `phone-*`: the phone's conversation as if read from the bridge.
+    if (phoneTurns[fixture]) Object.assign(chatLog(), { turns: structuredClone(phoneTurns[fixture]), listed: true })
     // `&phone=chat|sessions|session:<id>|…`: that part of the phone page (screenshots; phone.ts phoneShow).
     const phone = params.get('phone')
     draw()

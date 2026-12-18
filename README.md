@@ -527,7 +527,10 @@ Tests: `cd bridge && npm i && npm test`, `cd plugin && npm i && npm test`, `node
 
 MIT, see [LICENSE](LICENSE). © 2026 Imperfective and Scinco contributors. "Scinco" and the 신코 mascot are not
 covered by the code license. Even Realities' SDK and tools (`@evenrealities/*`) are their own packages under their
-own terms, installed from npm, not part of this repository.
+own terms, installed from npm, not part of this repository. The phone page ships the Pretendard font
+(`plugin/public/fonts`, © Kil Hyung-jin, SIL Open Font License 1.1, see `Pretendard-LICENSE.txt` there).
 
 MIT 라이선스 ([LICENSE](LICENSE)). "Scinco" 이름과 신코 마스코트는 코드 라이선스에 포함되지 않습니다. Even Realities 의
 SDK·도구(`@evenrealities/*`)는 npm 에서 받는 별도 패키지로 각자의 약관을 따르며, 이 저장소에 들어 있지 않습니다.
+휴대폰 화면에 들어 있는 Pretendard 글꼴(`plugin/public/fonts`)은 SIL 오픈 폰트 라이선스 1.1 을 따릅니다(같은 폴더의
+`Pretendard-LICENSE.txt`).
