@@ -37,6 +37,8 @@ export const MAX_EVENTS = 60
 export const WIDGET_LINE = 240
 /** Rows the Widget gets: the card's board has a line per work (8); the relay counts the rest. */
 export const WIDGET_ROWS = 12
+/** The most other PCs' limits one view carries (relay/worker.js reads as many). */
+export const WIDGET_PCS = 8
 /** A look this long after the one before cannot say when a work started. */
 const SINCE_GAP = 10 * 60_000
 /** This many finished / reported at once become one notification. */
@@ -132,9 +134,14 @@ export interface Offer { id: string; title: string; description: string; kind: K
 export interface WidgetRow { state: SessionInfo['state']; title: string; line: string; at: number; since?: number; bot?: string; pc?: string }
 /**
  * `now`: this PC's clock, so the relay's "12분" does not depend on its own. `limit` (1.0.6): what is left of
- * this PC's AI account, the tightest trusted window of its bots (usage.ts tightest); absent when unknown.
+ * this PC's AI accounts in use, the tightest trusted window (usage.ts ownLimit); absent when unknown. `limits`
+ * (1.0.7): the same for each PC this one reaches that sent its own (pcs.ts widgetLimits), named; a relay from
+ * before ignores it, and `limit` never holds another PC's number (that relay would put this PC's name on it).
  */
-export interface WidgetView { lang: Lang; pc: string; now: number; counts: { answer: number; working: number; done: number }; rows: WidgetRow[]; limit?: Tightest }
+export interface WidgetView {
+  lang: Lang; pc: string; now: number; counts: { answer: number; working: number; done: number }; rows: WidgetRow[]
+  limit?: Tightest; limits?: Array<Tightest & { pc: string }>
+}
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const pcKey = (name: string) => name.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -195,6 +202,8 @@ export interface NotifyOptions {
   lookMs?: number
   /** What is left of this PC's AI account for the Widget (1.0.6); undefined when not known or too old. */
   limit?: () => Promise<Tightest | undefined>
+  /** 1.0.7: the same for the other PCs this one reaches, each with its name. */
+  limits?: () => Promise<Array<Tightest & { pc: string }>>
 }
 
 export class Notifier {
@@ -507,6 +516,7 @@ export class Notifier {
     const b = this.admit(code, recipient)
     if (!b) return null
     const limit = this.o.limit ? within(this.o.limit(), this.o.lookMs ?? 7000) : undefined
+    const limits = this.o.limits ? within(this.o.limits(), this.o.lookMs ?? 7000) : undefined
     await within(this.look(), this.o.lookMs ?? 7000)
     const order = { answer: 0, working: 1, done: 2 }
     const now = this.now()
@@ -527,9 +537,11 @@ export class Notifier {
       .sort((x, y) => order[x.state] - order[y.state] || y.at - x.at)
     const n = (s: SessionInfo['state']) => rows.filter((r) => r.state === s).length
     const left = await limit
+    // A PC the phone also reaches by its own bridge tells its own (the same rule as for its rows).
+    const others = ((await limits) ?? []).filter((l) => this.mine(b, l.pc)).slice(0, WIDGET_PCS).map((l) => ({ ...l, pc: cleanLine(l.pc, 30) }))
     return {
       lang: b.lang, pc: cleanLine(this.o.pcName(), 30), now, counts: { answer: n('answer'), working: n('working'), done: n('done') }, rows: rows.slice(0, WIDGET_ROWS),
-      ...(left ? { limit: left } : {}),
+      ...(left ? { limit: left } : {}), ...(others.length ? { limits: others } : {}),
     }
   }
 }

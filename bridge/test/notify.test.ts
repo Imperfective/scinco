@@ -12,7 +12,7 @@ import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 const ID = 'abcd-efgh-jkmn'
 const MIN = 60_000
 
-function world(o: { file?: string; limit?: () => Promise<Tightest | undefined> } = {}) {
+function world(o: { file?: string; limit?: () => Promise<Tightest | undefined>; limits?: () => Promise<Array<Tightest & { pc: string }>>; lookMs?: number } = {}) {
   const w = {
     now: 1_800_000_000_000,
     devices: new Set(['d_1', 'd_2']),
@@ -22,7 +22,7 @@ function world(o: { file?: string; limit?: () => Promise<Tightest | undefined> }
     fail: false,
     n: undefined as unknown as Notifier,
     make: () => new Notifier({
-      now: () => w.now, bridgeId: ID, pcName: () => 'Desk', device: (d) => w.devices.has(d), ...(o.file ? { file: o.file } : {}), ...(o.limit ? { limit: o.limit } : {}),
+      now: () => w.now, bridgeId: ID, pcName: () => 'Desk', device: (d) => w.devices.has(d), ...(o.file ? { file: o.file } : {}), ...(o.limit ? { limit: o.limit } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.lookMs ? { lookMs: o.lookMs } : {}),
       sources: async (): Promise<NotifySource[]> => [
         { ref: 'glass', name: 'Scinco', news: () => w.news, sessions: async () => (w.fail ? Promise.reject(new Error('orca is away')) : w.rows) },
         { ref: 'pc-11111111', name: 'Laptop', pc: 'Laptop', sessions: async () => w.far },
@@ -417,6 +417,26 @@ test('widget: what is left of the account goes with the board when known and tru
   const c3 = await failing.phone('d_1', 'r1')
   const v = (await failing.n.widget(c3, 'r1'))!
   assert.ok(!('limit' in v) && Array.isArray(v.rows), 'a failed read costs the board nothing')
+})
+
+test('widget: the PCs this one reaches send theirs beside its own, named; one the phone reaches itself is left to its bridge (1.0.7)', async () => {
+  const at = 1_800_000_000_000
+  const home = { kind: 'weekly' as const, minutes: 10080, left: 41, at, pc: 'Home  PC\n' }
+  const lab = { kind: 'session' as const, minutes: 300, left: 12, at, pc: 'Lab' }
+  const w = world({ limits: async () => [home, lab] })
+  const code = await w.phone('d_1', 'r1')
+  const v = (await w.n.widget(code, 'r1'))!
+  assert.ok(!('limit' in v), 'this PC\'s own stays its own')
+  assert.deepEqual(v.limits, [{ ...home, pc: 'Home PC' }, lab])
+  // The phone also has Lab's own bridge: Lab is not told twice.
+  const c2 = await w.phone('d_2', 'r2', { peers: ['lab'] })
+  assert.deepEqual((await w.n.widget(c2, 'r2'))!.limits, [{ ...home, pc: 'Home PC' }])
+  // None, or a hub that cannot tell: no field at all, the view as 1.0.6 sends it.
+  for (const limits of [async () => [], async () => Promise.reject(new Error('away')), () => new Promise<never>(() => {})]) {
+    const x = world({ limits: limits as any, lookMs: 50 })
+    const c = await x.phone('d_1', 'r1')
+    assert.ok(!('limits' in (await x.n.widget(c, 'r1'))!))
+  }
 })
 
 test('widget: only the accounts in use count, by any agent of Orca here or any bot, so an idle one does not stand in', async () => {

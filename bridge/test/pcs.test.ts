@@ -17,6 +17,7 @@ import { Mailbox, PcHub, continuityPcs, orcaPcs, pcId, type PcCard } from '../sr
 import { createBridgeServer } from '../src/server.ts'
 import { TurnManager } from '../src/turns.ts'
 import { TOKEN } from './helpers.ts'
+import { parseReport, type PcReport } from '../src/pc-limits.ts'
 
 const CHAT = '11111111-1111-1111-1111-111111111111'
 const TERM = '22222222-2222-2222-2222-222222222222'
@@ -54,7 +55,7 @@ function fakeOrca() {
       assert.equal(env, 'env-home')
       if (!st.homeUp) return no('connect ECONNREFUSED', 'remote_runtime_unavailable')
       switch (cmd) {
-        case 'bot list': return ok({ bots: [{ id: 'homebot', name: '집사', purpose: '집 PC 관리' }, { id: 'w', name: 'Writer' }] })
+        case 'bot list': return ok({ bots: [{ id: 'homebot', name: '집사', purpose: '집 PC 관리', agent: 'claude' }, { id: 'w', name: 'Writer', agent: 'codex' }] })
         case 'bot chats': return ok({ chats: at('--bot') === 'homebot' ? [{ id: 'old', home: false, closed: true }, { id: HOME, home: true, closed: false, lastSaid: '백업 끝', lastActivityAt: Date.now() - 5000 }] : [] })
         case 'agent list': return ok({ agents: st.agents })
         case 'orchestration worker-list': return ok({ workers: [{ dispatchId: 'ctx_home1', workerState: 'ready', resource: { endpointIncarnation: `structured:${WORK}` }, projection: { outcome: 'in_progress', liveness: { verdict: 'live' } } }] })
@@ -91,7 +92,7 @@ function fakeOrca() {
   return { st, run }
 }
 
-async function start(opts: { dir?: string; orca?: ReturnType<typeof fakeOrca>; hub?: boolean } = {}) {
+async function start(opts: { dir?: string; orca?: ReturnType<typeof fakeOrca>; hub?: boolean; limits?: (id: string) => PcReport | undefined } = {}) {
   const orca = opts.orca ?? fakeOrca()
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'pcs-'))
   const directory = new OrcaDirectory(orca.run)
@@ -99,6 +100,7 @@ async function start(opts: { dir?: string; orca?: ReturnType<typeof fakeOrca>; h
   const pcs = opts.hub === false ? undefined : new PcHub({
     source: orcaPcs({ run: orca.run, directory, mailbox: new Mailbox({ run: orca.run, dir: '/srv/glass', file: join(dir, 'pc-mail.json') }), watchMs: 0 }),
     file: join(dir, 'pcs.json'), dismissedFile: join(dir, 'pcs-dismissed.json'), make, saved: () => continuityPcs(dir, () => '서버'), ttlMs: 3_600_000,
+    ...(opts.limits ? { limits: opts.limits } : {}),
   })
   const registry: BotRegistry = new BotRegistry({
     backend: { name: 'fake' }, defaultBot: { id: 'glass', name: 'Glass', purpose: '' },
@@ -328,5 +330,53 @@ test('PCs known only from the memory repo show as off with their last sessions; 
     assert.equal((await b.api('GET', `/sessions?bot=${pcId('회사 PC')}`)).json.sessions[0].summary, '마지막 상태 작업 중 · 쓰는 중')
   } finally {
     await b.close()
+  }
+})
+
+test('a paired PC\'s limit: its bots and sessions get their own provider\'s, from what that PC sent; off or silent: nothing (1.0.7)', async () => {
+  const now = Date.now()
+  const reports = new Map<string, string>()
+  const pc = await start({ limits: (id) => parseReport(reports.get(id) ?? '') })
+  const limit = async (bot: string, session?: string) => (await pc.api('GET', `/limit?bot=${encodeURIComponent(bot)}${session ? `&session=${encodeURIComponent(session)}` : ''}`)).json
+  try {
+    await pc.list()
+    assert.deepEqual(await limit(`${home}.homebot`), {}, 'it has not sent anything (no new add-pc there)')
+    reports.set(home, JSON.stringify({ v: 1, limits: {
+      claude: { at: now - 60_000, windows: [{ kind: 'weekly', left: 41, minutes: 10080, resetsAt: now + 86_400_000 }] },
+      codex: { at: now - 60_000, windows: [{ kind: 'session', left: 12, minutes: 300, resetsAt: now + 3600_000 }, { kind: 'weekly', left: 70, minutes: 10080, resetsAt: null }] },
+    } }))
+    const claude = (await limit(`${home}.homebot`)).usage
+    assert.deepEqual(claude.windows.map((w: any) => [w.kind, w.left, w.applies]), [['weekly', 41, true]], 'a claude bot: the claude account')
+    assert.deepEqual((await limit(`${home}.w`)).usage.windows.map((w: any) => w.left), [12, 70], 'a codex bot: the codex account')
+    // Sessions of that PC, by their own tool: in the PC's group and under one of its bots.
+    assert.equal((await limit(home, `orca_session_id:${TERM}`)).usage.windows[0].left, 12)
+    assert.equal((await limit(`${home}.homebot`, `orca_session_id:${CHAT}`)).usage.windows[0].left, 41)
+    assert.deepEqual(await limit(home, 'orca_session_id:nope'), {})
+    assert.deepEqual(await limit(home), {}, 'the group itself runs on no account')
+    // Mail-only PCs never send one; this PC's own bots have theirs in their settings.
+    assert.deepEqual(await limit(`${mac}.b-even2`), {})
+    assert.deepEqual(await limit('glass'), {})
+
+    // The Widget: the accounts in use there (claude and codex agents work) and the lowest, named.
+    const w = await pc.pcs.widgetLimits()
+    assert.deepEqual(w.map((x) => [x.pc, x.kind, x.left]), [['집 PC', 'session', 12]])
+    // Its agents all quiet for hours: its account is not in use.
+    const quiet = fakeOrca()
+    for (const a of quiet.st.agents) Object.assign(a, { state: 'done', updatedAt: now - 6 * 3600_000 })
+    const idle = await start({ orca: quiet, limits: (id) => parseReport(reports.get(id) ?? '') })
+    try {
+      assert.deepEqual(await idle.pcs.widgetLimits(), [])
+      assert.equal((await idle.api('GET', `/limit?bot=${home}.homebot`)).json.usage.windows[0].left, 41, 'its bot screen still shows its account')
+    } finally {
+      await idle.close()
+    }
+
+    // Off: nothing, whatever it sent before.
+    pc.st.homeUp = false
+    await pc.pcs.refresh()
+    assert.deepEqual(await limit(`${home}.homebot`), {})
+    assert.deepEqual(await pc.pcs.widgetLimits(), [])
+  } finally {
+    await pc.close()
   }
 })

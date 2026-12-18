@@ -23,6 +23,8 @@ import { itemsOn, unasked, type OwnerItems } from './items.ts'
 import { T } from './lang.ts'
 import type { NotifySource } from './notify.ts'
 import type { TurnManager } from './turns.ts'
+import { usageOf, type PcReport } from './pc-limits.ts'
+import { lowest, providersInUse, tightest, type Tightest, type Usage } from './usage.ts'
 import { HttpError, type Adapter, type ApprovalChoice, type Emit, type SessionInfo, type TurnHandle } from './types.ts'
 
 export type PcKind = 'here' | 'env' | 'client' | 'ssh' | 'saved'
@@ -39,6 +41,11 @@ export interface PcBot {
   updatedAt?: number
   /** Known from before, not listed now: a message needs the owner's tap on that PC. */
   tap?: boolean
+  /**
+   * The tool it runs on (`claude`, `codex`), as its PC's Orca lists it: whose account limit is its own. Kept on the
+   * hub: a bot card's `agent` means a bot run without Orca to the clients.
+   */
+  agent?: string
 }
 
 /** One line of the PC list (GET /pcs). */
@@ -105,11 +112,14 @@ export interface PcHubOptions {
   make: (ref: string, name: string, adapter: Adapter, items?: OwnerItems) => TurnManager
   /** PCs known only from the owner's memory repo (Continuity). */
   saved?: () => PcDef[]
+  /** 1.0.7: the limits a PC sent (pc-limits.ts), by its id; absent: no paired PC's limit is ever shown. */
+  limits?: (id: string) => PcReport | undefined
   ttlMs?: number
   now?: () => number
 }
 
-interface Live { id: string; def: PcDef; group?: SessionGroup }
+/** `rows`: its sessions as last read (for the accounts in use there), while it is on. */
+interface Live { id: string; def: PcDef; group?: SessionGroup; rows?: SessionInfo[] }
 
 export class PcHub {
   private o: PcHubOptions
@@ -179,6 +189,7 @@ export class PcHub {
           sessions: rows ? rows.slice(0, MAX_SAVED).map((s) => ({ ...s, text: s.text?.slice(0, 1500) })) : (was?.sessions ?? []),
         })
         if (def.sessions) l.group = this.group(id, def, def.sessions)
+        if (rows) l.rows = rows
       } else this.offline(l, was)
     }
     // PCs seen before that no source lists any more (unpaired, or a client that is off).
@@ -370,6 +381,37 @@ export class PcHub {
     })
   }
 
+  /**
+   * What is left of the account a bot or session on another PC runs on (GET /limit): from that PC's own report,
+   * for its provider, while the PC is on. Undefined when the PC is off, sent nothing, or the provider is not known.
+   */
+  async limitOf(ref: string, session?: string | null): Promise<Usage | undefined> {
+    if (!this.o.limits) return undefined
+    const { l, bot } = await this.find(ref)
+    if (!l.def.online) return undefined
+    const agent = session ? l.rows?.find((s) => s.id === session || s.dispatchId === session)?.agent : bot ? l.def.bots.find((b) => b.id === bot)?.agent : undefined
+    return usageOf(this.o.limits(l.id), agent)
+  }
+
+  /**
+   * For the Widget: per PC that is on, the tightest trusted limit of its accounts in use (an agent of that provider
+   * worked there in the last 5 hours, usage.ts providersInUse), from its own report; PCs with none are left out.
+   */
+  async widgetLimits(waitMs = 4000, now = () => Date.now()): Promise<Array<Tightest & { pc: string }>> {
+    if (!this.o.limits) return []
+    await Promise.race([this.refresh(), new Promise((r) => setTimeout(r, waitMs).unref())])
+    const out: Array<Tightest & { pc: string }> = []
+    for (const l of this.live.values()) {
+      if (!l.def.online || !l.rows) continue
+      const report = this.o.limits(l.id)
+      if (!report) continue
+      const t = now()
+      const low = lowest([...providersInUse(l.rows, t)].map((p) => tightest(usageOf(report, p), t)))
+      if (low) out.push({ ...low, pc: pcName(l.def.name) })
+    }
+    return out
+  }
+
   /** What the memory repo keeps about the paired PCs (Continuity, encrypted). */
   snapshot(): Array<{ name: string; lastSeen?: number; bots: PcBot[]; sessions: SessionInfo[] }> {
     return [...this.saved.values()].filter((p) => !p.forgotten).map(({ name, lastSeen, bots, sessions }) => ({ name, lastSeen, bots, sessions }))
@@ -504,7 +546,10 @@ export function orcaPcs(o: OrcaPcsOptions): PcSource {
     e.bots = (list.bots ?? []).map((b: any) => String(b.id ?? b.name))
     for (const b of e.bots) void items(b).list() // read beside the rest, so the list does not wait for it
     const bots = await Promise.all((list.bots ?? []).map(async (b: any): Promise<PcBot> => {
-      const bot: PcBot = { id: String(b.id ?? b.name), name: String(b.name ?? b.id), ...(b.purpose ? { purpose: flat(String(b.purpose)) } : {}) }
+      const bot: PcBot = {
+        id: String(b.id ?? b.name), name: String(b.name ?? b.id), ...(b.purpose ? { purpose: flat(String(b.purpose)) } : {}),
+        ...(typeof b.agent === 'string' && b.agent ? { agent: b.agent } : {}),
+      }
       const home = await homeChat(run, bot.id).catch(() => undefined)
       return { ...bot, ...(home?.lastSaid ? { last: flat(String(home.lastSaid)).slice(0, 160) } : {}), ...(home?.lastActivityAt ? { updatedAt: Number(home.lastActivityAt) } : {}) }
     }))
@@ -547,6 +592,8 @@ export class PcSessions implements Pick<Adapter, 'sessions' | 'stopSession' | 'd
           id: `orca_session_id:${a.orcaSessionId}`, name: flat(String(a.title || a.workspace || a.agent || '세션')).slice(0, 80), state,
           summary: ask ?? (asks ? '그 PC 에서 허용을 기다려요' : state === 'done' ? lines[0] : lines.at(-1)) ?? (state === 'working' ? '작업 중' : '말이 없어요'),
           text: text.slice(0, 6000), updatedAt: Number(a.updatedAt ?? 0) || undefined, canDirect: true,
+          // Whose account it uses (GET /limit, the accounts in use): only for one running on that PC itself.
+          ...(a.agent && (!a.hostId || a.hostId === 'local') ? { agent: String(a.agent) } : {}),
           ...(w ? { dispatchId: w.dispatchId, canStop: state !== 'done' && w.liveness !== 'exited' } : {}),
         },
       }

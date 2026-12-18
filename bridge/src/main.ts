@@ -48,6 +48,8 @@
 //   BRIDGE_NOTIFY=0    no glasses notifications and no Widget (default: on when there is a relay)
 //   BRIDGE_TRASH_DIR   where "봇 삭제" moves a bot's folder for 7 days (default ~/.local/share/orca-glass/trash)
 //   (devices.json in the state dir: paired devices, their tokens hashed)
+//   BRIDGE_PC_LIMITS_DIR  where paired PCs' limit reports arrive (default ~/.config/scinco/pc-limits, where
+//                      add-pc's job writes them over SSH)
 //   BRIDGE_CONTINUITY=1  Continuity (docs/design/continuity.md): after `scinco memory connect` (config in
 //                      <state dir>/continuity), sync bots and sessions to the user's encrypted memory repo, and
 //                      send restored bots their first message once after `scinco restore`. Off by default.
@@ -79,6 +81,7 @@ import { Devices } from './devices.ts'
 import { purgeTrash } from './trash.ts'
 import { TurnManager } from './turns.ts'
 import { ownLimit, UsageReader } from './usage.ts'
+import { PcLimits } from './pc-limits.ts'
 import type { Adapter } from './types.ts'
 import { VoiceManager, WhisperWorker } from './voice.ts'
 import { Tunnel } from './tunnel.ts'
@@ -204,6 +207,8 @@ const pcs = shared || env.BRIDGE_PCS === '0' ? undefined : kind === 'orca'
       source: orcaPcs({ run, directory, mailbox: new Mailbox({ run, dir: glassHome ?? homedir(), file: join(stateDir, 'pc-mail.json') }) }),
       file: join(stateDir, 'pcs.json'), dismissedFile: join(stateDir, 'pcs-dismissed.json'), make: pcManager,
       saved: () => continuityPcs(stateDir, herePcName),
+      // What the paired PCs send of their limits (add-pc's job writes here over SSH: scripts/add-pc.*).
+      limits: ((l) => (id: string) => l.read(id))(new PcLimits(env.BRIDGE_PC_LIMITS_DIR || join(homedir(), '.config', 'scinco', 'pc-limits'))),
     })
   : kind === 'fake' && env.FAKE_PCS === '1' ? new PcHub({ source: fakePcs(), make: pcManager })
   : demo ? new PcHub({ source: demoPcs(Number(env.FAKE_STEP_MS ?? 700)), make: pcManager }) : undefined
@@ -305,6 +310,8 @@ const notifier = publicEdition && env.RELAY_URL && env.BRIDGE_NOTIFY !== '0'
           }),
         })
       },
+      // 1.0.7: the PCs this Orca reaches, each from the limits it sent itself (pc-limits.ts).
+      ...(pcs ? { limits: () => pcs.widgetLimits() } : {}),
     })
   : undefined
 notifier?.prune()

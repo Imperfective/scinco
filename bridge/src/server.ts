@@ -149,7 +149,7 @@ export interface ServerOptions {
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/notify/bind', '/notify/unbind', '/notify/seen', '/notify/widget', '/notify/poll', '/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
+const API_PATHS = new Set(['/notify/bind', '/notify/unbind', '/notify/seen', '/notify/widget', '/notify/poll', '/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/limit', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -375,6 +375,12 @@ export function createBridgeServer(opts: ServerOptions): Server {
       // A bot or the sessions of another PC; a PC that is off is read-only.
       const remote = PcHub.isRef(botParam) && !turnParam && !url.pathname.startsWith('/bots') ? await pc(botParam) : undefined
       if (remote && !remote.online && req.method !== 'GET' && !url.pathname.startsWith('/voice')) throw new HttpError(409, OFF(remote.name))
+      // 1.0.7: a bot or session on another PC: what is left of that PC's own account (pc-limits.ts), for its provider.
+      // Nothing when the PC is off or sent none. This PC's own bots have theirs in their settings.
+      if (route === 'GET /limit') {
+        const usage = remote && remote.online ? await opts.pcs!.limitOf(botParam!, url.searchParams.get('session')).catch(() => undefined) : undefined
+        return send(res, 200, usage ? { usage } : {})
+      }
       // This PC's accounts: never shown for a bot or session that runs on another PC.
       const withUsage = async (st: AgentSettings): Promise<AgentSettings> => {
         const usage = opts.usage && st.agent && !remote ? await opts.usage.get(st.agent, [st.model, st.modelLabel]).catch(() => undefined) : undefined
