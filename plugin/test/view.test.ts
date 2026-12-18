@@ -38,8 +38,10 @@ test('no text is lost: every word of a long reply appears on some page', () => {
   const s: Ui = { ...base, done: { prompt: '긴 답 부탁해', text: LONG } }
   const pages = allPages(s).join(' ').replace(/\s+/g, ' ')
   for (const word of ['원인을', '18px', 'firmware', 'getTextWidth(line', 'hard-broken', '나뉩니다.']) assert.ok(pages.includes(word), word)
-  const head = render({ ...s, page: 1 }).boxes[0].text.split('\n')[0]
-  assert.match(head, /◁ Glass +글보기 +\d+% · \d+\/\d+줄$/, '0.8.5: where the reader is, in the header (fixed)')
+  // 1.0.6: whole pages; where the reader is sits at the bottom right ("▼ 2/5쪽", "끝 5/5쪽").
+  const r = render({ ...s, page: 1 })
+  assert.match(r.boxes[0].text.split('\n')[0], /^Glass  글보기$/)
+  assert.match(r.boxes[1].text, /▼ 2\/\d+쪽$/)
 })
 
 test('code blocks are framed, tabs become spaces, missing glyphs are replaced', () => {

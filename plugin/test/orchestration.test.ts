@@ -23,21 +23,22 @@ test('level 1 (0.7.3 bot screen): Glass\'s latest reply, 직접 말하기 / 작�
   assert.equal(relatedSession(u)?.id, 'w1', 'the reply names ctx_7f3a91c2d0e4')
   assert.match(foot(u), /●● 봇 목록/, '0.7.0: the bot list is one double tap up')
   const ask = s['lv1-ask']
-  assert.deepEqual(labels(ask), ['3번', '5번', '없음', '기타 · 말로 답하기', '글보기', '세션 2 ●', '세션 보기'])
+  // 1.0.6: the sessions button says what the bot screen's says.
+  assert.deepEqual(labels(ask), ['3번', '5번', '없음', '기타 · 말로 답하기', '글보기', '전체 세션 보기', '세션 보기'])
   assert.deepEqual(labels(s['lv1-working']), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '작업 멈추기'])
   const empty = s['lv1-empty']
   assert.deepEqual(labels(empty), ['글보기', '확인 필요 (0)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
-  assert.match(left(empty), /Glass 에게 직접 말하세요/)
+  assert.match(left(empty), /아직 대화가 없어요/)
 })
 
 test('level 2: + 새 세션, live first, then past, then 지난 세션 모두 닫기 (second tap)', () => {
   const u = s['lv2-sessions']
   assert.deepEqual(homeItems(u).map((r) => r.name), ['새 세션', '결제 모듈', '입력 검증', 'README 정리', '로그 정리', '의존성 점검', '지난 세션 모두 닫기'])
-  assert.match(head(u), /^◁ Glass  세션 2 +● 1  ○ 1  ■ 3$/)
+  assert.match(head(u), /^Glass  세션 +● 답변 필요 1$/)
   const c = cards(u)
   assert.match(c[0], /^\+ 새 세션/)
   assert.match(c[1], /^▶ ● 결제 모듈 +답변 필요/)
-  assert.match(foot(u), /●● Glass/)
+  assert.match(foot(u), /●● 봇 화면/)
   assert.match(cards(s['lv2-past'])[1], /^▶ ■ 로그 정리 +지난 세션/)
   const armed = s['lv2-closeall']
   assert.match(cards(armed).at(-1)!, /^▶ 한 번 더 누름 · 3개 닫기/)
@@ -48,13 +49,14 @@ test('level 2: + 새 세션, live first, then past, then 지난 세션 모두 �
 
 test('level 3: 직접 지시 / Glass에게 묻기 / 세션 끄기 / 전체 보기; finished = 세션 닫기; second tap', () => {
   const u = s['lv3-session']
-  assert.match(head(u), /^◁ ○ 입력 검증 +작업 중$/)
+  assert.match(head(u), /^○ 입력 검증 +작업 중$/)
   // 0.8.7: the last is 설정 (세션 끄기·닫기 inside, its second tap there).
   assert.deepEqual(labels(u), ['글보기', '직접 지시', 'Glass에게 묻기', '설정'])
+  assert.ok(!left(u).includes('ctx_'), '1.0.6: no internal id')
   const set = (x: Ui) => labels({ ...x, screen: 'botset' })
   assert.deepEqual(set(u), ['세션 끄기', '돌아가기'])
-  assert.match(left(u), /signup 폼의 입력 검증/)
-  assert.match(left(u), /━+─+  2\/4/)
+  // 1.0.6: how far first, then its words.
+  assert.match(left(u), /^━+─+  2\/4\n경계값 테스트 작성 중\n\nsignup 폼의 입력 검증/)
   assert.match(foot(u), /●● 세션 목록/)
   const armed = s['lv3-stop-confirm2']
   assert.equal(set({ ...armed })[0], '한 번 더 누름')
@@ -70,37 +72,40 @@ test('level 3: 직접 지시 / Glass에게 묻기 / 세션 끄기 / 전체 보�
 })
 
 test('voice: direct instruction and a question to Glass get their own confirm', () => {
-  assert.match(head(s['lv3-direct-heard']), /^● 입력 검증  보내기 전 확인/)
+  assert.match(head(s['lv3-direct-heard']), /^입력 검증  보내기 전 확인/)
   assert.match(left(s['lv3-direct-heard']), /바로 보낼까요\? Glass 를\s거치지/)
   assert.deepEqual(labels(s['lv3-direct-heard']), ['세션에 보내기', '다시 말하기', '취소'])
   assert.deepEqual(labels(s['lv3-ask-heard']), ['Glass에게 묻기', '다시 말하기', '취소'])
-  assert.match(head(s['lv2-new-speak']), /^● 새 세션  듣는 중/)
+  assert.match(head(s['lv2-new-speak']), /^새 세션  듣는 중/)
   assert.deepEqual(labels(s['lv2-new-heard']), ['새 세션 시작', '다시 말하기', '취소'])
 })
 
 test('model picker: models with the current one ticked, then its effort levels', () => {
   const m = s['lv1-model']
   assert.deepEqual(labels(m), ['Fable 5.2', 'Opus 5.5 (지금)', 'Sonnet 5.5', 'Haiku 5.5', '노력 medium'], '0.7.0: names with versions')
-  assert.match(head(m), /모델·노력 +Opus 5\.5 · medium$/)
+  // 1.0.6: what it is now leads the left side; the header names the place.
+  assert.equal(head(m), 'Glass  모델·노력')
+  assert.match(left(m), /^지금: Opus 5\.5 · medium/)
   const e = s['lv1-effort']
   assert.deepEqual(labels(e), ['low', 'medium (지금)', 'high', 'xhigh', 'max', '모델 고르기'])
   const haiku = { ...m, settings: { ...m.settings!, model: 'haiku', modelLabel: 'Haiku 5.5', effort: null, efforts: [] } }
   assert.deepEqual(labels(haiku), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5 (지금)'], 'no effort row for a model without levels')
-  assert.match(head(haiku), /모델·노력 +Haiku 5\.5$/)
+  assert.match(left(haiku), /^지금: Haiku 5\.5\n/)
   assert.match(left(haiku), /노력 단계가 없어요/)
 })
 
-test('0.8.5 session model: "모델·노력" on a session that can change, the bot\'s picker for that session, header shows its model', () => {
+test('0.8.5 session model: "모델·노력" on a session that can change, the bot\'s picker for that session, 설정 shows its model', () => {
   const sm = s['lv3-session-model']
   assert.deepEqual(labels(sm), ['글보기', '직접 지시', 'Glass에게 묻기', '설정'])
   assert.deepEqual(labels({ ...sm, screen: 'botset' }), ['모델·노력', '세션 닫기', '돌아가기'], '0.8.7: 설정 holds the session 모델·노력, then the dangerous one')
-  assert.match(render(sm).boxes.slice(0, 2).map((b) => b.text).join("\n"), /지난 세션[^]*Sonnet 5\.5/)
+  assert.match(head(sm), /지난 세션$/)
+  assert.match(left({ ...sm, screen: 'botset' }), /^모델  Sonnet 5\.5 · high/)
   assert.ok(!labels({ ...s['lv3-past'], screen: 'botset' }).includes('모델·노력'), 'hidden where it cannot change (a Codex terminal, a closed one)')
   assert.ok(!head(s['lv3-past']).includes('·'), 'no model shown before it is known')
   const m = s['lv3-model']
   assert.deepEqual(labels(m), ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5 (지금)', 'Haiku 5.5', '노력 high'], 'same list as the bot\'s, current one marked')
-  assert.match(head(m), /^◁ README 정리  모델·노력/)
-  assert.match(left(m), /대화는 그대로/)
+  assert.match(head(m), /^README 정리  모델·노력/)
+  assert.match(left(m), /이 세션만, 다음 답부터/)
   assert.deepEqual(labels(s['lv3-effort']), ['low', 'medium', 'high (지금)', 'xhigh', 'max', '모델 고르기'])
   assert.match(left(s['lv3-model-busy']), /지금은 바꿀 수 없어요/)
   // The bot's own picker is untouched by a session's (settingsFor unset).

@@ -49,7 +49,9 @@ test('news: a bot on another PC starts asking; a PC that just came on is not new
 test('the PC list shows every name and state; one PC alone has no such level', () => {
   const pcs = mergePcs([hub(card('pc-1', '집 PC', { live: 2, asks: 1 }), card('pc-2', 'Mac', { kind: 'client', state: 'limited', bots: [], note: '항상 허용을 켜세요' }))])
   const m = render(ui({ pcs, pc: 'main:here', pcFocus: 0 })).mirror
-  for (const w of ['PC 3', '서버', '켜짐', '▶ ● 집 PC', '답변 필요 1', 'Mac', '말하기만', '항상 허용을 켜세요', '나가기']) assert.ok(m.includes(w), w + '\n' + m)
+  // 1.0.6: a PC that is on and fine says nothing about it; ● is only for what waits on the owner.
+  for (const w of ['PC 3', '서버', '▶ 집 PC', '● 답변 필요 1', 'Mac', '말하기만', '항상 허용을 켜세요', '나가기']) assert.ok(m.includes(w), w + '\n' + m)
+  assert.ok(!m.includes('켜짐'), m)
   assert.equal(severalPcs(ui({ pcs: mergePcs([hub()]) })), false)
 })
 
@@ -72,7 +74,7 @@ test("another PC's bots: no new bot, off, delete or model here; off means read o
 test('a PC without listed bots says what to do there', () => {
   const pcs = mergePcs([hub(card('pc-2', 'Mac', { kind: 'client', state: 'limited', bots: [], note: '항상 허용을 켜세요' }))])
   const m = render(ui({ screen: 'bots', pcs, pc: 'main:pc-2' })).mirror
-  assert.match(m, /◁ Mac/)
+  assert.match(m, /^Mac  봇 0/)
   assert.match(m, /항상 허용을 켜세요/)
   assert.match(m, /PC 목록/)
 })

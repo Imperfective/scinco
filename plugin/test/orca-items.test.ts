@@ -21,14 +21,15 @@ test('items count in 확인 필요 and are listed with the sessions that ask, bu
   for (const f of [(x: Ui) => liveSessions(x).length, workerCount, sessionsLabel, (x: Ui) => homeItems(x).length]) assert.equal(f(u), f(without))
   assert.equal(relatedSession({ ...u, active: false, approval: undefined, done: { prompt: '', status: 'completed', text: '가족 앨범 이름 일을 했어요' } }), undefined)
   const list = s['oi-2-asks']
-  assert.match(left(list), /^● #2 거실 조명 자동화\n해가 진 뒤 조명을 자동으로 켤까요/)
-  assert.match(left({ ...list, focus: 2 }), /열어서 말로 답해요/)
+  // 1.0.6: what it asks, whole, under its name; no "#n" and no how-to line.
+  assert.match(left(list), /^● 거실 조명 자동화\n\n해가 진 뒤 조명을 자동으로 켤까요/)
+  assert.doesNotMatch(left({ ...list, focus: 2 }), /#\d|열어서/)
   assert.deepEqual(buttons(list).map((b) => b.action).slice(1, 4), [12, 15, 18].map((n) => `item:${waiting.find((x) => x.item?.number === n)!.id}`))
 })
 
 test('an item opens on its question with numbered options, then 기타 · 말로 답하기', () => {
   const u = s['oi-3-options']
-  assert.match(head(u), /^◁ ● 거실 조명 자동화 +#12$/)
+  assert.equal(head(u), '● 거실 조명 자동화  답변 필요')
   assert.deepEqual(buttons(u).map((b) => [b.n, b.label, b.action]), [
     [undefined, '글보기', 'full'], [1, '켜기', 'sopt:0'], [2, '거실만 켜고 다른 방은 지금처럼 손으로 켜기', 'sopt:1'], [3, '자동화 삭제', 'sopt:2'], [undefined, '기타 · 말로 답하기', 'direct'],
   ])

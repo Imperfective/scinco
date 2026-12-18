@@ -65,12 +65,13 @@ test('history: offline screen offers it, bots → sessions → reading, all fit 
   fits(sessions)
   const read: Ui = { ...sessions, history: { level: 'read', bot: 'glass', session: 'pc-0' }, page: 1 }
   const boxes = fits(read)
-  assert.match(boxes[0].text, /2\/\d+/)
+  // 1.0.6: where you are at the footer's right end, as in 글보기.
+  assert.match(boxes[1].text, /2\/\d+쪽$/)
   // Connected: the bot list has a "기록" row.
   const on: Ui = { ...base, connected: true, screen: 'bots' }
   const rows = botItems(on)
   const at = rows.findIndex((r) => r.kind === 'history')
   assert.ok(at > 0)
-  assert.match(render({ ...on, botFocus: at }).mirror, /▤ 기록/)
+  assert.match(render({ ...on, botFocus: at }).mirror, /▶ 기록/)
   assert.ok(!botItems({ ...on, memory: undefined }).some((r) => r.kind === 'history'))
 })

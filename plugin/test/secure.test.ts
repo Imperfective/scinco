@@ -26,7 +26,7 @@ test('봇 삭제 warning: the text, 취소 focused, 삭제 needs one more tap', 
   assert.match(box(w, 'left').replace(/\n/g, ' '), /대화, 규칙, 메모 폴더가 모두 지워지고 되돌릴 수 없어요/)
   assert.deepEqual(labels(w), ['취소', '삭제'])
   assert.equal(w.focus, 0)
-  assert.match(box(w, 'btn0'), /^▶ 취소/)
+  assert.match(box(w, 'key0'), /^▶ 취소/)
   assert.ok(buttons(w)[1].arm, '삭제 is armed (second tap)')
   assert.ok(ARMED_ACTIONS.has('botdelete'))
   const a = s['sec-4-botdel-armed']
@@ -38,9 +38,10 @@ test('봇 삭제 warning: the text, 취소 focused, 삭제 needs one more tap', 
 test('연결된 기기: a row on the bot list, the focused device\'s details, 연결 끊기 on the second tap', () => {
   const list = s['sec-5-bots-devices-row']
   assert.equal(botItems(list).at(-1)!.kind, 'devices')
-  assert.match(foot(list), /● 기기 목록/)
+  // 1.0.6: the row says where it goes; the footer keeps only ●● 나가기.
+  assert.match(render(list).boxes.find((b) => b.text.includes('연결된 기기'))!.text, /^▶ 연결된 기기\n/)
   const d = s['sec-6-devices']
-  assert.match(head(d), /^◁ 연결된 기기 3/)
+  assert.match(head(d), /^연결된 기기 3/)
   assert.deepEqual(labels(d), ['기존 기기 (공용 토큰)', '안경 앱 · iPhone (이 기기)', 'Mac · Chrome', '닫기'])
   assert.match(box(d, 'left'), /^Mac · Chrome\n처음 .+\n마지막 /)
   assert.match(box(d, 'left'), /두 번 누르면 연결을 끊어요/)

@@ -42,7 +42,8 @@ const labels = (u: Ui) => buttons(u).filter((b) => !b.left).map((b) => b.label)
 
 test('connection screens: pair steps, retry countdown, offline buttons', () => {
   const s = extraScreens
-  assert.match(head(s['extra-1-pair']), /^○ Orca Glass  연결 필요/)
+  // 1.0.6: ● (waits on the owner) when the owner has to do something; ○ while it tries by itself.
+  assert.match(head(s['extra-1-pair']), /^● Orca Glass  연결 필요/)
   assert.match(text(s['extra-1-pair'], 'left'), /폰에서 연결 코드를 넣어 주세요/)
   assert.match(text(s['extra-1-pair'], 'note'), /^1 .*\n2 .*\n3 /)
   assert.deepEqual(labels(s['extra-1-pair']), ['다시 확인'])
@@ -53,19 +54,19 @@ test('connection screens: pair steps, retry countdown, offline buttons', () => {
   assert.match(text(s['extra-4-offline'], 'note'), /bridge\.example\.com/)
 })
 
-test('empty: Level 1 explains Glass, with the four bot buttons', () => {
+test('empty: Level 1 says how to start, with the bot buttons', () => {
   const u = extraScreens['extra-5-empty']
   assert.ok(isEmptyList(u))
   assert.ok(!isEmptyList(base))
-  assert.match(head(u), /^■ Glass  봇/)
-  assert.match(text(u, 'left'), /Glass 에게 직접 말하세요/)
+  assert.equal(head(u), '■ Glass  쉬는 중')
+  assert.match(text(u, 'left'), /^아직 대화가 없어요\n\n길게 누르고 할 일을 말해 보세요$/)
   assert.deepEqual(labels(u), ['글보기', '확인 필요 (0)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정'])
 })
 
 test('new request: voice screens say 새 요청 and send as a new request', () => {
-  assert.match(head(extraScreens['extra-6-new-speak']), /^● 새 요청  듣는 중/)
+  assert.match(head(extraScreens['extra-6-new-speak']), /^새 요청  듣는 중/)
   assert.match(text(extraScreens['extra-6-new-speak'], 'left'), /할 일을 말하세요/)
-  assert.match(head(extraScreens['extra-7-new-heard']), /^● 새 요청  보내기 전 확인/)
+  assert.match(head(extraScreens['extra-7-new-heard']), /^새 요청  보내기 전 확인/)
   assert.deepEqual(labels(extraScreens['extra-7-new-heard']), ['새 요청 보내기', '다시 말하기', '취소'])
 })
 
@@ -88,10 +89,10 @@ test('stop: 계속하기 focused, 작업 멈추기 needs a second tap; working o
   const st = extraScreens['extra-10-stop']
   assert.match(head(st), /^● Glass  멈출까요\?/)
   assert.deepEqual(labels(st), ['계속하기', '작업 멈추기'])
-  assert.match(text(st, 'btn0'), /^▶ 계속하기/)
+  assert.match(text(st, 'key0'), /^▶ 계속하기/)
   assert.match(text(st, 'note'), /3\/5\n테스트 작성 중/)
   const armed = extraScreens['extra-11-stop-confirm2']
-  assert.equal(text(armed, 'btn1'), '▶ 한 번 더 누름')
+  assert.equal(text(armed, 'key1'), '▶ 한 번 더 누름')
   assert.match(text(armed, 'footer'), /한 번 더: 멈추기/)
   assert.deepEqual(labels({ ...base, screen: 'convo', session: main, active: true }), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '작업 멈추기'])
 })

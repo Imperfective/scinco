@@ -12,9 +12,10 @@ const labels = (u: Ui) => buttons(u).map((b) => b.label)
 test('bot list: group cards after the bots, counted (live and finished), never "봇 끄기"', () => {
   const u = g['grp-1-bots']
   assert.deepEqual(botItems(u).map((b) => b.name), ['Glass', 'Even2 (Mac)', '다른 곳에서 시작된 세션', '새 봇', '연결된 기기'])
-  assert.match(head(u), /^Orca Glass  봇 1 · 다른 곳 2 +● 1 답변 필요  ● 1 작업 중$/)
+  assert.match(head(u), /^Orca Glass  봇 1 · 다른 곳 2 +● 답변 필요 1$/)
   const [, even2] = cards(u)
-  assert.match(even2, /^▶ ◇ Even2 \(Mac\) +답변 필요 · 세션 3 · 지난 38\n홍길동의 MacBook Pro 에서 시작한 이 서버의 세션\n› Glassbot brand kit/)
+  // 1.0.6: two lines, its counts on the first, its last words on the second.
+  assert.match(even2, /^▶ ◇ Even2 \(Mac\) +답변 필요 · 세션 3 · 지난 38\nGlassbot brand kit/)
   const other = cards({ ...u, botFocus: 2 })[1]
   assert.match(other, /◇ 다른 곳에서 시작된 세션 +끝난 세션만 · 지난 2/)
 })
@@ -23,8 +24,8 @@ test('group sessions: live first, then finished; no + 새 세션 and no 지난 �
   const u = g['grp-2-sessions']
   assert.deepEqual(homeItems(u).map((s) => s.state), ['answer', 'working', 'working', 'done', 'done'])
   assert.ok(!homeItems(u).some((s) => s.kind), 'no extra rows')
-  assert.match(head(u), /^◁ Even2 \(Mac\)  세션 3 +● 1  ○ 2  ■ 2$/)
-  assert.match(foot(u), /●● Even2 \(Mac\)  길게: 직접 지시/)
+  assert.match(head(u), /^Even2 \(Mac\)  세션 +● 답변 필요 1$/)
+  assert.match(foot(u), /●● 봇 화면  길게: 직접 지시/)
   assert.match(cards(u)[0], /^▶ ● Glassbot brand kit/)
   const empty = { ...u, sessions: [] }
   assert.match(cards(empty)[0], /여기 남은 세션이 없어요/)

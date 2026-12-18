@@ -3,7 +3,7 @@
 // lists only what waits on the owner, numbered the same way, hidden at 0.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { READ_STEP, askItems, buttons, fullLines, readerLast, readerTop, render, sessionOptions, workItems, type Session, gridScreen, type Ui } from '../src/screens.ts'
+import { askItems, buttons, fullLines, pageStarts, readerLast, readerTop, render, sessionOptions, workItems, type Session, gridScreen, type Ui } from '../src/screens.ts'
 import { orchScreens, itemScreens } from '../src/fixtures.ts'
 
 const box = (u: Ui, name: string) => (render(u).boxes.find((b) => b.name === name)?.text ?? '').replace(/^.*\n\n(?=[^])/, (m) => (name === 'left' && gridScreen(u) ? '' : m))
@@ -14,19 +14,22 @@ test('bot screen: numbered items on the left, needs-answer first, the bot button
   const u = orchScreens['lv1-bot']
   const items = workItems(u)
   assert.deepEqual(items.map((s) => s.state), ['answer', 'working', 'done', 'done', 'done'])
+  // 1.0.6: one line a work, its mark and name (the numbers on the screen are the buttons').
   const left = box(u, 'left').split('\n')
-  assert.match(left.find((l) => l.includes('#1'))!, /^● #1 결제 모듈 — /)
-  assert.match(left.find((l) => l.includes('#2'))!, /^○ #2 입력 검증/)
+  assert.ok(left.includes('● 결제 모듈'))
+  assert.ok(left.includes('○ 입력 검증'))
+  assert.ok(!left.some((l) => /#\d/.test(l)))
   assert.equal(render(u).boxes.find((b) => b.name === 'key0')!.text, '▶ 1 글보기', '0.8.7: numbered, 글보기 in its own box')
   // ▼ past the buttons lands on #1 (▶ on the left), the right column keeps its window.
   const i = buttons(u).findIndex((b) => b.action === 'item:w1')
   const on = { ...u, focus: i }
-  assert.match(box(on, 'left'), /▶ ● #1 결제 모듈/)
+  assert.match(box(on, 'left'), /▶ ● 결제 모듈/)
   assert.ok(right(on).every((t) => !t.startsWith('▶')))
-  assert.match(foot(on), /#1\/5 .*● 열기/)
-  // 0.8.5: fixed, no scrolling: what does not fit is "+N개 더" (전체 세션 보기), not a focus stop.
-  assert.match(box(u, 'left'), /\+2개 더 · 전체 세션 보기$/)
-  assert.ok(!buttons(u).some((b) => b.action === `item:${items.at(-1)!.id}`))
+  assert.match(foot(on), /^● 열기  ●● 봇 목록/)
+  // 0.8.5: fixed, no scrolling: what does not fit is counted ("외 N건", 전체 세션 보기), not a focus stop.
+  const many = { ...u, sessions: [...u.sessions, ...[1, 2, 3, 4].map((k) => ({ id: `x${k}`, name: `정리 ${k}`, state: 'done' as const, summary: '', updatedAt: k }))] }
+  assert.match(box(many, 'left'), /\n외 \d건$/)
+  assert.ok(!buttons(many).some((b) => b.action === `item:${workItems(many).at(-1)!.id}`))
 })
 
 test('확인 필요 (n): only the items waiting on the owner, same numbers; hidden at 0', () => {
@@ -42,8 +45,8 @@ test('확인 필요 (n): only the items waiting on the owner, same numbers; hidd
   const a = itemScreens['items-2-asks']
   assert.equal(askItems(a).length, 2)
   assert.match(render(a).boxes[0].text.split('\n')[0], /^● Glass  확인 필요 2/)
-  assert.deepEqual(buttons(a).map((b) => b.label), ['#1 Glass', '#2 결제 모듈', '돌아가기'])
-  assert.match(box(a, 'left'), /^● #1 Glass\n어느 브랜치에 머지할까요/)
+  assert.deepEqual(buttons(a).map((b) => b.label), ['Glass', '결제 모듈', '돌아가기'])
+  assert.match(box(a, 'left'), /^● Glass\n\n어느 브랜치에 머지할까요/)
 })
 
 test('a worker question with numbered options gets numbered choice buttons (risky ones need a second tap)', () => {
@@ -73,12 +76,13 @@ test('0.8.5: fixed bot screen (글보기 first, only ▶ moves), the reader scro
   assert.equal(box(u, 'key0'), '▶ 1 글보기')
   assert.equal(box({ ...u, focus: 4 }, 'key4'), '▶ 5 전체 세션 보기')
   assert.match(box(u, 'left'), /^CLAUDE\.md 를 다시 읽고/)
-  assert.match(box(itemScreens['items-5e-long-bot-item'], 'left'), /▶ ● #1 결제 모듈/)
-  // The reader: the whole reply from the top to the end, a few lines per ▲▼, where-am-I in the header.
+  assert.match(box(itemScreens['items-5e-long-bot-item'], 'left'), /▶ ● 결제 모듈/)
+  // The reader: the whole reply from the top to the end, a page per ▲▼ (1.0.6), where-am-I at the footer's right end.
   const top = itemScreens['items-5b-long-read-top']
   const end = itemScreens['items-5c-long-read-end']
-  assert.match(render(top).boxes[0].text.split('\n')[0], /^◁ Glass  글보기 +\d+% · 8\/\d+줄$/)
-  assert.match(render(end).boxes[0].text.split('\n')[0], /끝 · \d+줄$/)
+  assert.equal(render(top).boxes[0].text, 'Glass  글보기')
+  assert.match(foot(top), /▼ 1\/\d+쪽$/)
+  assert.match(foot(end), /끝 (\d+)\/\1쪽$/)
   assert.match(box(top, 'full'), /CLAUDE\.md 를 다시 읽고/)
   assert.match(box(end, 'full'), /끝\.$/)
   assert.equal(frame(top), frame(end), 'the reader frame never moves')
@@ -86,10 +90,12 @@ test('0.8.5: fixed bot screen (글보기 first, only ▶ moves), the reader scro
   for (let k = 0; k <= readerLast(top); k++) for (const l of box({ ...top, page: k }, 'full').split('\n')) seen.add(l)
   for (const l of fullLines(top)) assert.ok(seen.has(l), `line shown: ${l}`)
   // 0.8.10 (owner): no menu on ●●; ● and ●● both go back to the bot screen.
-  assert.match(foot(top), /●\/●● 돌아가기/)
-  // 0.8.6: ▲▼ scrolls 7 lines (one line of the last view stays on screen).
-  assert.equal(READ_STEP, 7)
-  assert.equal(readerTop({ ...top, page: 1 }), Math.min(7, fullLines(top).length - 8))
+  assert.match(foot(top), /●● 돌아가기/)
+  // 1.0.6: ▲▼ turns a page; a page ends after a paragraph or a sentence, the next starts on words.
+  const lines = fullLines(top)
+  assert.equal(readerTop({ ...top, page: 1 }), pageStarts(lines)[1])
+  for (const at of pageStarts(lines)) assert.ok(lines[at].trim(), 'a page starts on words')
+  for (const at of pageStarts(lines).slice(1)) assert.ok(at - pageStarts(lines)[pageStarts(lines).indexOf(at) - 1] <= 8 + 1)
 })
 
 test('세션 끄기 lives in 설정 and needs a second tap; a long option list scrolls in the six boxes', () => {
@@ -105,5 +111,5 @@ test('세션 끄기 lives in 설정 and needs a second tap; a long option list s
   const u = { ...sess, session: many, sessions: [many], focus: 1 }
   assert.deepEqual(buttons(u).map((b) => b.label), ['글보기', '가', '나', '다', '라', '직접 지시', 'Glass에게 묻기', '설정'])
   assert.deepEqual(right(u).map((t) => t.trim()), ['글보기', '▶ 1 가', '2 나', '3 다', '4 라', '직접 지시'])
-  assert.deepEqual(right({ ...u, focus: 7 }).map((t) => t.trim()), ['2 나', '3 다', '4 라', '직접 지시', 'Glass에게 묻기', '▶ 설정'])
+  assert.deepEqual(right({ ...u, focus: 7 }).map((t) => t.trim()), ['2 나', '3 다', '4 라', '직접 지시', '봇에게 묻기', '▶ 설정'])
 })

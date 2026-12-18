@@ -15,7 +15,8 @@ const shown = (u: Ui) => render(u).boxes.filter((b) => b.name.startsWith('btn'))
 
 test('bot screen: the latest conversation on the left, the four bot buttons in order on the right', () => {
   const u = s['bot3-1-screen']
-  assert.match(head(u), /^■ Glass  완료 +Opus 5\.5$/)
+  // 1.0.6: the model is in 설정; the header has what is left only when it runs low (usage.test.ts).
+  assert.equal(head(u), '■ Glass  완료')
   // 0.8.5: the reply's start on the left (글보기 reads it all); no bubble, a fixed frame.
   assert.match(box(u, 'left'), /^두 가지로 나눴어요\./)
   assert.deepEqual(BOT_BUTTONS.map((b) => b.action), ['speak', 'status', 'sessions', 'offask'])
@@ -26,19 +27,19 @@ test('bot screen: the latest conversation on the left, the four bot buttons in o
   assert.equal(box(u, 'key1').trim(), '2 확인 필요 (1)')
   assert.equal(box(u, 'key5').trim(), '6 설정')
   assert.ok(fullPages(u) > 1)
-  assert.match(head(s['bot3-6-page2']), /^◁ Glass  글보기/)
-  assert.match(foot(s['bot3-6-page2']), /▲▼ 스크롤/)
+  assert.match(head(s['bot3-6-page2']), /^Glass  글보기/)
+  assert.match(foot(s['bot3-6-page2']), /▲▼ 넘기기.*\d\/\d쪽$/)
   // While the bot works: the same four, then 작업 멈추기.
   const w = s['bot3-5-working']
   assert.match(head(w), /^○ Glass  작업 중/)
   assert.deepEqual(labels(w).slice(0, 7), ['글보기', '확인 필요 (1)', '직접 말하기', '작업 현황 정리', '전체 세션 보기', '설정', '작업 멈추기'])
   // 전체 보기 = the bot's session list, with the session it just started.
-  assert.match(head(s['bot3-7-sessions']), /^◁ Glass  세션 3/)
+  assert.match(head(s['bot3-7-sessions']), /^Glass  세션/)
 })
 
-test('작업 현황 정리: at most 6 lines, waiting on the owner first, counts in the header', () => {
+test('작업 현황 정리: at most 6 lines, waiting on the owner first; the header has the place and the mark only', () => {
   const u = s['bot3-2-status']
-  assert.match(head(u), /^● Glass  작업 현황 +● 1  ○ 2  ■ 3$/)
+  assert.equal(head(u), '● Glass  작업 현황')
   const lines = box(u, 'left').split('\n')
   assert.ok(lines.length <= 6)
   assert.match(lines[1], /^● 결제 모듈: 재시도는/)
@@ -56,8 +57,9 @@ test('봇 끄기: a "확인 필요" confirm, 취소 focused and recommended; not
   assert.match(note, /폴더·대화·끝난 세션은 그대로/)
   assert.match(note, /목록에 남고 다음 말에 다시 일해요/, 'Glass stays')
   assert.deepEqual(buttons(u).map(choiceText), ['1 취소 (추천)', '2 봇 끄기'])
-  assert.equal(box(u, 'btn0'), '▶ 1 취소 (추천)')
-  assert.equal(box(s['bot3-4-off-armed'], 'btn1'), '▶ 2 봇 끄기')
+  // 1.0.6: in the six slots like every other screen.
+  assert.equal(box(u, 'key0'), '▶ 1 취소 (추천)')
+  assert.equal(box(s['bot3-4-off-armed'], 'key1'), '▶ 2 봇 끄기')
   assert.ok(!ARMED_ACTIONS.has('botoff'), 'the confirm screen is the confirmation')
   assert.match(foot(u), /●● 취소/)
   const made = { ...u, bot: { id: 'research', name: 'Research' } }
