@@ -389,6 +389,39 @@ for (const [f, layout] of all([{ pc: 'A', now: T0, counts: {}, rows: [], limit: 
   assert.deepEqual([list[0][1], list.at(-1)[1], list.length], ['지금은 조용해요', '주간 38% 남음', linesOf(layout, 'card')])
 }
 
+// 1.0.7: a hub also tells the PCs it reaches (`limits`, each named). Apps after 1.0.6 fold them in; what an older app
+// or a request without a version gets stays exactly what it was.
+const NEXT = '1.0.7'
+const home = (left, more = {}) => ({ pc: 'Home PC', ...week(left), ...more })
+const hubIdle = { ...board, limits: [home(41)] }
+for (const view of ['card', 'expanded']) {
+  const f = widgetFields([hubIdle], 0, 'ko', NEXT)
+  check(f, WIDGET_LAYOUT)
+  assert.equal(lastOf(f, WIDGET_LAYOUT, view)[1], '주간 41% 남음', 'the hub idle, a paired PC in use: its number, one PC tells, so no name')
+}
+{
+  // Both in use at different numbers: the lowest, and in the expanded view the PC it is on.
+  const f = widgetFields([{ ...board, limit: week(38), limits: [home(12, { kind: 'session', minutes: 300 })] }], 0, 'ko', NEXT)
+  check(f, WIDGET_LAYOUT)
+  assert.equal(lastOf(f, WIDGET_LAYOUT, 'card')[1], '! 5시간 12% 남음')
+  assert.equal(lastOf(f, WIDGET_LAYOUT, 'expanded')[1], '! 5시간 12% 남음 · Home PC')
+  const g = widgetFields([{ ...board, limit: week(12), limits: [home(38)] }], 0, 'ko', NEXT)
+  assert.equal(lastOf(g, WIDGET_LAYOUT, 'expanded')[1], '! 주간 12% 남음 · 집 PC', 'the hub\'s own is the lowest: the hub named')
+}
+// Each one checked like a view's own: unnamed, old, reset, malformed ones are left out; at most 8 per view.
+for (const bad of [{ ...week(3) }, home(3, { pc: '  ' }), home(3, { at: at(31) }), home(3, { resetsAt: at(0) }), home(300), { ...home(3), kind: 'yearly' }, null, 'x']) {
+  assert.equal(lastOf(widgetFields([{ ...board, limit: week(38), limits: [bad] }], 0, 'ko', NEXT), WIDGET_LAYOUT, 'card')[1], '주간 38% 남음', JSON.stringify(bad))
+}
+assert.equal(lastOf(widgetFields([{ ...board, limits: [...Array(8).fill(home(50)), home(2)] }], 0, 'ko', NEXT), WIDGET_LAYOUT, 'card')[1], '주간 50% 남음', 'the ninth is not read')
+assert.ok(!Object.values(widgetFields([{ ...board, limits: 'all' }], 0, 'ko', NEXT)).some((v) => /% 남음/.test(v)))
+// Up to 1.0.6 and without a version: `limits` changes nothing at all.
+for (const version of [undefined, '', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.0.5', '1.0.6', 'x']) {
+  for (const views of [[hubIdle], [{ ...board, limit: week(38), limits: [home(12)] }], [{ ...pcA, limits: [home(5)] }, { ...pcB, limit: week(60) }]]) {
+    const plain = views.map(({ limits: _l, ...v }) => v)
+    for (const lang of ['ko', 'en']) assert.deepEqual(widgetFields(views, 1, lang, version), widgetFields(plain, 1, lang, version), `${version} ${lang}`)
+  }
+}
+
 // And the Worker reads the version from the Even app's header.
 const asked = async (version) => (await call('/even/widget?lang=en', { headers: version ? { 'x-evenhub-plugin-version': version } : {} })).json()
 assert.equal((await asked('1.0.1')).top, 'to connect this widget to your PC')

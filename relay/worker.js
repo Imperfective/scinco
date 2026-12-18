@@ -550,11 +550,21 @@ function limitText(l, t, max = Infinity) {
   return textPx(full) <= max || l.kind !== 'model' ? fit(full, max) : fit(say(l.model), max)
 }
 /**
- * One line for the board: the lowest of the PCs' limits (the one closest to running out); in the expanded
- * view the PC it is on, when several PCs tell different ones. Null when no PC tells one.
+ * 1.0.7: a hub also tells the limits of the PCs it reaches (`limits`: [{pc, kind, ...}], bridge pcs.ts
+ * widgetLimits), each checked like its own. Only apps after 1.0.6 get them: what an older app is answered stays
+ * what it was, and a view's `limit` is only ever the PC's own (an older relay names it after the view's PC).
  */
-function limitLines(views, t, layout) {
-  const all = views.map(limitOf).filter(Boolean)
+const LAST_WITHOUT_PCS = 1_000_006
+const MAX_LIMITS = 8
+const limitsOf = (v) => (Array.isArray(v?.limits) ? v.limits.slice(0, MAX_LIMITS) : [])
+  .map((l) => (l && typeof l === 'object' && norm(l.pc) ? limitOf({ limit: l, now: v.now, pc: l.pc }) : undefined))
+/**
+ * One line for the board: the lowest of the PCs' limits (the one closest to running out); in the expanded
+ * view the PC it is on, when several PCs tell different ones. Null when no PC tells one. `others`: also the
+ * PCs a hub reaches (apps after 1.0.6).
+ */
+function limitLines(views, t, layout, others = false) {
+  const all = (others ? views.flatMap((v) => [limitOf(v), ...limitsOf(v)]) : views.map(limitOf)).filter(Boolean)
   if (!all.length) return null
   const low = all.sort((a, b) => a.left - b.left || b.minutes - a.minutes)[0]
   const [cw, ew] = [styleOf(layout, 'card').note, styleOf(layout, 'expanded').note]
@@ -662,7 +672,7 @@ export function widgetFields(views, off, lang, version) {
   }
   const [cs, es] = [styleOf(layout, 'card'), styleOf(layout, 'expanded')]
   const { head, foot } = headAnd(counts, off, t, layout.card.head.width - FREE_PX, cs.note)
-  const limit = limitLines(views, t, layout)
+  const limit = limitLines(views, t, layout, versionOf(version) > LAST_WITHOUT_PCS)
   if (!rows.length) return measuredText(layout, head, [t.idle, ...foot], limit)
   // Only one bot: its name on every row says nothing.
   if (new Set(rows.map((r) => r.bot || r.title)).size < 2) for (const r of rows) r.bot = ''

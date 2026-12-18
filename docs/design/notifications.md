@@ -90,14 +90,16 @@ expanded 576×288; both views share one response, and a container name may appea
   the PC's, shared by every agent of its provider there, so it counts when any of them (an Orca bot, a worker, one of
   the bridge's bots; `orca agent list`) is working or waits for the owner, or changed in the last 5 hours (the short
   limit's window). A hub's idle account does not stand in for the one that is used; none in use, no line. A model's
-  own window (Fable's weekly) counts only when a bridge bot in use runs that model. A bot on a paired PC
-  (`pcs.ts`, no bridge of its own) is never counted: Orca does not give that PC's limits (`orca account list`
-  refuses `--environment`), and its bot screen shows none either. Otherwise, with an older bridge, or up to app 1.0.1: no line.
+  own window (Fable's weekly) counts only when a bridge bot in use runs that model. A PC the hub reaches (`pcs.ts`, no bridge
+  of its own) counts through what it sends itself (1.0.7, docs/design/multi-pc.md "Limits of a paired PC"): the
+  hub's view carries `limits`, one entry per such PC with its own accounts in use, named; the relay folds them in
+  with the hub's `limit`, by the same rules (the lowest; the PC named in the expanded view when they differ). Only
+  for apps after 1.0.6: an older app, or a request without a version, gets exactly what it got before. Otherwise, with an older bridge, or up to app 1.0.1: no line.
   The number is as old as the bridge's reading (at most 30 minutes) plus the Widget's 5.
 - **What the bridge sends** (`Notifier.widget`): up to 12 rows (`WIDGET_ROWS`), each up to 240 characters of text
   (`WIDGET_LINE`); per view `now` (the PC's clock, for the times); per row `since` (a bot's turn start; a session's
   when a look saw it start: not on the first look, not after 10 minutes without one), `bot`, and `pc` for another
-  PC's row. Per view `limit` (1.0.6, optional): `{kind, model?, minutes, left, at, resetsAt?}`. A bridge from before sends 4 rows and none of these: the "more" line counts the rest, and its working
+  PC's row. Per view `limit` (1.0.6, optional): `{kind, model?, minutes, left, at, resetsAt?}`, only ever the PC's own; `limits` (1.0.7, optional): at most 8 of the same with `pc`, the PCs it reaches (a PC the phone also has its own bridge for is left out). A bridge from before sends 4 rows and none of these: the "more" line counts the rest, and its working
   rows show no time.
 - **Times are as old as the data**: the Widget asks every 5 minutes (`interval` 300), so "3분 전" may be up to 5
   minutes behind.
