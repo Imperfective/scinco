@@ -140,7 +140,10 @@ test('widget text: the layout has the lines the relay fills, and every line fits
   const busy = { pc: 'Desk', now, counts: { answer: 1, working: 5, done: 6 }, rows: [...ko.rows.slice(0, 1), ...Array.from({ length: 11 }, (_, i) => ({
     state: i < 5 ? 'working' : 'done', title: i % 2 ? `작업 ${i} 정리` : `Job number ${i}`, line: text(40 + rnd(200)), at: now - i * 600_000, since: now - i * 900_000, bot: i % 3 ? 'Tidy bot' : '정리 봇',
   }))] }
-  const views = [[ko], [ko, { ...ko, pc: 'Laptop' }], [busy], [busy, { ...ko, pc: 'Laptop' }], [], ...fuzz.map((v) => [v])]
+  // 1.0.6: what is left of the account, on the last line (the widest words: a model's own limit, a PC's name).
+  const limit = (kind: string, left: number, more = {}) => ({ kind, left, minutes: kind === 'session' ? 300 : 10080, at: now, ...more })
+  const limits = [[{ ...ko, limit: limit('model', 0, { model: 'Fable' }) }], [{ ...busy, limit: limit('session', 12) }, { ...ko, pc: '거실에 있는 아주 오래된 노트북', limit: limit('weekly', 38) }], [{ ...ko, rows: [], limit: limit('weekly', 100) }]]
+  const views = [[ko], [ko, { ...ko, pc: 'Laptop' }], [busy], [busy, { ...ko, pc: 'Laptop' }], [], ...limits, ...fuzz.map((v) => [v])]
   for (const v of views) for (const lang of ['ko', 'en']) for (const off of [0, 3]) for (const [version, layout] of [['1.0.2', relay.LAYOUT_102], ['1.0.3', relay.LAYOUT_103], ['1.0.4', relay.WIDGET_LAYOUT]]) {
     const f = relay.widgetFields(v, off, lang, version)
     for (const view of ['card', 'expanded']) {

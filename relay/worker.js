@@ -204,12 +204,14 @@ const TEXT = {
     offLine: (n) => `PC ${n}대 꺼짐`, state: { answer: '확인', working: '작업', done: '완료' },
     more: (n, parts) => `외 ${n}건 (${parts.join(', ')})`, part: (s, n) => `${s} ${n}`,
     now: '방금', unit: { m: '분', h: '시간', d: '일' }, ago: ' 전',
+    window: { session: (h) => (h ? `${h}시간` : '세션'), weekly: '주간', monthly: '월간', model: (m) => `${m} 주간` }, left: (w, n) => `${w} ${n}% 남음`,
   },
   en: {
     count: (c) => `Ask ${c.answer} · Busy ${c.working} · Done ${c.done}`, off: 'Your PC is off', offMore: 'Back when it is on again', link: 'Open Scinco on your phone', linkMore: 'to connect this widget to your PC', idle: 'All quiet', some: (n) => ` · ${n} PC off`,
     offLine: (n) => `${n} PC off`, state: { answer: 'ask', working: 'busy', done: 'done' },
     more: (n, parts) => `+${n} more (${parts.join(', ')})`, part: (s, n) => `${n} ${s}`,
     now: 'now', unit: { m: 'm', h: 'h', d: 'd' }, ago: ' ago',
+    window: { session: (h) => (h ? `${h}h` : 'session'), weekly: 'week', monthly: 'month', model: (m) => `${m} week` }, left: (w, n) => `${w} ${n}% left`,
   },
 }
 const MARK = { answer: '●', working: '○', done: '■' }
@@ -516,6 +518,54 @@ function expandedBoard(rows, counts, n, st, t) {
   return anyLeft(best.left) ? [...lines, note(moreLine(best.left, t, st.note))] : lines
 }
 
+// ── What is left of the AI account (1.0.6) ───────────────────────────────────────────────────
+// The glasses' bot screen shows the tightest limit on its header ("주간 38% 남음", plugin screens.ts
+// windowText); the Widget shows the same words on the board's last line, in every layout with measured
+// lines (no new container: apps from 1.0.2 get it). A view carries `limit` from a bridge that knows it
+// (bridge usage.ts tightest); an older bridge sends none and the Widget shows none. A reading older than
+// 30 minutes, or a window reset since, is no number to show.
+/** At or below this percent: "! " in front (plugin screens.ts USAGE_LOW). */
+export const LIMIT_LOW = 25
+const LIMIT_OLD_MS = 30 * 60_000
+const KINDS = ['session', 'weekly', 'monthly', 'model']
+/** The view's limit when it is well formed and still trusted at the PC's `now`; else undefined. */
+function limitOf(v) {
+  const l = v?.limit
+  if (!l || typeof l !== 'object' || !KINDS.includes(l.kind) || typeof l.left !== 'number' || typeof l.at !== 'number') return undefined
+  const [left, at, minutes, now] = [Number(l.left), Number(l.at), Number(l.minutes) || 0, Number(v.now) || Date.now()]
+  if (!Number.isInteger(left) || left < 0 || left > 100 || !(at > 0) || now - at > LIMIT_OLD_MS) return undefined
+  if (Number(l.resetsAt) > 0 && Number(l.resetsAt) <= now) return undefined
+  const model = l.kind === 'model' ? norm(l.model) : ''
+  if (l.kind === 'model' && !/^[A-Za-z][A-Za-z0-9 .-]{0,19}$/.test(model)) return undefined
+  return { kind: l.kind, model, minutes, left, pc: norm(v.pc) }
+}
+/**
+ * "주간 38% 남음", "5시간 12% 남음", "! 주간 6% 남음" (the glasses' words); in `max` px a model's own limit
+ * drops "주간" ("! Fable 0% 남음": the card's names column is 174 px).
+ */
+function limitText(l, t, max = Infinity) {
+  const w = l.kind === 'session' ? t.window.session(l.minutes >= 60 ? Math.round(l.minutes / 60) : 0) : l.kind === 'model' ? t.window.model(l.model) : t.window[l.kind]
+  const say = (name) => (l.left <= LIMIT_LOW ? '! ' : '') + t.left(name, l.left)
+  const full = say(w)
+  return textPx(full) <= max || l.kind !== 'model' ? fit(full, max) : fit(say(l.model), max)
+}
+/**
+ * One line for the board: the lowest of the PCs' limits (the one closest to running out); in the expanded
+ * view the PC it is on, when several PCs tell different ones. Null when no PC tells one.
+ */
+function limitLines(views, t, layout) {
+  const all = views.map(limitOf).filter(Boolean)
+  if (!all.length) return null
+  const low = all.sort((a, b) => a.left - b.left || b.minutes - a.minutes)[0]
+  const [cw, ew] = [styleOf(layout, 'card').note, styleOf(layout, 'expanded').note]
+  const text = limitText(low, t, ew)
+  const differ = new Set(all.map((l) => limitText(l, t))).size > 1
+  const where = differ && low.pc ? `${text} · ${low.pc}` : text
+  return { card: limitText(low, t, cw), expanded: textPx(where) <= ew ? where : text }
+}
+/** `lines` with the limit as the view's last line (`n` lines in all), empty lines between. */
+const withLimit = (lines, n, text) => (text ? [...lines, ...Array(Math.max(0, n - 1 - lines.length)).fill(note('')), note(text)] : lines)
+
 /** Apps after 1.0.1 have a measured layout; the Even app names the version in a header. */
 const versionOf = (version) => {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version ?? '').trim())
@@ -557,11 +607,15 @@ function fields(layout, head, card, ex) {
   return f
 }
 
-/** A head and texts, each from a new line (no rows: not linked, PC off, all quiet), in the measured layout. */
-function measuredText(layout, head, ...texts) {
+/**
+ * A head and texts, each from a new line (no rows: not linked, PC off, all quiet), in the measured layout;
+ * `limit` ({card, expanded}) on the last line.
+ */
+function measuredText(layout, head, texts, limit) {
   const list = (view) => {
     const [st, n] = [styleOf(layout, view), linesOf(layout, view)]
-    return clamp(texts.flatMap((x) => wrap(x, st.note)), n, st.note).map(note)
+    const last = limit ? fit(limit[view], st.note) : ''
+    return withLimit(clamp(texts.flatMap((x) => wrap(x, st.note)), n - (last ? 1 : 0), st.note).map(note), n, last)
   }
   return fields(layout, fit(head, layout.card.head.width - FREE_PX), list('card'), list('expanded'))
 }
@@ -580,7 +634,7 @@ export function widgetFields(views, off, lang, version) {
   const layout = layoutFor(version)
   if (!views.length) {
     const [head, top] = off ? [t.off, t.offMore] : [t.link, t.linkMore]
-    if (layout) return measuredText(layout, head, top)
+    if (layout) return measuredText(layout, head, [top])
     return { head, top, item1: top, item2: '', item3: '' }
   }
   const counts = { answer: 0, working: 0, done: 0 }
@@ -608,11 +662,15 @@ export function widgetFields(views, off, lang, version) {
   }
   const [cs, es] = [styleOf(layout, 'card'), styleOf(layout, 'expanded')]
   const { head, foot } = headAnd(counts, off, t, layout.card.head.width - FREE_PX, cs.note)
-  if (!rows.length) return measuredText(layout, head, t.idle, ...foot)
+  const limit = limitLines(views, t, layout)
+  if (!rows.length) return measuredText(layout, head, [t.idle, ...foot], limit)
   // Only one bot: its name on every row says nothing.
   if (new Set(rows.map((r) => r.bot || r.title)).size < 2) for (const r of rows) r.bot = ''
-  const card = [...cardBoard(rows, counts, linesOf(layout, 'card') - foot.length, cs, t), ...foot.map(note)]
-  const ex = [...expandedBoard(rows, counts, linesOf(layout, 'expanded') - foot.length, es, t), ...foot.map(note)]
+  // The limit takes the last line: the boards get one line less, and their "more" line counts what that leaves out.
+  const [cn, en] = [linesOf(layout, 'card'), linesOf(layout, 'expanded')]
+  const [cl, el] = limit ? [fit(limit.card, cs.note), fit(limit.expanded, es.note)] : ['', '']
+  const card = withLimit([...cardBoard(rows, counts, cn - foot.length - (cl ? 1 : 0), cs, t), ...foot.map(note)], cn, cl)
+  const ex = withLimit([...expandedBoard(rows, counts, en - foot.length - (el ? 1 : 0), es, t), ...foot.map(note)], en, el)
   return fields(layout, head, card, ex)
 }
 

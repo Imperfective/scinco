@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Notifier, OFFERS, TTL, WIDGET_LINE, WIDGET_ROWS, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
 import { TurnManager } from '../src/turns.ts'
+import { lowest, tightest, USAGE_OLD_MS, type Tightest } from '../src/usage.ts'
 import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 
 const ID = 'abcd-efgh-jkmn'
 const MIN = 60_000
 
-function world(o: { file?: string } = {}) {
+function world(o: { file?: string; limit?: () => Promise<Tightest | undefined> } = {}) {
   const w = {
     now: 1_800_000_000_000,
     devices: new Set(['d_1', 'd_2']),
@@ -21,7 +22,7 @@ function world(o: { file?: string } = {}) {
     fail: false,
     n: undefined as unknown as Notifier,
     make: () => new Notifier({
-      now: () => w.now, bridgeId: ID, pcName: () => 'Desk', device: (d) => w.devices.has(d), ...(o.file ? { file: o.file } : {}),
+      now: () => w.now, bridgeId: ID, pcName: () => 'Desk', device: (d) => w.devices.has(d), ...(o.file ? { file: o.file } : {}), ...(o.limit ? { limit: o.limit } : {}),
       sources: async (): Promise<NotifySource[]> => [
         { ref: 'glass', name: 'Scinco', news: () => w.news, sessions: async () => (w.fail ? Promise.reject(new Error('orca is away')) : w.rows) },
         { ref: 'pc-11111111', name: 'Laptop', pc: 'Laptop', sessions: async () => w.far },
@@ -387,4 +388,33 @@ test('TurnManager.news: question, answer, stop, failure, report', async () => {
   assert.deepEqual(m.news().map((n) => n.kind), ['done', 'failed', 'report', 'answer'])
   await m.stop() // the question is put away: not a report
   assert.deepEqual(m.news().map((n) => n.kind), ['done', 'failed', 'report'])
+})
+
+test('widget: what is left of the account goes with the board when known and trusted; nothing otherwise (1.0.6)', async () => {
+  const at = 1_800_000_000_000
+  const week = { kind: 'weekly' as const, left: 38, minutes: 10080, resetsAt: at + 3 * 86_400_000, applies: true }
+  const five = { kind: 'session' as const, left: 12, minutes: 300, resetsAt: at + 3600_000, applies: true }
+  const fable = { kind: 'model' as const, model: 'Fable', left: 0, minutes: 10080, resetsAt: at + 86_400_000, applies: false }
+  // The tightest window of the model in use; another model's own limit does not count.
+  assert.deepEqual(tightest({ at, windows: [week, five, fable] }, at), { kind: 'session', minutes: 300, left: 12, at, resetsAt: at + 3600_000 })
+  assert.equal(tightest({ at, windows: [week] }, at + USAGE_OLD_MS + 1), undefined, 'read too long ago: no number')
+  assert.equal(tightest({ at, windows: [five] }, at + 3600_000), undefined, 'reset since it was read')
+  assert.equal(tightest({ at, windows: [fable] }, at), undefined)
+  assert.equal(tightest(undefined), undefined)
+  assert.equal(lowest([undefined, tightest({ at, windows: [week] }, at), tightest({ at, windows: [five] }, at)])!.left, 12, 'several accounts: the one closest to running out')
+  assert.equal(lowest([undefined]), undefined)
+
+  const limit = { kind: 'weekly' as const, minutes: 10080, left: 38, at }
+  const w = world({ limit: async () => limit })
+  w.rows = [w.row('a', 'working')]
+  const code = await w.phone('d_1', 'r1')
+  assert.deepEqual((await w.n.widget(code, 'r1'))!.limit, limit)
+  // Not known (or a bridge without a reader): the field is absent, the board as before.
+  const none = world({ limit: async () => undefined })
+  const c2 = await none.phone('d_1', 'r1')
+  assert.ok(!('limit' in (await none.n.widget(c2, 'r1'))!))
+  const failing = world({ limit: async () => Promise.reject(new Error('orca is away')) })
+  const c3 = await failing.phone('d_1', 'r1')
+  const v = (await failing.n.widget(c3, 'r1'))!
+  assert.ok(!('limit' in v) && Array.isArray(v.rows), 'a failed read costs the board nothing')
 })

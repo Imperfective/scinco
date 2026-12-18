@@ -22,6 +22,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { replaceFile } from './platform.ts'
 import { redact } from './continuity/redact.ts'
 import { HttpError, type SessionInfo } from './types.ts'
+import type { Tightest } from './usage.ts'
 
 export type Kind = 'answer' | 'failed' | 'done' | 'report'
 export const KINDS: readonly Kind[] = ['answer', 'failed', 'done', 'report']
@@ -129,8 +130,11 @@ export interface Offer { id: string; title: string; description: string; kind: K
  * `bot`: whose it is; `pc`: the other PC it runs on (relay/worker.js widgetFields).
  */
 export interface WidgetRow { state: SessionInfo['state']; title: string; line: string; at: number; since?: number; bot?: string; pc?: string }
-/** `now`: this PC's clock, so the relay's "12분" does not depend on its own. */
-export interface WidgetView { lang: Lang; pc: string; now: number; counts: { answer: number; working: number; done: number }; rows: WidgetRow[] }
+/**
+ * `now`: this PC's clock, so the relay's "12분" does not depend on its own. `limit` (1.0.6): what is left of
+ * this PC's AI account, the tightest trusted window of its bots (usage.ts tightest); absent when unknown.
+ */
+export interface WidgetView { lang: Lang; pc: string; now: number; counts: { answer: number; working: number; done: number }; rows: WidgetRow[]; limit?: Tightest }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const pcKey = (name: string) => name.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -189,6 +193,8 @@ export interface NotifyOptions {
   /** Longest wait for one source, and for a whole look before answering with what is known. */
   sourceMs?: number
   lookMs?: number
+  /** What is left of this PC's AI account for the Widget (1.0.6); undefined when not known or too old. */
+  limit?: () => Promise<Tightest | undefined>
 }
 
 export class Notifier {
@@ -500,6 +506,7 @@ export class Notifier {
   async widget(code: unknown, recipient: unknown): Promise<WidgetView | null> {
     const b = this.admit(code, recipient)
     if (!b) return null
+    const limit = this.o.limit ? within(this.o.limit(), this.o.lookMs ?? 7000) : undefined
     await within(this.look(), this.o.lookMs ?? 7000)
     const order = { answer: 0, working: 1, done: 2 }
     const now = this.now()
@@ -519,6 +526,10 @@ export class Notifier {
       })
       .sort((x, y) => order[x.state] - order[y.state] || y.at - x.at)
     const n = (s: SessionInfo['state']) => rows.filter((r) => r.state === s).length
-    return { lang: b.lang, pc: cleanLine(this.o.pcName(), 30), now, counts: { answer: n('answer'), working: n('working'), done: n('done') }, rows: rows.slice(0, WIDGET_ROWS) }
+    const left = await limit
+    return {
+      lang: b.lang, pc: cleanLine(this.o.pcName(), 30), now, counts: { answer: n('answer'), working: n('working'), done: n('done') }, rows: rows.slice(0, WIDGET_ROWS),
+      ...(left ? { limit: left } : {}),
+    }
   }
 }

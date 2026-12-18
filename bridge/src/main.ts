@@ -78,7 +78,7 @@ import { createBridgeServer } from './server.ts'
 import { Devices } from './devices.ts'
 import { purgeTrash } from './trash.ts'
 import { TurnManager } from './turns.ts'
-import { UsageReader } from './usage.ts'
+import { lowest, tightest, UsageReader } from './usage.ts'
 import type { Adapter } from './types.ts'
 import { VoiceManager, WhisperWorker } from './voice.ts'
 import { Tunnel } from './tunnel.ts'
@@ -292,6 +292,15 @@ const notifier = publicEdition && env.RELAY_URL && env.BRIDGE_NOTIFY !== '0'
   ? new Notifier({
       sources: async () => (await Promise.all([registry.notifySources(), pcs?.notifySources() ?? []])).flat(),
       device: (id) => devices.has(id), bridgeId, pcName: herePcName, file: join(stateDir, 'notify.json'),
+      // What is left of this PC's AI account: the lowest of its bots' (they may use different accounts).
+      limit: async () => {
+        if (!usage) return undefined
+        const reads = registry.list().map(async (b) => {
+          const st = await registry.manager(b.id).agentSettings().catch(() => undefined)
+          return st?.agent ? tightest(await usage.get(st.agent, [st.model, st.modelLabel]).catch(() => undefined)) : undefined
+        })
+        return lowest(await Promise.all(reads))
+      },
     })
   : undefined
 notifier?.prune()

@@ -78,10 +78,20 @@ expanded 576×288; both views share one response, and a container name may appea
   `top` (x 46, 190 wide), `ctime` (x 236, 100); expanded `head`, then `emark` (x 24), `item1..3` (x 54, 398 wide,
   3 + 3 + 2 lines, touching), `etime` (x 452, 100). 1.0.3: card `head` 1 line, `top` 8 lines; 1.0.2: `head` 2
   lines, `top` 7 (its second head line stays empty); both expanded `head` and `item1..3` 528 wide.
+- **What is left of the AI account** (1.0.6, owner: "show the limit on the dashboard too"): the board's last
+  line, in both views and every layout with measured lines (from 1.0.2; no new container), in the words of the
+  glasses' bot screen: the tightest limit, "주간 38% 남음" / "week 38% left", "! 주간 6% 남음" at 25% or less
+  (`LIMIT_LOW`, the glasses' `USAGE_LOW`). No model name; a model's own limit drops "주간" in the card's narrow
+  names column ("! Fable 0% 남음"). The board gets one line less and its "more" line counts what that leaves out.
+  Several PCs: the lowest (the account closest to running out); the expanded view adds the PC when the PCs tell
+  different ones ("! 5시간 12% 남음 · 거실 노트북"). A PC reports the lowest of its bots' accounts (bridge
+  `usage.ts` `tightest`, `lowest`): only a reading from the last 30 minutes whose window has not reset since; the
+  relay checks the same against the view's `now`. Otherwise, with an older bridge, or up to app 1.0.1: no line.
+  The number is as old as the bridge's reading (at most 30 minutes) plus the Widget's 5.
 - **What the bridge sends** (`Notifier.widget`): up to 12 rows (`WIDGET_ROWS`), each up to 240 characters of text
   (`WIDGET_LINE`); per view `now` (the PC's clock, for the times); per row `since` (a bot's turn start; a session's
   when a look saw it start: not on the first look, not after 10 minutes without one), `bot`, and `pc` for another
-  PC's row. A bridge from before sends 4 rows and none of these: the "more" line counts the rest, and its working
+  PC's row. Per view `limit` (1.0.6, optional): `{kind, model?, minutes, left, at, resetsAt?}`. A bridge from before sends 4 rows and none of these: the "more" line counts the rest, and its working
   rows show no time.
 - **Times are as old as the data**: the Widget asks every 5 minutes (`interval` 300), so "3분 전" may be up to 5
   minutes behind.

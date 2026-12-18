@@ -1,7 +1,7 @@
 // node relay/test.mjs : the Worker against an in-memory KV and a fake bridge (no Cloudflare needed).
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import worker, { allowedTarget, layoutFor, LAYOUT_102, LAYOUT_103, MARK_PX, measuredLayout, textPx, widgetFields, WIDGET_LAYOUT } from './worker.js'
+import worker, { allowedTarget, layoutFor, LAYOUT_102, LAYOUT_103, LIMIT_LOW, MARK_PX, measuredLayout, textPx, widgetFields, WIDGET_LAYOUT } from './worker.js'
 
 const kv = new Map()
 const env = { BRIDGES: { get: async (k, t) => (kv.has(k) ? (t === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null), put: async (k, v) => void kv.set(k, v) } }
@@ -82,6 +82,7 @@ assert.equal(textPx(' '), 8, 'a space counts wider than pretext measures it: the
 const LAYOUTS = [['1.0.2', LAYOUT_102], ['1.0.3', LAYOUT_103], ['1.0.4', WIDGET_LAYOUT]]
 const VIEWS = { card: { list: ['top'], mark: 'cmark', time: 'ctime' }, expanded: { list: ['item1', 'item2', 'item3'], mark: 'emark', time: 'etime' } }
 const lines = (s) => (s ? s.split('\n') : [])
+const linesOf = (layout, view) => VIEWS[view].list.reduce((n, k) => n + layout[view][k].lines, 0)
 /** One view's board as [mark, text, time] per line, whichever the layout. */
 const rowsOf = (f, layout, view) => {
   const v = VIEWS[view]
@@ -326,6 +327,67 @@ for (const [views, off] of [[[], 0], [[], 2], [[{ pc: 'A', counts: {}, rows: [] 
   }
 }
 for (const v of ['1.0.3', '1.0.4']) assert.equal(widgetFields([{ pc: 'A', counts: {}, rows: [] }], 1, 'ko', v).top, '지금은 조용해요\nPC 1대 꺼짐')
+
+// What is left of the AI account (1.0.6): the glasses' words on the board's last line, in every measured layout.
+const week = (left, more = {}) => ({ kind: 'weekly', left, minutes: 10080, at: at(5), ...more })
+const lastOf = (f, layout, view) => rowsOf(f, layout, view).at(-1)
+for (const [lang, text, low] of [['ko', '주간 38% 남음', '! 주간 6% 남음'], ['en', 'week 38% left', '! week 6% left']]) {
+  for (const [f, layout, version] of all([{ ...board, limit: week(38) }], 0, lang)) {
+    check(f, layout)
+    for (const view of ['card', 'expanded']) {
+      assert.deepEqual(lastOf(f, layout, view), ['', text, ''], `${version} ${view}`)
+      assert.equal(rowsOf(f, layout, view).length, linesOf(layout, view), 'always the last line: the same place every time')
+    }
+    assert.deepEqual(titles(f, layout, 'card'), titles(widgetFields([board], 0, lang, version), layout, 'card'), 'the board as before')
+  }
+  for (const [f, layout] of all([{ ...board, limit: week(6) }], 0, lang)) assert.equal(lastOf(f, layout, 'card')[1], low)
+}
+assert.equal(LIMIT_LOW, 25)
+assert.equal(lastOf(widgetFields([{ ...board, limit: week(25) }], 0, 'ko', '1.0.4'), WIDGET_LAYOUT, 'card')[1], '! 주간 25% 남음')
+assert.equal(lastOf(widgetFields([{ ...board, limit: week(26) }], 0, 'ko', '1.0.4'), WIDGET_LAYOUT, 'card')[1], '주간 26% 남음')
+// The other windows, as the glasses name them.
+for (const [limit, text] of [[{ kind: 'session', left: 40, minutes: 300 }, '5시간 40% 남음'], [{ kind: 'monthly', left: 70, minutes: 43200 }, '월간 70% 남음'], [{ kind: 'model', model: 'Fable', left: 0, minutes: 10080 }, '! Fable 주간 0% 남음']]) {
+  const f = widgetFields([{ ...board, limit: { ...limit, at: at(1) } }], 0, 'ko', '1.0.4')
+  assert.equal(lastOf(f, WIDGET_LAYOUT, 'expanded')[1], text)
+  // The card's names column is narrow: a model's own limit drops "주간" there.
+  assert.equal(lastOf(f, WIDGET_LAYOUT, 'card')[1], text.replace('Fable 주간', 'Fable'))
+}
+// It takes a line from the board: the "more" line counts what that leaves out.
+for (const [f, layout, version] of all([{ ...nine, limit: week(38) }], 0, 'en')) {
+  check(f, layout)
+  const card = rowsOf(f, layout, 'card')
+  assert.deepEqual(card.at(-1), ['', 'week 38% left', ''])
+  const shown = card.filter(([m]) => m).length
+  const more = Number(/^\+(\d+) more/.exec(card.at(-2)[1])[1])
+  assert.equal(shown + more, 9, `${version}: every work counted`)
+}
+// Not shown: an older bridge (no limit), a reading older than 30 minutes, a window reset since, anything malformed.
+const noLimit = (limit) => all([{ ...board, limit }], 0, 'ko').every(([f]) => !Object.values(f).some((v) => /% 남음|한도/.test(v)))
+for (const bad of [undefined, null, week(38, { at: at(31) }), week(38, { resetsAt: at(0) }), week('38'), week(140), week(-1), week(38.5), { ...week(38), kind: 'yearly' },
+  { kind: 'model', model: '<b>x</b>', left: 3, minutes: 1, at: at(1) }, { kind: 'model', left: 3, minutes: 1, at: at(1) }, 'week 38%']) assert.ok(noLimit(bad), JSON.stringify(bad))
+assert.ok(!noLimit(week(38, { at: at(30) })), '30 minutes is still good')
+// Up to 1.0.1 (columns of characters): never.
+assert.ok(!Object.values(widgetFields([{ ...board, limit: week(6) }], 0, 'ko', '1.0.1')).some((v) => v.includes('%')))
+// Several PCs: the lowest; the expanded view says on which PC when they differ, the card never names one.
+const twoPcs = [{ ...pcA, limit: week(38) }, { ...pcB, limit: { kind: 'session', left: 12, minutes: 300, at: at(2) } }]
+for (const [f, layout] of all(twoPcs, 0, 'ko')) {
+  check(f, layout)
+  assert.equal(lastOf(f, layout, 'card')[1], '! 5시간 12% 남음')
+  assert.equal(lastOf(f, layout, 'expanded')[1], '! 5시간 12% 남음 · Laptop')
+}
+for (const [f, layout] of all([{ ...pcA, limit: week(38) }, { ...pcB, limit: week(38) }], 0, 'ko')) assert.equal(lastOf(f, layout, 'expanded')[1], '주간 38% 남음', 'the same everywhere: no PC')
+for (const [f, layout] of all([{ ...pcA, limit: week(38) }, pcB], 0, 'ko')) assert.equal(lastOf(f, layout, 'expanded')[1], '주간 38% 남음', 'one PC tells: no PC either')
+// With a PC off, both lines: the PC first, the limit last.
+for (const [f, layout] of all([{ ...big, limit: week(6) }], 2, 'ko')) {
+  check(f, layout)
+  assert.deepEqual(rowsOf(f, layout, 'card').slice(-2).map(([, t]) => t), ['PC 2대 꺼짐', '! 주간 6% 남음'])
+}
+// All quiet: the quiet line on top, the limit last.
+for (const [f, layout] of all([{ pc: 'A', now: T0, counts: {}, rows: [], limit: week(38) }], 0, 'ko')) {
+  check(f, layout)
+  const list = rowsOf(f, layout, 'card')
+  assert.deepEqual([list[0][1], list.at(-1)[1], list.length], ['지금은 조용해요', '주간 38% 남음', linesOf(layout, 'card')])
+}
 
 // And the Worker reads the version from the Even app's header.
 const asked = async (version) => (await call('/even/widget?lang=en', { headers: version ? { 'x-evenhub-plugin-version': version } : {} })).json()
