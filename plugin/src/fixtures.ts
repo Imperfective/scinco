@@ -1,6 +1,6 @@
 // Fixture states for the extra screens (tests, and `?fixture=<name>` in the simulator for the
 // design mockups under design/extra/), and for screenshots of the phone page (`phone-*`). Never loaded in normal use.
-import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type DeviceInfo, type Session, type Ui, type UsageWindow } from './screens.ts'
+import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type BotStatus, type DeviceInfo, type Session, type Ui, type UsageWindow } from './screens.ts'
 import type { ChatTurn } from './chat.ts'
 import type { MergedPc } from './pcs.ts'
 
@@ -492,6 +492,8 @@ export const phoneScreens: Record<string, Ui> = {
   'phone-3-approval': { ...pbase, screen: 'convo', active: true, approval: permission },
   'phone-4-question': { ...pbase, screen: 'convo', active: true, approval: question },
   'phone-5-empty': { ...pbase, sessions: [glass] },
+  // 작업 현황 (phoneStatus): one session asks, one works, three are done.
+  'phone-6-status': { ...pbase, sessions: orchSessions },
 }
 export const phoneTurns: Record<string, ChatTurn[]> = {
   'phone-1-chat': history,
@@ -504,4 +506,11 @@ export const phoneTurns: Record<string, ChatTurn[]> = {
   'phone-3-approval': [...history, running([{ k: 'text', text: '빌드 결과물이 오래돼서 지우고 다시 만들어야 해요.' }, { k: 'ask', ask: permission }])],
   'phone-4-question': [...history, running([{ k: 'text', text: '커밋했어요 (a1b2c3d).' }, { k: 'tool', text: 'Bash git push -u origin feat/password-toggle' }, { k: 'ask', ask: question }])],
   'phone-5-empty': [],
+  'phone-6-status': history,
+}
+/** 작업 현황 for `phone-6-status` (as bridge/src/status.ts builds it from orchSessions for the bot Scinco). */
+export const phoneStatus: BotStatus = {
+  lines: ['■ Scinco: 쉬는 중', '● 결제 모듈: 재시도는 몇 번으로 할까요?', '○ 작업 중 1: 입력 검증', '■ 완료 3 (최근: README 정리)'],
+  counts: { answer: 1, working: 1, done: 3 },
+  at: now - 60_000,
 }

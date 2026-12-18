@@ -9,6 +9,7 @@ import type { BridgeClient } from './bridge-client'
 import { ChatLog, PAGE, SessionLog, blocksOf, choicesOf, clockOf, dayLabel, groupsOf, itemsOf, turnOf, whenOf, type Block, type Item, type Row, type Span } from './chat.ts'
 import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
+import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
 import type { MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
 import {
@@ -88,8 +89,10 @@ let botMenu = ''
 let offAsk = false
 let del: { id: string; name: string } | null = null
 let delArmed = false
-/** 작업 현황 정리: its lines, null while it loads. */
-let status: string[] | null | undefined
+/** 작업 현황, pinned under the top bar (notice.ts): per bot, open, folded or closed. */
+let notices: Notices
+/** The ⋯ menu in the top bar is open. */
+let moreOpen = false
 let devices: DeviceInfo[] | null = null
 /** The settings row whose choices are open (모델, 노력). */
 let pickOpen: '' | 'model' | 'effort' = ''
@@ -139,7 +142,7 @@ export function phoneGo(to: PhoneLevel, id: string | null = null): void {
   armed = ''
   botMenu = ''
   offAsk = false
-  status = undefined
+  moreOpen = false
   mode = session ? 'direct' : 'bot'
   del = null
   delArmed = false
@@ -153,7 +156,6 @@ export function phoneGo(to: PhoneLevel, id: string | null = null): void {
 export function phoneBotChanged(): void {
   armed = ''
   offAsk = false
-  status = undefined
   // The draft of the bot before was typed under its own key.
   if (level === 'chat') {
     session = null
@@ -194,6 +196,7 @@ function lists(to: 'pcs' | 'bots'): void {
 export function phoneSettings(open = true): void {
   settingsOpen = open
   sheetOpen = false
+  moreOpen = false
   armed = ''
   pickOpen = ''
   if (open) $('settings').scrollTop = 0
@@ -211,6 +214,7 @@ function setView(v: PhoneView): void {
   view = v
   settingsOpen = false
   sheetOpen = false
+  moreOpen = false
   peek = v === 'glasses'
   void host.save('phone_view', v)
   phonePaint()
@@ -279,6 +283,8 @@ export function phonePaint(now?: { boxes: Box[]; mirror: string }): void {
   if (page !== 'lv-chat') $('strip').hidden = true
   paintHeader(page, s)
   paintLink(page)
+  paintNotice(page)
+  paintMore(page)
   paintDelete()
   paintSheet(page)
   if (page === 'settings') paintSettings(s)
@@ -328,9 +334,180 @@ function paintHeader(page: string, s?: Session): void {
   }
 }
 
+// ── 작업 현황: the bridge's status lines as a notice under the top bar (the bot's chat and its sessions) ─────────
+const NOTICE_PAGES = new Set(['lv-chat', 'lv-sessions'])
+const BADGE = { answer: '답변 필요', working: '작업 중', done: '완료' } as const
+/** The notice is drawn for this bot (a bot coming into view reads it again). */
+let noticeFor = ''
+/** The sessions' states its lines were read from (a change reads them again). */
+let noticeRows = ''
+/** A turn ran at the last paint: its end reads the lines again. */
+let turnWas = false
+/** The bot whose mode is being read from storage. */
+let modeRead = ''
+
+/** Where the notice can be: connected, on the bot's chat or its sessions. */
+const noticePage = (page: string) => host.ui.connected && NOTICE_PAGES.has(page)
+
+function paintNotice(page: string): void {
+  const { ui } = host
+  const key = host.chatKey()
+  const ended = turnWas && !ui.active
+  turnWas = ui.active
+  const box = $('notice')
+  const m = noticePage(page) ? notices.mode(key) : undefined
+  // Read from storage once per bot before it is shown (no flash of the default).
+  if (noticePage(page) && !m && modeRead !== key) {
+    modeRead = key
+    void notices.read(key).then(() => phonePaint())
+  }
+  const show = !!m && m !== 'closed'
+  box.hidden = !show
+  if (!show) {
+    noticeFor = ''
+    return void keys.delete('notice')
+  }
+  // Fresh when it comes into view, when a turn ends and when a session changes state: no polling of its own.
+  const rows = ui.sessions.map((x) => `${x.id}=${x.state}`).join(',')
+  if (noticeFor !== key || ended || rows !== noticeRows) {
+    noticeFor = key
+    noticeRows = rows
+    queueMicrotask(() => void readNotice())
+  }
+  const d = notices.get(key)
+  const open = m === 'open'
+  const bot = botName(ui)
+  if (!changed('notice', [key, m, d.lines, d.loading, d.failed, d.at, bot, ui.sessions.map((x) => [x.id, x.name, x.state, x.main, x.test])])) return
+  const focused = box.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.n ?? '' : ''
+  const head = button('nhead', '', toggleNotice)
+  head.dataset.n = 'head'
+  head.setAttribute('aria-expanded', String(open))
+  head.setAttribute('aria-controls', 'nlist')
+  const summary = d.lines ? summaryOf(d.lines, d.counts) : d.failed ? tr('정리하지 못했어요') : tr('정리하는 중…')
+  const icon = svgIcon(ICON.notice)
+  icon.classList.add('nic')
+  const chev = svgIcon(ICON.down)
+  chev.classList.add('nchev')
+  head.append(icon, el('b', '', tr('작업 현황')), el('span', 'nsum', summary), chev)
+  const close = button('icon nclose', '', closeNotice)
+  close.dataset.n = 'close'
+  close.setAttribute('aria-label', tr('작업 현황 닫기'))
+  close.append(svgIcon(ICON.close))
+  const bar = el('div', 'nbar')
+  bar.append(head, close)
+  box.replaceChildren(bar)
+  if (open) {
+    const list = el('div', 'nlist')
+    list.id = 'nlist'
+    if (!d.lines) list.append(el('div', 'nrow nnote', d.failed ? tr('정리하지 못했어요: {0}', d.failed) : tr('정리하는 중…')))
+    for (const line of d.lines ?? []) {
+      // A line about one session (or the bot's own conversation) opens it; the others are only read.
+      const id = sessionFor(line, bot, ui.sessions)
+      const row = id ? button('nrow', '', () => phoneGo('chat', id === 'main' ? null : id)) : el('div', 'nrow')
+      // The marks the session row and the glasses use, in a tinted badge; the word is for screen readers.
+      if (line.state) {
+        const tag = el('span', `ntag ${line.state}`, S_ICON[line.state])
+        tag.setAttribute('role', 'img')
+        tag.setAttribute('aria-label', tr(id === 'main' && line.state === 'done' ? '쉬는 중' : BADGE[line.state]))
+        row.append(tag)
+      }
+      row.append(el('span', 'nt', line.text))
+      if (id) row.append(svgIcon(ICON.next))
+      list.append(row)
+    }
+    const foot = el('div', 'nfoot')
+    const when = d.lines && d.loading ? tr('정리하는 중…') : d.at ? tr('{0} 기준', clockOf(d.at)) : ''
+    if (when) foot.append(el('small', '', when))
+    if (d.failed && d.lines) foot.append(el('small', 'nfail', tr('새로 읽지 못했어요')))
+    if (d.failed && !d.loading) {
+      const again = button('small alt', tr('다시 시도'), () => void readNotice(true))
+      again.dataset.n = 'again'
+      foot.append(again)
+    }
+    if (foot.childElementCount) list.append(foot)
+    box.append(list)
+  }
+  if (focused) box.querySelector<HTMLElement>(`[data-n="${focused}"]`)?.focus({ preventScroll: true })
+}
+
+/** Reads the bot's status from the bridge (instant there). A failed read keeps the last lines. */
+async function readNotice(force = false): Promise<void> {
+  const key = host.chatKey()
+  if (!host.ui.connected || !notices.due(key, Date.now(), force)) return
+  notices.begin(key)
+  phonePaint()
+  try {
+    notices.done(key, await host.client().botStatus())
+  } catch (err) {
+    notices.fail(key, errText(err))
+  }
+  phonePaint()
+}
+
+function toggleNotice(): void {
+  if (notices.toggle(host.chatKey()) === 'open') void readNotice()
+  phonePaint()
+}
+function closeNotice(): void {
+  notices.set(host.chatKey(), 'closed')
+  moreOpen = false
+  phonePaint()
+  // Where it comes back from.
+  $('v-info').focus({ preventScroll: true })
+}
+/** 작업 현황 보기 (the ⋯ menu, the sheet, 작업 현황 정리): open and read now. */
+function showNotice(): void {
+  moreOpen = false
+  sheetOpen = false
+  if (view === 'glasses') setView('chat')
+  notices.set(host.chatKey(), 'open')
+  phonePaint()
+  void readNotice(true)
+}
+/** Screenshots (`&notice=open|folded|closed`). */
+export function phoneNoticeMode(m: string): void {
+  if (m === 'open' || m === 'folded' || m === 'closed') notices.set(host.chatKey(), m as NoticeMode)
+}
+
+/** The ⋯ menu: 작업 현황 보기 or 닫기, and the settings. */
+function paintMore(page: string): void {
+  const show = moreOpen && !INFO.has(page) && page !== 'setuppage'
+  $('more').hidden = !show
+  $('v-info').setAttribute('aria-expanded', String(show))
+  if (!show) {
+    moreOpen = false
+    return void keys.delete('more')
+  }
+  const m = notices.mode(host.chatKey())
+  const on = noticePage(page) && !!m && m !== 'closed'
+  if (!changed('more', [on, host.ui.connected, page])) return
+  const box = $('more')
+  box.replaceChildren()
+  const item = (icon: IconName, name: string, tap: () => void) => {
+    const b = button('mi', '', tap)
+    b.setAttribute('role', 'menuitem')
+    b.append(svgIcon(ICON[icon]), el('span', '', name))
+    box.append(b)
+  }
+  if (host.ui.connected) item('notice', on ? tr('작업 현황 닫기') : tr('작업 현황 보기'), on ? closeNotice : showNotice)
+  item('settings', tr('설정'), () => phoneSettings())
+}
+function toggleMore(): void {
+  moreOpen = !moreOpen
+  phonePaint()
+  if (moreOpen) $('more').querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+}
+function closeMore(focus = false): void {
+  if (!moreOpen) return
+  moreOpen = false
+  phonePaint()
+  if (focus) $('v-info').focus({ preventScroll: true })
+}
+
 // ── The sheet: switch bot or PC, reach the lists and the settings ─────────────────────────────
 function openSheet(): void {
   sheetOpen = true
+  moreOpen = false
   armed = ''
   // The bots and PCs are read every 5 s (main.ts): the sheet shows what is known now.
   phonePaint()
@@ -361,6 +538,9 @@ const ICON = {
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   close: 'M6 6l12 12M18 6L6 18',
   status: 'M4 20V10M10 20V4M16 20v-7M20 20H3',
+  notice: 'M3.5 10v4h3.5l7.5 4.5v-13L7 10zM18 9a4 4 0 0 1 0 6M7.5 14.5l1.2 5h2.6l-1-4.3',
+  down: 'M6 9l6 6 6-6',
+  next: 'M9 6l6 6-6 6',
 } as const
 type IconName = keyof typeof ICON
 
@@ -429,6 +609,7 @@ function paintSheet(page: string): void {
   box.append(el('h3', '', tr('메뉴')))
   const go = (icon: IconName, name: string, tap: () => void) => box.append(opt('act', svgIcon(ICON[icon]), name, '', false, tap))
   if (!isGroup(ui)) go('sessions', tr('세션 전체'), () => phoneGo('sessions'))
+  if (ui.connected) go('notice', tr('작업 현황 보기'), showNotice)
   if (!host.singleBot()) go('bots', tr('봇 관리 · 새 봇'), () => lists('bots'))
   go('pcs', tr('PC 목록 · PC 추가'), () => lists('pcs'))
   go(view === 'glasses' ? 'chat' : 'glasses', view === 'glasses' ? tr('채팅으로 돌아가기') : tr('안경 화면 보기'), () => setView(view === 'glasses' ? 'chat' : 'glasses'))
@@ -679,18 +860,14 @@ function paintSessions(): void {
   const past = group ? 0 : pastSessions(ui).length
   const bot = botName(ui)
   const note = ui.bots.find((b) => b.id === ui.bot.id)?.itemsNote
-  if (!changed('sessions', [host.chatKey(), bot, rows.map((x) => [x.id, x.name, x.state, x.summary]), past, note, armed, status, group])) return
+  if (!changed('sessions', [host.chatKey(), bot, rows.map((x) => [x.id, x.name, x.state, x.summary]), past, note, armed, group])) return
   const box = $('lv-sessions')
   box.replaceChildren()
   const acts = el('div', 'acts')
   if (!group) acts.append(button('', tr('+ 새 세션'), newSession))
-  acts.append(button('alt', tr('작업 현황 정리'), () => void readStatus()))
+  // The status is the notice under the top bar: this opens it and reads it now.
+  acts.append(button('alt', tr('작업 현황 정리'), showNotice))
   box.append(acts)
-  if (status !== undefined) {
-    const b = el('section', 'box')
-    b.append(el('h2', '', tr('{0} 작업 현황', bot)), el('div', 'status', status ? status.join('\n') : tr('정리하는 중…')))
-    box.append(b)
-  }
   if (group) box.append(el('div', 'empty', tr('{0}: 다른 곳에서 이 서버에 띄운 세션이에요.', bot)))
   const list = el('div', 'rows')
   for (const r of rows) list.append(lrow('', mini('sessions', r.state === 'done' ? '' : r.state), r.name, { sub: [tr(r.state === 'answer' ? '답변 필요' : r.state === 'working' ? '작업 중' : '지난 세션'), r.summary] }, () => phoneGo('chat', r.main ? null : r.id)))
@@ -708,16 +885,6 @@ async function closePast(): Promise<void> {
     phoneNote(tr('닫기 실패: {0}', errText(err)))
   }
   await host.refreshSessions()
-}
-
-async function readStatus(): Promise<void> {
-  const at = host.chatKey()
-  status = null
-  phonePaint()
-  const lines = await host.client().botStatus().then((r) => r.lines, (err) => [tr('정리하지 못했어요: {0}', errText(err))])
-  if (at !== host.chatKey() || level !== 'sessions') return
-  status = lines
-  phonePaint()
 }
 
 function newSession(): void {
@@ -1422,6 +1589,7 @@ function fit(): void {
 
 export function setupPhone(h: PhoneHost): void {
   host = h
+  notices = new Notices({ load: (k) => host.load(k), save: (k, v) => host.save(k, v) })
   void host.load('phone_view').then((v) => {
     if (v !== 'glasses') return
     view = 'glasses'
@@ -1432,7 +1600,8 @@ export function setupPhone(h: PhoneHost): void {
   label('menu', tr('메뉴'))
   label('send', tr('보내기'))
   label('v-glasses', tr('안경 화면 보기'))
-  label('v-info', tr('설정'))
+  label('v-info', tr('더 보기'))
+  label('notice', tr('작업 현황'))
   label('jump', tr('↓ 최신으로'))
   $('version').textContent = host.version
   $('back').onclick = goBack
@@ -1444,9 +1613,10 @@ export function setupPhone(h: PhoneHost): void {
   $('scrim').onclick = closeSheet
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && sheetOpen) closeSheet()
+    if (e.key === 'Escape' && moreOpen) closeMore(true)
   })
   $('v-glasses').onclick = () => setView(view === 'glasses' ? 'chat' : 'glasses')
-  $('v-info').onclick = () => phoneSettings()
+  $('v-info').onclick = toggleMore
   $('pcsopen').onclick = () => {
     if (view === 'glasses') setView('chat')
     lists('pcs')
@@ -1470,11 +1640,15 @@ export function setupPhone(h: PhoneHost): void {
   // Any tap outside the warning cancels it.
   document.addEventListener('click', (e) => {
     if (del && !$('botdel').contains(e.target as Node) && !$('botdel').hidden) cancelDelete()
+    // The ⋯ menu goes away with any tap outside it.
+    if (moreOpen && !$('more').contains(e.target as Node) && !$('v-info').contains(e.target as Node)) closeMore()
   }, true)
   window.visualViewport?.addEventListener('resize', fit)
   window.visualViewport?.addEventListener('scroll', fit)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return
+    // Back in the app: the notice reads again (FRESH_MS keeps it from reading twice).
+    noticeFor = ''
     phonePaint()
     phoneTick()
   })

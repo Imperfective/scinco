@@ -14,7 +14,7 @@ import { diag, startDiag } from './diag'
 import { APP_NAME, EDITION, LANG, t as tr, translateDom } from './i18n.ts'
 import { NOTIFY_KINDS, codeValue, parseCodes, parseKinds, syncCodes, type NotifyKind, type SeenItem } from './notify.ts'
 import { RELAY, checkBridge, setupPublic, showSetup, wake, wakeAudio, wakeUi, wireAddPc } from './public.ts'
-import { chatLog, loadChat, phoneBotChanged, phoneDevices, phoneGo, phoneNote, phoneGlasses, phonePaint, phoneSettings, phoneSetup, phoneShow, phoneTick, setupPhone } from './phone.ts'
+import { chatLog, loadChat, phoneBotChanged, phoneDevices, phoneGo, phoneNote, phoneNoticeMode, phoneGlasses, phonePaint, phoneSettings, phoneSetup, phoneShow, phoneTick, setupPhone } from './phone.ts'
 import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
 import { itemAnswer, itemQuestion, itemStep, itemText, workItems } from './screens'
@@ -2485,9 +2485,19 @@ async function main(): Promise<void> {
   // Design mockups (simulator only): `?fixture=extra-8-result` draws a fixed state, no bridge.
   const fixture = params.get('fixture')
   if (fixture) {
-    const { extraScreens, phoneScreens, phoneTurns } = await import('./fixtures')
+    const { extraScreens, phoneScreens, phoneStatus, phoneTurns } = await import('./fixtures')
+    // No bridge: 작업 현황 is the fixture's (`&notice=open|folded|closed`; `,loading`: it never comes; `,failed`: only
+    // the first read works).
+    const notice = (params.get('notice') ?? '').split(',')
+    let reads = 0
+    client.botStatus = notice.includes('loading') ? () => new Promise(() => {})
+      : async () => {
+        if (notice.includes('failed') && reads++) throw new Error('Failed to fetch')
+        return structuredClone(phoneStatus)
+      }
     const promo = fixture.startsWith('promo-') ? (await import('./promo-fixtures.ts')).promoScreens()[fixture] : undefined
     Object.assign(ui, extraScreens[fixture] ?? phoneScreens[fixture] ?? promo ?? {})
+    for (const m of notice) phoneNoticeMode(m)
     // `phone-*`: the phone's conversation as if read from the bridge.
     if (phoneTurns[fixture]) Object.assign(chatLog(), { turns: structuredClone(phoneTurns[fixture]), listed: true })
     // `&phone=chat|sessions|session:<id>|…`: that part of the phone page (screenshots; phone.ts phoneShow).
