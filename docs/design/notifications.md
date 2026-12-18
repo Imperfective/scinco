@@ -86,7 +86,11 @@ expanded 576×288; both views share one response, and a container name may appea
   Several PCs: the lowest (the account closest to running out); the expanded view adds the PC when the PCs tell
   different ones ("! 5시간 12% 남음 · 거실 노트북"). A PC reports the lowest of its bots' accounts (bridge
   `usage.ts` `tightest`, `lowest`): only a reading from the last 30 minutes whose window has not reset since; the
-  relay checks the same against the view's `now`. Otherwise, with an older bridge, or up to app 1.0.1: no line.
+  relay checks the same against the view's `now`. Only bots in use count (`widgetLimit`, `IN_USE_MS`): the bot's
+  conversation is working or waits for the owner, or changed in the last 5 hours (the short limit's window), so a
+  hub's idle account does not stand in for the one that is used; no bot in use, no line. A bot on a paired PC
+  (`pcs.ts`, no bridge of its own) is never counted: Orca does not give that PC's limits (`orca account list`
+  refuses `--environment`), and its bot screen shows none either. Otherwise, with an older bridge, or up to app 1.0.1: no line.
   The number is as old as the bridge's reading (at most 30 minutes) plus the Widget's 5.
 - **What the bridge sends** (`Notifier.widget`): up to 12 rows (`WIDGET_ROWS`), each up to 240 characters of text
   (`WIDGET_LINE`); per view `now` (the PC's clock, for the times); per row `since` (a bot's turn start; a session's

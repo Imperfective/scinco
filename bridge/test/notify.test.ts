@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Notifier, OFFERS, TTL, WIDGET_LINE, WIDGET_ROWS, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
 import { TurnManager } from '../src/turns.ts'
-import { lowest, tightest, USAGE_OLD_MS, type Tightest } from '../src/usage.ts'
+import { IN_USE_MS, inUse, lowest, tightest, USAGE_OLD_MS, widgetLimit, type Tightest } from '../src/usage.ts'
 import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 
 const ID = 'abcd-efgh-jkmn'
@@ -417,4 +417,30 @@ test('widget: what is left of the account goes with the board when known and tru
   const c3 = await failing.phone('d_1', 'r1')
   const v = (await failing.n.widget(c3, 'r1'))!
   assert.ok(!('limit' in v) && Array.isArray(v.rows), 'a failed read costs the board nothing')
+})
+
+test('widget: only the accounts of bots in use count, so an idle account does not stand in for the one that matters', async () => {
+  const now = 1_800_000_000_000
+  const hub = { kind: 'weekly' as const, minutes: 10080, left: 88, at: now }
+  const busy = { kind: 'session' as const, minutes: 300, left: 9, at: now }
+  let reads = 0
+  const bot = (main: { state: 'answer' | 'working' | 'done'; updatedAt?: number }, limit: Tightest | undefined) =>
+    ({ main, read: async () => (reads++, limit) })
+
+  // In use: working, waiting for the owner, or changed within the last five hours.
+  assert.equal(inUse({ state: 'working' }, now), true)
+  assert.equal(inUse({ state: 'answer', updatedAt: now - 2 * IN_USE_MS }, now), true)
+  assert.equal(inUse({ state: 'done', updatedAt: now - IN_USE_MS }, now), true)
+  assert.equal(inUse({ state: 'done', updatedAt: now - IN_USE_MS - 1 }, now), false)
+  assert.equal(inUse({ state: 'done' }, now), false, 'never talked to')
+
+  // A hub whose own bots sit idle: no number at all, rather than its unused 88%; idle bots are not even read.
+  assert.equal(await widgetLimit([bot({ state: 'done', updatedAt: now - 8 * 3600_000 }, hub), bot({ state: 'done' }, hub)], now), undefined)
+  assert.equal(reads, 0)
+  // One bot in use: its account, though an idle one is lower.
+  assert.deepEqual(await widgetLimit([bot({ state: 'done', updatedAt: now - 6 * 3600_000 }, { ...hub, left: 3 }), bot({ state: 'working' }, hub)], now), hub)
+  // Several in use: the lowest; one whose read fails or is unknown does not hide the others.
+  const failing = { main: { state: 'working' as const }, read: async (): Promise<Tightest | undefined> => { throw new Error('orca is away') } }
+  assert.deepEqual(await widgetLimit([bot({ state: 'working' }, hub), bot({ state: 'done', updatedAt: now - 60_000 }, busy), bot({ state: 'answer' }, undefined), failing], now), busy)
+  assert.equal(await widgetLimit([], now), undefined)
 })

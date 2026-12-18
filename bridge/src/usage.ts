@@ -137,3 +137,25 @@ export function tightest(u: Usage | undefined, now = Date.now()): Tightest | und
 /** The lowest of several (bots on different accounts): the one closest to running out. */
 export const lowest = (list: Array<Tightest | undefined>): Tightest | undefined =>
   list.filter((x): x is Tightest => !!x).sort((a, b) => a.left - b.left || b.minutes - a.minutes)[0]
+
+/**
+ * A bot's account counts for the Widget while the bot is in use: its conversation is working or waits for
+ * the owner, or it last changed within this time. Five hours, the short limit's own window: an account
+ * nobody used for that long has a fresh short limit, and its number would only stand in for one that
+ * matters (a hub whose own bots sit idle while the owner works with another PC's).
+ */
+export const IN_USE_MS = 5 * 60 * 60_000
+
+/** One of this PC's bots, for the Widget's limit: its conversation, and how to read its account's limit. */
+export interface LimitBot {
+  main: { state: 'answer' | 'working' | 'done'; updatedAt?: number }
+  read: () => Promise<Tightest | undefined>
+}
+
+export const inUse = (main: LimitBot['main'], now = Date.now()): boolean =>
+  main.state !== 'done' || (!!main.updatedAt && now - main.updatedAt <= IN_USE_MS)
+
+/** The Widget's limit of this PC: the lowest of the accounts of its bots in use; none in use, none read. */
+export async function widgetLimit(bots: LimitBot[], now = Date.now()): Promise<Tightest | undefined> {
+  return lowest(await Promise.all(bots.filter((b) => inUse(b.main, now)).map((b) => b.read().catch(() => undefined))))
+}
