@@ -1,8 +1,9 @@
 // What is left of the AI account: the tightest window of the model in use, which window it is, "!" when little is
-// is left. 1.0.6: the bot and session screens show it only when it runs low (USAGE_SHOW); 설정 always has every window.
+// is left (25% or less, USAGE_LOW). 1.0.6 (owner): the bot and session screens always show it, on the header's right
+// end, without the model name; 설정 has the model and every window.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buttons, LEFT_TEXT_W, render, USAGE_OLD_MS, USAGE_SHOW, usageLines, usageNow, type AgentSettings, type Ui, type UsageWindow } from '../src/screens.ts'
+import { buttons, LEFT_TEXT_W, render, USAGE_LOW, USAGE_OLD_MS, usageLines, usageNow, type AgentSettings, type Ui, type UsageWindow } from '../src/screens.ts'
 import { usageScreens as s } from '../src/fixtures.ts'
 import { setLang } from '../src/i18n.ts'
 import { px } from '../src/view.ts'
@@ -17,9 +18,10 @@ const inLang = (lang: 'ko' | 'en', f: () => void) => {
 const w = (more: Partial<UsageWindow>): UsageWindow => ({ kind: 'weekly', left: 50, minutes: 10080, resetsAt: 2000, applies: true, ...more })
 const st = (windows: UsageWindow[], at = 1000): AgentSettings => ({ model: 'm', effort: null, models: [], efforts: [], usage: { at, windows } })
 
-test('claude: the weekly percent left when it runs low, marked when very low; Fable\'s own limit only for Fable', () => {
+test('claude: the weekly percent left, always, marked when low; Fable\'s own limit only for Fable', () => {
   assert.match(head(s['usage-1-low']), /^■ Glass  완료 +! 주간 6% 남음$/)
-  assert.equal(head(s['usage-2-ok']), '■ Glass  완료', '62% left: nothing on the bot screen')
+  assert.match(head(s['usage-2-ok']), /^■ Glass  완료 +주간 62% 남음$/, '62% left: shown too, without "!"')
+  assert.equal(USAGE_LOW, 25)
   assert.match(render({ ...s['usage-2-ok'], screen: 'botset' }).mirror, /주간 62% 남음/, '설정 has it')
   assert.match(render(s['usage-4-fable']).mirror, /! Fable 주간 0% 남음/)
   assert.doesNotMatch(render(s['usage-1-low']).mirror, /Opus/, 'the model is in 설정')
@@ -30,15 +32,15 @@ test('codex: the tighter of 5 hours and the week, with a long model name', () =>
   assert.match(render({ ...s['usage-3-codex'], screen: 'botset' }).mirror, /GPT-5\.6-Luna[^]*주간 43% 남음/)
   const five = st([w({ kind: 'session', minutes: 300, left: 20 }), w({ left: 43 })])
   assert.equal(usageNow(five, 1500)!.tight!.kind, 'session')
-  assert.match(usageLines(five, 1500)[0], /^5시간 20% 남음 · /)
-  inLang('en', () => assert.match(usageLines(five, 1500)[0], /^5h 20% left · resets /))
+  assert.match(usageLines(five, 1500)[0], /^! 5시간 20% 남음 · /, '25% or less: marked')
+  inLang('en', () => assert.match(usageLines(five, 1500)[0], /^! 5h 20% left · resets /))
 })
 
-test('no data, old data or windows reset since: nothing on the bot screen, never a number; 설정 says unknown', () => {
+test('no data: nothing; old data or windows reset since: "한도 ?", never a number; 설정 says unknown', () => {
   assert.equal(head(s['usage-6-none']), '■ Glass  완료')
   assert.doesNotMatch(render(s['usage-6-none']).mirror, /%|한도/)
   assert.equal(usageNow(st([w({ applies: false })]), 1500), null, 'only another model\'s limit')
-  assert.equal(head(s['usage-5-old']), '■ Glass  완료')
+  assert.match(head(s['usage-5-old']), /^■ Glass  완료 +한도 \?$/)
   assert.doesNotMatch(render(s['usage-5-old']).mirror, /%/)
   assert.match(render({ ...s['usage-5-old'], screen: 'botset' }).mirror, /알 수 없음/)
   const old = st([w({ resetsAt: null })])
@@ -48,7 +50,7 @@ test('no data, old data or windows reset since: nothing on the bot screen, never
   assert.deepEqual(usageLines(old, 1001 + USAGE_OLD_MS), ['남은 한도: 알 수 없음 (오래된 정보)'])
 })
 
-test('when it runs low the percent always shows, whatever the names, the footer, or a toast; the state stays too', () => {
+test('the percent always shows on the header\'s right end, whatever the names, the footer, or a toast; the state stays too', () => {
   let low = 0
   for (const lang of ['ko', 'en'] as const) inLang(lang, () => {
     for (const [k, u] of Object.entries(s)) {
@@ -59,11 +61,12 @@ test('when it runs low the percent always shows, whatever the names, the footer,
       const banner = { id: 'x', name: 'x', botName: 'x' }
       const mine = u.screen === 'session' ? u.sessionSettings : u.settings
       const tight = usageNow(mine)?.tight
-      const shows = !!tight && tight.left <= USAGE_SHOW
+      const shows = !!tight
       for (const v of [u, long, { ...u, toast: '연결할 수 없어요' }, { ...long, banner }, { ...long, focus: buttons(u).length - 1 }]) {
         const all = `${head(v)}\n${foot(v)}`
-        if (shows) assert.match(all, /\d% (남음|left)/, `${lang} ${k}: ${all}`)
+        if (shows) assert.match(head(v), tight.left <= USAGE_LOW ? / ! [^!]*\d% (남음|left)$/ : / [^!]*\d% (남음|left)$/, `${lang} ${k}: ${all}`)
         else assert.doesNotMatch(all, /%/, `${lang} ${k}: ${all}`)
+        assert.doesNotMatch(foot(v), /%/, 'never in the footer: one place')
         assert.ok(px(head(v)) <= LEFT_TEXT_W, `${lang} ${k}: ${head(v)}`)
         assert.doesNotMatch(all, /Some-Provider/, 'the model is in 설정')
       }

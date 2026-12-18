@@ -101,10 +101,11 @@ test('the footer always says what is out of view and which way, in both language
     assert.match(foot(at('more-1-top')), /●● 뒤로 +▼ 4개 더$/)
     assert.match(foot(at('more-2-middle')), /●● 뒤로 +▲ 2개 더  ▼ 2개 더$/)
     assert.match(foot(at('more-3-end')), /●● 뒤로 +▲ 4개 더$/)
-    // A long name: what is left (1.0.6: only when it runs low, without the model) and the hidden button stay.
+    // A long name: what is left stays on the header (1.0.6: always there, without the model), the hidden button in the footer.
     const full = { ...at('v0810-4-working'), session: undefined, bot: { id: 'glass', name: '아주 긴 이름의 봇 하나' }, settings: { model: 'o', modelLabel: 'Opus 5.5', effort: 'high', models: [], efforts: [], usage } }
-    assert.match(foot(full), /●● 봇 목록.* +! 주간 6% 남음  ▼ 7 작업 멈추기$/)
-    assert.doesNotMatch(foot(full), /Opus/)
+    assert.match(foot(full), /●● 봇 목록.* +▼ 7 작업 멈추기$/)
+    assert.match(render(full).boxes[0].text.split('\n')[0], / ! 주간 6% 남음$/)
+    assert.doesNotMatch(render(full).mirror, /Opus/)
     // Nothing hidden: no mark, the whole hint.
     assert.match(foot(at('v0810-1-bot')), /길게: 말하기$/)
     setLang('en')

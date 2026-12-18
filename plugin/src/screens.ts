@@ -590,17 +590,20 @@ export function pickSettings(ui: Ui): AgentSettings | undefined {
   return ui.sessionSettings?.id === ui.settingsFor ? ui.sessionSettings : undefined
 }
 
-/** The open session's header right side, once loaded: what is left when it runs low (1.0.6; its model is in 설정). */
+/** The open session's header right side, once loaded: what is left (1.0.6; its model is in 설정). */
 export function sessionModelText(ui: Ui): string {
   const st = ui.sessionSettings
-  return st && ui.session && st.id === ui.session.id && st.models ? lowUsage(st) : ''
+  return st && ui.session && st.id === ui.session.id && st.models ? usageRight(st) : ''
 }
 
 // ── Usage left (owner: in place of the version) ───────────────────────────────────────────────
 /** Older than this, the numbers are shown as unknown. */
 export const USAGE_OLD_MS = 30 * 60_000
-/** At or below this percent the number is marked with "!". */
-export const USAGE_LOW = 10
+/**
+ * At or below this percent the number is marked with "!" (1.0.6: 25, owner; the same everywhere: the glasses'
+ * headers, 설정, the phone page and the Widget, relay/worker.js LIMIT_LOW).
+ */
+export const USAGE_LOW = 25
 
 /**
  * What can be said now: the windows still running, and the tightest one that limits the model in use.
@@ -901,23 +904,23 @@ export function sessionChoices(s?: Session): { options: string[]; recommended?: 
   return { options: out.map((o) => o.replace(/\s*\((추천|recommended)\)\s*/i, ' ').trim()), ...(rec >= 0 ? { recommended: rec } : {}) }
 }
 
-/** At or below this percent the bot screen shows what is left (1.0.6; above it, 설정 does). */
-export const USAGE_SHOW = 25
-
 /**
- * The bot screen header's right side: what is left of the AI account, only when it runs low (USAGE_SHOW),
- * so the screen is calm the rest of the time; the model and every limit are in 설정 (1.0.6). A group has none.
+ * The bot screen header's right side: what is left of the AI account, always (1.0.6, owner), in the same
+ * place and words: the tightest limit, "주간 38% 남음", "! 주간 6% 남음" when low. No model name: it is in
+ * 설정 with every limit, and the corner stays short. A group has none (its account is on another PC).
  */
 export function headRight(ui: Ui): string {
-  return ui.settings && !isGroup(ui) ? lowUsage(ui.settings) : ''
+  return ui.settings && !isGroup(ui) ? usageRight(ui.settings) : ''
 }
 
-/** "! 주간 6% 남음" when little is left (USAGE_SHOW), else ''. The name gives way to it on a header (render). */
-function lowUsage(st: AgentSettings): string {
-  const tight = usageNow(st)?.tight
-  if (!tight || tight.left > USAGE_SHOW) return ''
-  const w = windowText(tight)
-  return [w, w, w].join('\t')
+/**
+ * "주간 38% 남음" (the tightest limit), "한도 ?" when the reading is too old; '' without any. It stays on the
+ * header's right end; the name gives way to it, never the state (render).
+ */
+function usageRight(st: AgentSettings): string {
+  const u = usageNow(st)
+  if (!u) return ''
+  return ['', '', u.tight ? windowText(u.tight) : tr('한도 ?')].join('\t')
 }
 
 /** The open group's card (0.7.4: its reach line). */
@@ -1424,7 +1427,9 @@ function keepState(head: string, width: number): string {
 }
 
 function headerLine(head: string): string {
-  const [left, right = ''] = head.split('\t')
+  // "left\tright", or "left\t\t\tusage" (headRight): the usage is the right part.
+  const [left, ...rest] = head.split('\t')
+  const right = rest.filter(Boolean)[0] ?? ''
   if (!right) return keepState(left, HEADER.w - 4)
   const r = fit(right, 260)
   let l = fit(left, HEADER.w - 4 - px(r) - 16)
@@ -2168,9 +2173,10 @@ export function render(ui: Ui): Page {
     footRight = ''
     ;({ head, hint } = linkScreen(ui, add, addButtons, (l) => void side.push(...l), addNote))
   }
-  // Grid screens: the header line is as wide as the left column. Its right part ("Opus 5.5 · 주간 6% 남음")
-  // stays on it when both fit, else goes to the footer's right end, before what is out of view
-  // ("▼ 7 작업 멈추기"); with no room there either, the header keeps the usage alone and the name is cut.
+  // Grid screens: the header line is as wide as the left column. Its right part stays on it when both fit,
+  // else goes to the footer's right end, before what is out of view ("▼ 7 작업 멈추기"); with no room there
+  // either, the header keeps the usage alone and the name is cut. 1.0.6: the usage ("주간 38% 남음") comes as
+  // that last part only, so it is always on the header's right end and the name gives way to it.
   const [headLeft, info0 = '', infoTight = '', usageOnly = ''] = head.split('\t')
   const infoOn = [info0, infoTight].find((t) => t && px(headLeft) + 16 + px(t) <= LEFT_TEXT_W) ?? ''
   let infoInFooter = false
