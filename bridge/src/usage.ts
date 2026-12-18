@@ -148,13 +148,26 @@ export const lowest = (list: Array<Tightest | undefined>): Tightest | undefined 
 export const IN_USE_MS = 5 * 60 * 60_000
 
 /** One agent as Orca lists it (`orca agent list`), or a session row: its tool, its state, its last change. */
-export interface Activity { agent?: string | null; state?: string | null; updatedAt?: number | null; hostId?: string | null }
+export interface Activity { agent?: string | null; state?: string | null; updatedAt?: number | string | null; hostId?: string | null }
 
 /** Working or waiting for the owner, in Orca's words (agent list) or the bridge's (SessionInfo). */
 const BUSY = new Set(['working', 'answer', 'waiting', 'blocked'])
 
-export const inUse = (a: Activity, now = Date.now()): boolean =>
-  BUSY.has(String(a.state ?? '')) || (typeof a.updatedAt === 'number' && a.updatedAt > 0 && now - a.updatedAt <= IN_USE_MS)
+/**
+ * When it last changed, in ms. Orca's `agent list` gives a number in ms (checked against a real Orca, 2026-12); seconds
+ * and ISO text are taken too, so a change of unit there does not make every agent idle at once.
+ */
+export function changedAt(v: unknown): number | undefined {
+  const n = typeof v === 'string' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : typeof v === 'string' ? Date.parse(v) : v
+  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return undefined
+  return n < 1e11 ? n * 1000 : n
+}
+
+export const inUse = (a: Activity, now = Date.now()): boolean => {
+  if (BUSY.has(String(a.state ?? ''))) return true
+  const t = changedAt(a.updatedAt)
+  return t !== undefined && now - t <= IN_USE_MS
+}
 
 /**
  * The providers whose account is in use on one PC. Only agents running on that PC count: one on an SSH machine

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Notifier, OFFERS, TTL, WIDGET_LINE, WIDGET_ROWS, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
 import { TurnManager } from '../src/turns.ts'
-import { IN_USE_MS, inUse, lowest, ownLimit, providersInUse, tightest, USAGE_OLD_MS, type Tightest } from '../src/usage.ts'
+import { changedAt, IN_USE_MS, inUse, lowest, ownLimit, providersInUse, tightest, USAGE_OLD_MS, type Tightest } from '../src/usage.ts'
 import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 
 const ID = 'abcd-efgh-jkmn'
@@ -460,6 +460,16 @@ test('widget: only the accounts in use count, by any agent of Orca here or any b
   assert.equal(inUse({ state: 'done', updatedAt: now - IN_USE_MS }, now), true)
   assert.equal(inUse({ state: 'done', updatedAt: now - IN_USE_MS - 1 }, now), false)
   assert.equal(inUse({ state: 'idle' }, now), false, 'never active')
+  // The shape `orca agent list --json` really gives (keys as Orca 1.x prints them; values made up): updatedAt is a
+  // number of milliseconds. Seconds or an ISO date, should a later Orca print one, read the same.
+  const row = { orcaSessionId: 'sess-1', kind: 'agent', agent: 'claude', state: 'done', worktreeId: 'wt-1', workspace: 'ws',
+    repo: 'repo', hostId: 'local', paneKey: 'pane-1', title: 'A made-up task', lastAssistantMessage: 'done', updatedAt: now - H }
+  assert.equal(inUse(row, now), true, 'real shape, an hour ago')
+  assert.equal(inUse({ ...row, updatedAt: now - 6 * H }, now), false, 'real shape, six hours ago')
+  assert.equal(inUse({ ...row, updatedAt: Math.floor((now - H) / 1000) }, now), true, 'seconds')
+  assert.equal(inUse({ ...row, updatedAt: new Date(now - H).toISOString() }, now), true, 'ISO date')
+  assert.equal(inUse({ ...row, updatedAt: String(now - 6 * H) }, now), false, 'milliseconds as text')
+  for (const v of [null, undefined, '', 'soon', NaN, -1, 0]) assert.equal(changedAt(v), undefined, String(v))
   assert.deepEqual([...providersInUse([{ agent: 'claude-code', state: 'working' }, { agent: 'codex', state: 'done', updatedAt: now - 6 * H }, { agent: 'acp:gemini', state: 'working', hostId: 'ssh:nas' }, { state: 'working' }], now)], ['claude'],
     'claude-code is claude; an agent on an SSH machine uses that machine\'s account; one without a tool says nothing')
 
