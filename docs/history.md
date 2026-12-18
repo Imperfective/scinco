@@ -19,3 +19,6 @@ of the AI account's limit in the header, the names of buttons out of view, stric
 The phone app has a chat view next to the picture of the glasses, and the wake word ("Hey Scinco") can be turned on and
 recorded on the glasses. Free text or speech no longer allows a bot's command: it is denied and the words are
 passed on. In a session, only a plain "yes" or "allow" by itself does.
+
+**0.9.1**: the phone app looks and reads like a messenger with your own bot: message rows with a name and time, questions
+with reply buttons in the chat, a bot list like a chat list, and the Pretendard typeface. The glasses screens are unchanged.
