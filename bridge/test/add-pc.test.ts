@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer as createWeb } from 'node:http'
 import { connect, createServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -64,6 +64,9 @@ async function setup(kind: 'sh' | 'ps1', o: { noNode?: boolean } = {}) {
   const t = mkdtempSync(join(tmpdir(), 'scinco-add 한-'))
   const dirs = { hub: join(t, 'hub'), bin: join(t, 'bin'), home: join(t, 'home') }
   for (const d of [dirs.hub, join(dirs.hub, 'bin'), dirs.bin, dirs.home]) mkdirSync(d)
+  // Windows: PowerShell finds its local app data under USERPROFILE (this home). Without the folder it writes its module
+  // cache relative to where it runs, here the repository (bridge/Microsoft/Windows/PowerShell/ModuleAnalysisCache).
+  mkdirSync(join(dirs.home, 'AppData', 'Local'), { recursive: true })
   const slash = (s: string) => s.replaceAll('\\', '/')
   const script = (at: string, body: string) => {
     writeFileSync(at, `#!/bin/sh\n${body}\n`)
@@ -85,6 +88,8 @@ async function setup(kind: 'sh' | 'ps1', o: { noNode?: boolean } = {}) {
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOME: dirs.home, USERPROFILE: dirs.home, SCINCO_CONFIG: join(t, 'conf'), SCINCO_NO_SERVICE: '1',
     FAKE_HUB: dirs.hub, FAKE_HUB_SH: shell('sh') ?? '', MSYS2_ARG_CONV_EXCL: '*', SCINCO_LIMITS_EVERY: '2',
+    // The hub's session in a UTF-8 locale, as on most servers.
+    LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8',
   }
   // Windows may hold it as Path: two spellings would be two variables.
   for (const k of Object.keys(env)) if (/^path$/i.test(k)) delete env[k]
@@ -260,8 +265,17 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.ok(parseReport(pc.report()!), 'sent again by the job')
       assert.equal(pc.jobs(), 1)
 
+      // The owner's own lines, with bytes that are not UTF-8 (the hub's sh in a UTF-8 locale), around ours.
+      const hubKeys = join(pc.dirs.hub, '.ssh', 'authorized_keys')
+      const latin = (t: string) => Buffer.from(t, 'latin1')
+      const head = latin(`${K('main')}Ren\xe9\n# cl\xe9 de secours\n`), tail = latin(`${K('z')}Z\xfc\xe4rich`)
+      const mine = readFileSync(hubKeys).toString('latin1')
+      const jobLine = mine.split('\n').find((l) => / scinco-limits-[0-9a-f]{12}$/.test(l))!
+      writeFileSync(hubKeys, Buffer.concat([head, latin(mine), tail]))
       const again = await pc.add(`--port ${pc.port} --ssh-port 2222`)
       assert.equal(again.code, 0, again.out)
+      // Ours out and in again, at the end; every other byte as it was (the last line had no newline: one is added before ours).
+      assert.ok(readFileSync(hubKeys).equals(Buffer.concat([head, latin(mine.replace(`${jobLine}\n`, '')), tail, latin(`\n${jobLine}\n`)])), readFileSync(hubKeys).toString('latin1'))
       assert.equal(pc.conf().hport, c.hport, 'the same port on the hub')
       assert.equal(Object.keys(pc.hubState().envs).length, 1, 'no second entry')
       assert.equal(pc.pcState().devices.length, 1)
@@ -276,6 +290,9 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.deepEqual(readdirSync(join(pc.t, 'conf')), [])
       assert.match(gone.out, /limits job removed, here and on me@hub\.test/)
       assert.equal(pc.report(), undefined)
+      // Only our lines went: the owner's bytes are as they were.
+      const left = kind === 'ps1' ? mine.split('\n').filter((l) => !/ scinco-[0-9a-f]{12}$/.test(l)).join('\n') : mine
+      assert.ok(readFileSync(hubKeys).equals(Buffer.concat([head, latin(left.replace(`${jobLine}\n`, '')), tail, latin('\n')])), readFileSync(hubKeys).toString('latin1'))
       assert.doesNotMatch(pc.keys(), /scinco-limits/)
       assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_limits')))
       await sleep(4000)
@@ -290,6 +307,51 @@ for (const kind of ['sh', 'ps1'] as const) {
       }
       assert.notEqual((await pc.remove()).code, 0)
     } finally {
+      await pc.remove()
+      pc.close()
+    }
+  })
+
+  test(`add-pc.${kind}: --remove when the hub will not change its authorized_keys: the rest goes, the line to delete is said`, { skip: missing }, async () => {
+    const pc = await setup(kind)
+    const hubKeys = join(pc.dirs.hub, '.ssh', 'authorized_keys')
+    const lock = join(pc.dirs.hub, '.ssh', '.scinco-lock')
+    try {
+      const r = await pc.add(`--port ${pc.port}`)
+      assert.equal(r.code, 0, r.out)
+      const c = pc.conf()
+      // Lines of the owner's with bytes that are not UTF-8 (the hub's sh runs in a UTF-8 locale here).
+      const own = Buffer.concat([Buffer.from(`${K('main')}Ren`), Buffer.from([0xe9, 0x0a]), Buffer.from('# cl'), Buffer.from([0xe9, 0x0a])])
+      writeFileSync(hubKeys, Buffer.concat([own, readFileSync(hubKeys)]))
+      const before = readFileSync(hubKeys)
+      const ours = before.toString('latin1').split('\n').filter((l) => / scinco-[0-9a-f]{12}$| scinco-limits-[0-9a-f]{12}$/.test(l))
+      assert.equal(ours.length, kind === 'ps1' ? 2 : 1, 'the job key\'s line, and on Windows the sign-in key\'s')
+      // A refusal that lasts: the lock's name is taken by something else.
+      writeFileSync(lock, '')
+      for (let i = 0; i < 20 && !pc.report(); i++) await sleep(250)
+      const gone = await pc.remove()
+      process.stdout.write(`# ${kind} --remove, refused:\n${gone.out.split(/\r?\n/).map((l) => `#   ${l.slice(0, 160)}`).join('\n')}\n`)
+      assert.equal(gone.code, 1, gone.out)
+      assert.match(gone.out, /Delete (this line|these lines) from ~\/\.ssh\/authorized_keys on me@hub\.test by hand:/)
+      const said = gone.out.split(/\r?\n/)
+      for (const l of ours) assert.ok(said.includes(l), `the exact line is said: ${l}\n${gone.out}`)
+      assert.doesNotMatch(gone.out, /later/i, 'not "run this again later": it would not work')
+      assert.match(gone.out, /tunnel removed/)
+      assert.ok(readFileSync(hubKeys).equals(before), 'the hub\'s file is as it was')
+      // Everything else is gone.
+      assert.deepEqual(pc.hubState().envs, {})
+      assert.deepEqual(pc.pcState().devices, [])
+      assert.deepEqual(readdirSync(join(pc.t, 'conf')), [])
+      assert.equal(pc.report(), undefined, 'the report goes first')
+      assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_limits')))
+      if (kind === 'ps1') assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')))
+      await sleep(3000)
+      assert.equal(pc.jobs(), 0)
+      assert.equal(pc.report(), undefined, 'the job has stopped')
+      for (let i = 0; i < 20 && (await through(Number(c.hport))) !== 'closed'; i++) await sleep(200)
+      assert.equal(await through(Number(c.hport)), 'closed')
+    } finally {
+      rmSync(lock, { force: true })
       await pc.remove()
       pc.close()
     }
@@ -430,8 +492,8 @@ test('both scripts give the job\'s key the same single command', () => {
   assert.doesNotMatch(a, /["'`\\]/, 'nothing to escape in authorized_keys')
   assert.match(a, /head -c 4097 > \$d\/PCID\.\$\$ && mv -f \$d\/PCID\.\$\$ \$d\/PCID\.json$/)
   // Run by sh whatever the login shell of the hub is (fish or csh would not take `$$` or `&&` the same way).
-  assert.match(read('add-pc.sh'), /^  line="restrict,command=\\"exec sh -c '\$\{forced\/\/PCID\/\$id\}'\\" \$pub"$/m)
-  assert.match(read('add-pc.ps1'), /^    \$line = 'restrict,command="exec sh -c ''' \+ \$forced\.Replace\('PCID', \$id\) \+ '''" ' \+ \$public$/m)
+  assert.match(read('add-pc.sh'), /^limits_line\(\) \{ printf '%s' "restrict,command=\\"exec sh -c '\$\{forced\/\/PCID\/\$1\}'\\" \$2"; \}$/m)
+  assert.match(read('add-pc.ps1'), /^  function Get-LimitsLine\(\[string\]\$Id, \[string\]\$Public\) \{ 'restrict,command="exec sh -c ''' \+ \$forced\.Replace\('PCID', \$Id\) \+ '''" ' \+ \$Public \}$/m)
 })
 
 /** PowerShell, where there is one: 5.1 on Windows, pwsh (7) elsewhere. add-pc.ps1 runs on 5.1 only. */
@@ -566,6 +628,8 @@ function keysHub() {
     t, f, script, run, runAsync, breakTool,
     put: (s: string) => writeFileSync(f, s),
     get: () => (existsSync(f) ? readFileSync(f, 'utf8') : undefined),
+    raw: () => readFileSync(f),
+    ssh: join(home, '.ssh'),
     left: () => readdirSync(join(home, '.ssh')).filter((n) => n !== 'authorized_keys'),
     close: () => rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }),
   }
@@ -719,6 +783,160 @@ test('the hub\'s authorized_keys: when a step fails, the file is left as it was 
       assert.equal(hub.run(m1, m2, NEW).status, 4)
       assert.equal(readFileSync(join(hub.t, 'elsewhere'), 'utf8'), `${OWN}\n${OURS}\n`)
     }
+  } finally {
+    hub.close()
+  }
+})
+
+test('the hub\'s authorized_keys: every byte of the lines not ours comes out as it went in, whatever the locale', { skip: noSh }, () => {
+  const hub = keysHub()
+  const m1 = 'scinco-limits-0123456789ab', m2 = 'scinco-limits-ba9876543210'
+  // The hub's session in a UTF-8 locale, as on most Linux servers (GNU grep 3.4 and older took a line with a byte that
+  // is not UTF-8 for "binary" there, and printed "Binary file … matches" in its place).
+  const utf8 = { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' }
+  const b = (...parts: Array<string | Buffer>) => Buffer.concat(parts.map((x) => (typeof x === 'string' ? Buffer.from(x, 'latin1') : x)))
+  const latin = b(`${K('main')}Ren`, Buffer.from([0xe9]), '\n')
+  const comment = b('# cl', Buffer.from([0xe9]), ' de secours\n')
+  const others: Record<string, Buffer> = {
+    'one Latin-1 byte in a key\'s comment': latin,
+    'one in a # line': comment,
+    'several': b(latin, `${BACKUP}\n`, comment, `${K('z')}Z`, Buffer.from([0xfc, 0xe4]), 'rich\n'),
+    'a NUL byte': b(`${K('nul')}a`, Buffer.from([0]), 'b\n'),
+    'CRLF lines': b(`${OWN}\r\n# windows\r\n`),
+    'a very long line': b(`${K('long')}${'x'.repeat(200_000)}\n`),
+    'invalid UTF-8 of every kind': b(Buffer.from([0x80, 0xbf, 0xc0, 0xc1, 0xf5, 0xff, 0xed, 0xa0, 0x80, 0x0a])),
+  }
+  const ours = b(`${OURS}\n`), next = b(`${NEW}\n`)
+  try {
+    for (const [what, other] of Object.entries(others)) {
+      for (const [where, before] of [['before ours', b(other, ours)], ['around ours', b(other, ours, other)]] as const) {
+        const ok = (r: ReturnType<typeof hub.run>, want: Buffer, how: string) => {
+          // Byte for byte as it should be; or, where a tool cannot be trusted with it, refused and left exactly as it was.
+          const got = hub.raw()
+          assert.ok((r.status === 0 && got.equals(want)) || (r.status === 4 && got.equals(before)), `${what}, ${where}, ${how}: exit ${r.status} ${r.stderr}\n${JSON.stringify(got.toString('latin1').slice(0, 300))}`)
+          // GNU grep takes all of it. (Git's grep on Windows drops the CR of CRLF lines: the bytes do not add up, refused.)
+          if (process.platform === 'linux' || (WIN && !what.startsWith('CRLF'))) assert.equal(r.status, 0, `${what}, ${where}, ${how}: GNU grep takes it`)
+        }
+        // A re-run: ours replaced. --remove: ours out.
+        writeFileSync(hub.f, before)
+        ok(hub.run(m1, m2, NEW, utf8), b(before.toString('latin1').replace(ours.toString('latin1'), ''), next), 're-run')
+        writeFileSync(hub.f, before)
+        ok(hub.run(m1, m2, '', utf8), b(before.toString('latin1').replace(ours.toString('latin1'), '')), '--remove')
+      }
+    }
+    // The last line has no newline and is not ours: it keeps having none after --remove; a line added goes on its own.
+    const tail = b(latin.subarray(0, latin.length - 1))
+    writeFileSync(hub.f, b(ours, tail))
+    assert.equal(hub.run(m1, m2, '', utf8).status, 0)
+    assert.ok(hub.raw().equals(tail), JSON.stringify(hub.raw().toString('latin1')))
+    writeFileSync(hub.f, b(ours, tail))
+    assert.equal(hub.run(m1, m2, NEW, utf8).status, 0)
+    assert.ok(hub.raw().equals(b(tail, '\n', next)))
+    // Ours with CRLF (a file someone converted): still ours, taken out (Git's grep on Windows: refused, unchanged).
+    const crlf = b(latin, `${OURS}\r\n`, comment)
+    writeFileSync(hub.f, crlf)
+    const r = hub.run(m1, m2, '', utf8)
+    assert.ok((r.status === 0 && hub.raw().equals(b(latin, comment))) || (WIN && r.status === 4 && hub.raw().equals(crlf)), r.stderr)
+    // A file that ends in a NUL byte, nothing of ours: our line goes on a line of its own.
+    writeFileSync(hub.f, b(`${OWN}`, Buffer.from([0])))
+    assert.equal(hub.run(m1, m2, NEW, utf8).status, 0)
+    assert.ok(hub.raw().equals(b(`${OWN}`, Buffer.from([0]), '\n', next)))
+  } finally {
+    hub.close()
+  }
+})
+
+test('the hub\'s authorized_keys: what is refused stays refused, and says why', { skip: noSh }, () => {
+  const hub = keysHub()
+  const m1 = 'scinco-limits-0123456789ab', m2 = 'scinco-limits-ba9876543210'
+  try {
+    // A grep that does not know -a (BusyBox may not): nothing is read, nothing changed.
+    hub.put(`${OWN}\n${OURS}\n`)
+    hub.breakTool('grep', `case " $* " in *" -a "*) echo "grep: invalid option -- 'a'" >&2; exit 2 ;; esac; PATH="\${PATH#*:}" exec grep "$@"`)
+    let r = hub.run(m1, m2, NEW)
+    rmSync(join(hub.t, 'fake', 'grep'))
+    assert.equal(r.status, 4, r.stderr)
+    assert.match(r.stderr, /grep here has no -a/)
+    assert.equal(hub.get(), `${OWN}\n${OURS}\n`)
+    // A grep that takes -a but ignores it and the locale (prints "Binary file … matches" in place of a line, as GNU grep
+    // 3.4 and older in a UTF-8 locale): the bytes do not add up, refused, unchanged.
+    const before = Buffer.concat([Buffer.from(`${K('main')}Ren`), Buffer.from([0xe9, 0x0a]), Buffer.from(`${OURS}\n`)])
+    writeFileSync(hub.f, before)
+    hub.breakTool('grep', `for a; do shift; [ "$a" = -a ] || set -- "$@" "$a"; done; LC_ALL=C.UTF-8 PATH="\${PATH#*:}" exec grep "$@"`)
+    r = hub.run(m1, m2, NEW)
+    rmSync(join(hub.t, 'fake', 'grep'))
+    assert.ok(hub.raw().equals(before) || r.status === 0, 'unchanged when refused')
+    if (WIN) assert.equal(r.status, 4, `Git's grep 3.0 prints "Binary file … matches" here: ${r.stderr}`)
+    // The lock's name taken by something else: refused at once, not after a minute.
+    hub.put(`${OWN}\n${OURS}\n`)
+    writeFileSync(join(hub.ssh, '.scinco-lock'), '')
+    const t0 = Date.now()
+    r = hub.run(m1, m2, NEW)
+    assert.equal(r.status, 4, r.stderr)
+    assert.match(r.stderr, /\.scinco-lock is not add-pc's lock/)
+    assert.ok(Date.now() - t0 < 20_000, 'at once')
+    rmSync(join(hub.ssh, '.scinco-lock'))
+    assert.equal(hub.get(), `${OWN}\n${OURS}\n`)
+    if (!WIN) {
+      // A link: refused on the first run too (nothing of ours there yet), so later runs and --remove agree with it.
+      const real = join(hub.t, 'dotfiles-keys')
+      writeFileSync(real, `${OWN}\n`)
+      rmSync(hub.f)
+      symlinkSync(real, hub.f)
+      r = hub.run(m1, m2, NEW)
+      assert.equal(r.status, 4, r.stderr)
+      assert.match(r.stderr, /is a link or not yours/)
+      assert.equal(readFileSync(real, 'utf8'), `${OWN}\n`)
+      // Nothing of ours in it and nothing to add (--remove): nothing to do, not an error.
+      assert.equal(hub.run(m1, m2).status, 0)
+      rmSync(hub.f)
+      // ~/.ssh that cannot be written: said, at once (not "another add-pc").
+      if (process.getuid?.() !== 0) {
+        hub.put(`${OWN}\n${OURS}\n`)
+        chmodSync(hub.ssh, 0o500)
+        try {
+          r = hub.run(m1, m2, NEW)
+        } finally {
+          chmodSync(hub.ssh, 0o700)
+        }
+        assert.equal(r.status, 4, r.stderr)
+        assert.match(r.stderr, /~\/\.ssh cannot be written here/)
+        assert.equal(hub.get(), `${OWN}\n${OURS}\n`)
+      }
+    }
+  } finally {
+    hub.close()
+  }
+})
+
+test('the hub\'s authorized_keys: what a killed run left is cleared later, and nothing else', { skip: noSh }, () => {
+  const hub = keysHub()
+  const m1 = 'scinco-limits-0123456789ab', m2 = 'scinco-limits-ba9876543210'
+  try {
+    // A process number that is gone, and one that runs (as the hub's sh sees them).
+    const gone = spawnSync(shell('sh')!, ['-c', 'echo $$'], { encoding: 'utf8' }).stdout.trim()
+    const live = spawnSync(shell('bash')!, ['-c', '{ nohup sleep 30 </dev/null >/dev/null 2>&1 & echo $!; }'], { encoding: 'utf8' }).stdout.trim()
+    const old = new Date(Date.now() - 10 * 60_000)
+    const at = (n: string) => join(hub.ssh, n)
+    const make = (n: string, aged = true) => {
+      writeFileSync(at(n), 'old key list\n')
+      if (aged) utimesSync(at(n), old, old)
+    }
+    hub.put(`${OWN}\n${OURS}\n`)
+    // Left by a killed run: the copy, the snapshot, the cut, and a hard link to an old key list.
+    make(`.scinco-new.${gone}`); make(`.scinco-was.${gone}`); make(`.scinco-cut.${gone}`)
+    linkSync(hub.f, at(`.scinco-old.${gone}`))
+    utimesSync(hub.f, old, old)
+    // Not provably a dead run's, old: kept.
+    make(`.scinco-new.${live}`)
+    make('.scinco-new.12x'); make('.scinco-newer.1'); make('.scinco-new.'); make('scinco-new.1')
+    make(`.scinco-was.${Number(gone) + 1}`, false) // too new
+    mkdirSync(at(`.scinco-cut.${Number(gone) + 2}`))
+    const r = hub.run(m1, m2, NEW)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(hub.get(), `${OWN}\n${NEW}\n`)
+    assert.deepEqual(hub.left().sort(), [`.scinco-cut.${Number(gone) + 2}`, `.scinco-new.${live}`, '.scinco-new.', '.scinco-new.12x', '.scinco-newer.1', `.scinco-was.${Number(gone) + 1}`, 'scinco-new.1'].sort())
+    spawnSync(shell('bash')!, ['-c', `kill ${live}`])
   } finally {
     hub.close()
   }

@@ -150,41 +150,79 @@ function Add-ScincoPc {
     $false
   }
   # The one way add-pc changes the hub's ~/.ssh/authorized_keys, the same text as KEYS_SH in add-pc.sh (a test compares
-  # them): the lines that end with " $M1" or " $M2" out, $LINE in, never one line of anyone else's less. Exits 3 or 4
-  # having changed nothing when it cannot be done safely.
+  # them): the lines that end with " $M1" or " $M2" out, $LINE in, every byte of anyone else's lines as it was. Exits 3
+  # (another add-pc holds the lock: later works) or 4 (refused until something on the hub changes) having changed nothing.
   $keysSh = @'
 cd || exit 4
 umask 077
+# Bytes, not characters: no tool may take a line it cannot decode for "binary" (GNU grep in a UTF-8 locale did).
+LC_ALL=C
+export LC_ALL
 say() { echo "scinco: $*" >&2; }
 case "$M1$M2" in *[!a-z0-9-]*) say "not a key of add-pc"; exit 4 ;; esac
 case "$M1" in scinco-?*) ;; *) say "not a key of add-pc"; exit 4 ;; esac
 case "$M2" in scinco-?*) ;; *) say "not a key of add-pc"; exit 4 ;; esac
-mkdir -p .ssh || exit 4
-f=.ssh/authorized_keys l=.ssh/.scinco-lock t=.ssh/.scinco-new.$$ o=.ssh/.scinco-old.$$ w=.ssh/.scinco-was.$$
+# Exit 3: another add-pc holds the lock now (later works). Exit 4: refused until something here changes.
+mkdir -p .ssh 2>/dev/null && [ -w .ssh ] || { say "~/.ssh cannot be written here: ~/.ssh/authorized_keys was left as it was"; exit 4; }
+[ "$(printf 'x\n' | grep -a -c -e x 2>/dev/null)" = 1 ] || { say "grep here has no -a (read every byte as text): ~/.ssh/authorized_keys was left as it was"; exit 4; }
+f=.ssh/authorized_keys l=.ssh/.scinco-lock t=.ssh/.scinco-new.$$ o=.ssh/.scinco-old.$$ w=.ssh/.scinco-was.$$ c=.ssh/.scinco-cut.$$
 n=0
 until mkdir "$l" 2>/dev/null; do
+  if [ ! -e "$l" ] && [ ! -L "$l" ]; then
+    mkdir "$l" 2>/dev/null && break
+    [ -e "$l" ] || { say "could not make ~/.ssh/.scinco-lock: ~/.ssh/authorized_keys was left as it was"; exit 4; }
+  fi
+  if [ -L "$l" ] || [ ! -d "$l" ]; then say "~/.ssh/.scinco-lock is not add-pc's lock: ~/.ssh/authorized_keys was left as it was"; exit 4; fi
   find "$l" -prune -mmin +2 -exec rmdir {} \; 2>/dev/null
   n=$((n + 1))
-  if [ "$n" -gt 60 ]; then say "another add-pc is changing ~/.ssh/authorized_keys: it was left as it was"; exit 3; fi
+  if [ "$n" -gt 60 ]; then say "another add-pc has been changing ~/.ssh/authorized_keys for a minute: it was left as it was"; exit 3; fi
   sleep 1
 done
-trap 'rm -f "$t" "$o" "$w"; rmdir "$l" 2>/dev/null' EXIT
-mine() { m=$1; shift; grep "$@" -e " $M1\$" -e " $M2\$" "$m"; }
-if [ -f "$f" ] && mine "$f" -q; then
-  if [ -L "$f" ] || [ ! -O "$f" ]; then say "~/.ssh/authorized_keys is a link or not yours: it was left as it was"; exit 4; fi
+trap 'rm -f "$t" "$o" "$w" "$c"; rmdir "$l" 2>/dev/null' EXIT
+# What a run that was killed left: only add-pc's own names, plain files of this user, over 2 minutes old, of a
+# process that is gone (this run holds the lock, so no other run is busy with them).
+for x in .ssh/.scinco-new.* .ssh/.scinco-old.* .ssh/.scinco-was.* .ssh/.scinco-cut.*; do
+  p=${x##*.}
+  case "$p" in ''|*[!0-9]*) continue ;; esac
+  [ -f "$x" ] && [ ! -L "$x" ] && [ -O "$x" ] || continue
+  ! kill -0 "$p" 2>/dev/null || continue
+  [ -n "$(find "$x" -prune -mmin +2 2>/dev/null)" ] && rm -f "$x"
+done
+cr=$(printf '\r')
+mine() { m=$1; shift; grep -a "$@" -e " $M1\$" -e " $M2\$" -e " $M1$cr\$" -e " $M2$cr\$" "$m"; }
+found=1
+if [ -e "$f" ] || [ -L "$f" ]; then
+  mine "$f" -q
+  found=$?
+  [ "$found" -le 1 ] || { say "could not read ~/.ssh/authorized_keys: it was left as it was"; exit 4; }
+fi
+if [ "$found" = 0 ] || [ -n "$LINE" ]; then
+  if [ -L "$f" ] || { [ -e "$f" ] && [ ! -O "$f" ]; }; then say "~/.ssh/authorized_keys is a link or not yours: it was left as it was"; exit 4; fi
+fi
+if [ "$found" = 0 ]; then
   ok=
   for try in 1 2 3 4 5; do
     # All is worked out from one snapshot; the file is replaced only if it is that snapshot, or that and more after it.
-    rm -f "$t" "$o" "$w"
+    rm -f "$t" "$o" "$w" "$c"
     cp -p "$f" "$w" || break
     size=$(wc -c <"$w" | tr -d ' ')
+    end=$(tail -c 1 "$w" | wc -l | tr -d ' ')
     keep=$(mine "$w" -c -v)
-    case "$keep$size" in ''|*[!0-9]*) break ;; esac
+    ours=$(mine "$w" | wc -c | tr -d ' ')
+    case "$keep$size$end$ours" in ''|*[!0-9]*) break ;; esac
     cp -p "$w" "$t" || break
     mine "$w" -v >"$t"
     [ $? -le 1 ] || break
-    if [ -n "$LINE" ]; then printf '%s\n' "$LINE" >>"$t" || break; keep=$((keep + 1)); fi
+    # Every byte accounted for: the lines kept and ours make up the snapshot exactly (grep ends each with a newline).
+    kept=$(wc -c <"$t" | tr -d ' ')
+    [ "$((kept + ours))" = "$((size + 1 - end))" ] || break
     [ "$(wc -l <"$t" | tr -d ' ')" = "$keep" ] || break
+    # A last line without a newline that is not ours keeps having none (when nothing is added after it).
+    if [ "$end" = 0 ] && [ -z "$LINE" ] && [ "$kept" -gt 0 ]; then
+      tail -n 1 "$w" | mine - -q
+      case $? in 0) ;; 1) head -c "$((kept - 1))" "$t" >"$c" && cat "$c" >"$t" || break ;; *) break ;; esac
+    fi
+    if [ -n "$LINE" ]; then printf '%s\n' "$LINE" >>"$t" || break; fi
     ln "$f" "$o" 2>/dev/null || o=
     if [ -n "$o" ]; then
       [ "$(head -c "$size" "$o" | cksum)" = "$(cksum <"$w")" ] || continue
@@ -198,7 +236,7 @@ if [ -f "$f" ] && mine "$f" -q; then
   done
   if [ -z "$ok" ]; then say "could not change ~/.ssh/authorized_keys safely: it was left as it was"; exit 4; fi
 elif [ -n "$LINE" ]; then
-  if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then printf '\n' >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }; fi
+  if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l | tr -d ' ')" = 0 ]; then printf '\n' >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }; fi
   printf '%s\n' "$LINE" >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }
 fi
 '@
@@ -208,22 +246,32 @@ fi
   }
   # For the hub's sh: the job key's line ($Mark, and an earlier one) out, $Line in, and the report files away.
   function Get-LimitsHubScript([string]$Mark, [string]$OldMark, [string]$Id, [string]$OldId, [string]$Line = '') {
-    (Get-KeysScript $Mark $OldMark $Line) + "mkdir -p .config/scinco/pc-limits && rm -f .config/scinco/pc-limits/$Id.json .config/scinco/pc-limits/$OldId.json`n"
+    # The report first: it goes also when the hub then refuses to change authorized_keys.
+    "cd && rm -f .config/scinco/pc-limits/$Id.json .config/scinco/pc-limits/$OldId.json`n" + (Get-KeysScript $Mark $OldMark $Line)
   }
+  # The job key's line in the hub's authorized_keys, for this computer's id and the key's public half.
+  function Get-LimitsLine([string]$Id, [string]$Public) { 'restrict,command="exec sh -c ''' + $forced.Replace('PCID', $Id) + '''" ' + $Public }
   function Stop-Limits {
     if (Get-ScheduledTask -TaskName $limitsTask -ErrorAction SilentlyContinue) {
       Stop-ScheduledTask -TaskName $limitsTask -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $limitsTask -Confirm:$false
     }
-    foreach ($x in @(Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($limitsLoop) })) {
-      Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue
-    }
+    # The loop first, then a send it may have started (the job and its ssh): none of them may write the report again.
+    $all = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine })
+    $run = @($all | Where-Object { $_.Name -eq 'wscript.exe' -and $_.CommandLine.Contains($limitsLoop) }) +
+      @($all | Where-Object { $_.Name -match '^powershell(_ise)?\.exe$' -and $_.CommandLine.Contains($limitsJob) }) +
+      @($all | Where-Object { $_.Name -eq 'ssh.exe' -and $_.CommandLine.Contains($limitsKey) })
+    foreach ($x in $run) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $limitsLoop, $limitsJob -Force -ErrorAction SilentlyContinue
   }
-  # 'ok', 'refused' (the hub would not change its authorized_keys: the key and the conf stay here, to try again) or
-  # 'unreachable'. -Moving: to another hub; the sign-in key is in use for that one, so it stays (and its line too).
+  # The task stops in any case. 'ok'; 'busy' (another add-pc on the hub held its authorized_keys: the key and the conf
+  # stay here, --remove again takes the line out); 'refused' (the hub would not change it: the lines are said, to
+  # delete by hand, and nothing stays here); or 'unreachable'. -Moving: to another hub; the sign-in key is in use for
+  # that one, so it stays (and its line too).
   function Remove-Limits([switch]$Moving) {
     $h = Read-Conf 'hub' $limitsConf; $mark = Read-Conf 'keymark' $limitsConf; $id = Read-Conf 'pcid' $limitsConf
     $login = Read-Conf 'login' $limitsConf; $loginMark = Read-Conf 'loginmark' $limitsConf
+    $public = if (Test-Path -LiteralPath "$limitsKey.pub") { [IO.File]::ReadAllText("$limitsKey.pub").Trim() } else { '' }
+    $loginPublic = if ($login -and (Test-Path -LiteralPath "$login.pub")) { [IO.File]::ReadAllText("$login.pub").Trim() } else { '' }
     Stop-Limits
     # A sign-in key made only for --limits-only goes too; the last sign-in with it takes its own line out.
     $drop = $loginMark -and $loginMark -ne (Read-Conf 'keymark') -and -not $Moving
@@ -231,16 +279,20 @@ fi
     $r = if ($mark) { Invoke-Hub $h (Get-SshOptions $login (Read-Conf 'sshport' $limitsConf)) (Get-LimitsHubScript $mark $other $id $id) }
     $code = if ($r) { $r.Code } else { 255 }
     if ($code -eq 0) { Say "+ limits job removed, here and on $h" }
-    elseif ($code -eq 3 -or $code -eq 4) {
-      Say "! $h did not change its ~/.ssh/authorized_keys ($($r.Err.Trim())): nothing was changed there. Run this again later."
-      return 'refused'
+    elseif ($code -eq 3) {
+      Say "! the limits task stopped here, but another add-pc on $h was changing ~/.ssh/authorized_keys: its line is still there. Run --remove again in a minute."
+      return 'busy'
+    } elseif ($code -eq 4) {
+      Say "! the limits task stopped here, but $h would not change ~/.ssh/authorized_keys ($($r.Err.Trim())). Delete $(if ($drop) { 'these lines' } else { 'this line' }) from ~/.ssh/authorized_keys on $h by hand:"
+      Say $(if ($public) { Get-LimitsLine $id $public } else { "  the line that ends with $mark" })
+      if ($drop) { Say $(if ($loginPublic) { $loginPublic } else { "  the line that ends with $loginMark" }) }
     } else {
       Say "! could not reach ${h}: there, delete the lines that end with $mark$(if ($drop) { " or $loginMark" }) from ~/.ssh/authorized_keys, and ~/.config/scinco/pc-limits/$id.json"
     }
     if ($Moving -and $loginMark) { Say "! the line of the sign-in key ($loginMark) stays on $h; delete it there if this computer no longer signs in to it" }
     Remove-Item -LiteralPath $limitsKey, "$limitsKey.pub", $limitsConf -Force -ErrorAction SilentlyContinue
     if ($drop) { Remove-Item -LiteralPath $login, "$login.pub" -Force -ErrorAction SilentlyContinue }
-    if ($code -eq 0) { 'ok' } else { 'unreachable' }
+    if ($code -eq 0) { 'ok' } elseif ($code -eq 4) { 'refused' } else { 'unreachable' }
   }
   # Starts (again) the task that sends this computer's limits to $hub as $Name. Says what went wrong, then returns
   # 'failed', or 'refused' when the hub would not change its authorized_keys (nothing was changed there); 'ok'.
@@ -250,7 +302,8 @@ fi
     $oldMark = Read-Conf 'keymark' $limitsConf; $oldId = Read-Conf 'pcid' $limitsConf
     # Running it again: one task, one line on the hub. Another hub: the old one's line goes first.
     if ((Test-Path -LiteralPath $limitsConf) -and (Read-Conf 'hub' $limitsConf) -ne $hub) {
-      if ((Remove-Limits -Moving) -eq 'refused') { Say "! the old hub kept this computer's line: run --remove, then this again."; return 'refused' }
+      # Refused there: the line to delete by hand is said, and the task moves on. Busy there: try again in a minute.
+      if ((Remove-Limits -Moving) -eq 'busy') { Say '! run this again in a minute'; return 'refused' }
       $oldMark = ''; $oldId = ''
     }
     Stop-Limits
@@ -264,12 +317,13 @@ fi
     $public = [IO.File]::ReadAllText("$limitsKey.pub").Trim()
     if ($public -notmatch '\Assh-ed25519 [A-Za-z0-9+/=]+ scinco-limits-[0-9a-f]{12}\z') { Say "! $limitsKey.pub was not made by add-pc. Move it away, then run this again."; return 'failed' }
     $mark = ($public -split ' ')[-1]
-    $line = 'restrict,command="exec sh -c ''' + $forced.Replace('PCID', $id) + '''" ' + $public
+    $line = Get-LimitsLine $id $public
     $old = if ($oldMark) { $oldMark } else { $mark }
     $was = if ($oldId) { $oldId } else { $id }
     $saved = Invoke-Hub $hub $o (Get-LimitsHubScript $mark $old $id $was $line)
-    if ($saved.Code -eq 3 -or $saved.Code -eq 4) {
-      Say "! $hub did not change its ~/.ssh/authorized_keys ($($saved.Err.Trim())): nothing was changed there, and the limits task was not added."
+    if ($saved.Code -eq 3) { Say "! another add-pc on $hub was changing ~/.ssh/authorized_keys: the limits task was not added. Run this again in a minute."; return 'refused' }
+    if ($saved.Code -eq 4) {
+      Say "! $hub would not change its ~/.ssh/authorized_keys ($($saved.Err.Trim())): nothing was changed there, and the limits task was not added."
       return 'refused'
     }
     if ($saved.Code -ne 0) { Say "! could not save the limits key on $hub"; return 'failed' }
@@ -412,9 +466,14 @@ for (;;) {
 
   if ($words -contains '--remove') {
     if (-not (Test-Path -LiteralPath $confFile) -and -not (Test-Path -LiteralPath $limitsConf)) { Stop-Here "this computer is not on a hub (no $confFile)" }
-    if ((Test-Path -LiteralPath $limitsConf) -and (Remove-Limits) -eq 'refused') { Stop-Here 'the limits job stays until the hub lets its line go' }
-    if (-not (Test-Path -LiteralPath $confFile)) { return }
+    # The hub refusing the job key's line does not stop the rest: the line was said; the end is an error.
+    $limitsLeft = (Test-Path -LiteralPath $limitsConf) -and @('busy', 'refused') -contains (Remove-Limits)
+    if (-not (Test-Path -LiteralPath $confFile)) {
+      if ($limitsLeft) { Stop-Here "a line of this computer's stays in ~/.ssh/authorized_keys on the hub (above)" }
+      return
+    }
     $hub = Read-Conf 'hub'; $envId = Read-Conf 'env'; $device = Read-Conf 'device'; $key = Read-Conf 'key'; $mark = Read-Conf 'keymark'
+    $loginPublic = if ($mark -and (Test-Path -LiteralPath "$key.pub")) { [IO.File]::ReadAllText("$key.pub").Trim() } else { '' }
     $o = Get-SshOptions $key (Read-Conf 'sshport')
     Stop-Tunnel # first, or it would come back
     [void](Invoke-Program $ssh ($o + @($hub, (Get-HubCommand $close (Read-Conf 'hport')))))
@@ -427,7 +486,8 @@ for (;;) {
     # 3, 4: the hub would not change its authorized_keys; said, and not a silent success at the end.
     $keysKept = $done -eq 3 -or $done -eq 4
     if ($done -eq 0) { Say "+ removed from $hub" } elseif ($keysKept) {
-      Say "! $hub did not change its ~/.ssh/authorized_keys: delete the line that ends with $mark there by hand"
+      Say "! $hub did not change its ~/.ssh/authorized_keys (this computer's key is deleted here). Delete this line from ~/.ssh/authorized_keys on $hub by hand:"
+      Say $(if ($loginPublic) { $loginPublic } else { "  the line that ends with $mark" })
     } else {
       Say "! $(if ($done -eq 1) { "$hub did not remove it" } else { "could not reach $hub" }): run there: orca environment rm --environment '$(Read-Conf 'name')'"
       if ($mark -and $done -ne 1) { Say "! and delete the line that ends with $mark from ~/.ssh/authorized_keys there" }
@@ -438,7 +498,7 @@ for (;;) {
     if ($mark) { Remove-Item -LiteralPath $key, "$key.pub" -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $confFile -Force
     Say '+ tunnel removed'
-    if ($keysKept) { Stop-Here "the line of this computer's key stays in ~/.ssh/authorized_keys on $hub (above)" }
+    if ($keysKept -or $limitsLeft) { Stop-Here "a line of this computer's stays in ~/.ssh/authorized_keys on $hub (above)" }
     return
   }
 

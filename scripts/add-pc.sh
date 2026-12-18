@@ -103,45 +103,85 @@ hub_has() { # node pc-id
     })' "$2"
 }
 # The one way add-pc changes the hub's ~/.ssh/authorized_keys: take out the lines that end with " $M1" or " $M2" (keys
-# made by add-pc) and add $LINE. Never one line of anyone else's less: under a lock, through a copy that is counted line
-# by line and renamed into place only when the file has not changed meanwhile; nothing to take out: only appended.
-# Exits 3 (another run holds the lock) or 4 (cannot be done safely) having changed nothing. Plain sh, POSIX and BSD
-# tools. add-pc.ps1 has the same text (a test compares them).
+# made by add-pc) and add $LINE. Every byte of anyone else's lines stays as it was: bytes, not characters (LC_ALL=C,
+# grep -a), under a lock, through a copy whose lines and bytes are accounted for and that is renamed into place only
+# when the file has not changed meanwhile (lines appended meanwhile are added back); nothing to take out: only
+# appended. Exits 3 (another run holds the lock: later works) or 4 (refused until something on the hub changes) having
+# changed nothing. Plain sh, POSIX tools plus head -c, find -mmin and grep -a (BSD has them; without -a: refused).
+# add-pc.ps1 has the same text (a test compares them).
 NL='
 '
 KEYS_SH=$(cat <<'KEYS'
 cd || exit 4
 umask 077
+# Bytes, not characters: no tool may take a line it cannot decode for "binary" (GNU grep in a UTF-8 locale did).
+LC_ALL=C
+export LC_ALL
 say() { echo "scinco: $*" >&2; }
 case "$M1$M2" in *[!a-z0-9-]*) say "not a key of add-pc"; exit 4 ;; esac
 case "$M1" in scinco-?*) ;; *) say "not a key of add-pc"; exit 4 ;; esac
 case "$M2" in scinco-?*) ;; *) say "not a key of add-pc"; exit 4 ;; esac
-mkdir -p .ssh || exit 4
-f=.ssh/authorized_keys l=.ssh/.scinco-lock t=.ssh/.scinco-new.$$ o=.ssh/.scinco-old.$$ w=.ssh/.scinco-was.$$
+# Exit 3: another add-pc holds the lock now (later works). Exit 4: refused until something here changes.
+mkdir -p .ssh 2>/dev/null && [ -w .ssh ] || { say "~/.ssh cannot be written here: ~/.ssh/authorized_keys was left as it was"; exit 4; }
+[ "$(printf 'x\n' | grep -a -c -e x 2>/dev/null)" = 1 ] || { say "grep here has no -a (read every byte as text): ~/.ssh/authorized_keys was left as it was"; exit 4; }
+f=.ssh/authorized_keys l=.ssh/.scinco-lock t=.ssh/.scinco-new.$$ o=.ssh/.scinco-old.$$ w=.ssh/.scinco-was.$$ c=.ssh/.scinco-cut.$$
 n=0
 until mkdir "$l" 2>/dev/null; do
+  if [ ! -e "$l" ] && [ ! -L "$l" ]; then
+    mkdir "$l" 2>/dev/null && break
+    [ -e "$l" ] || { say "could not make ~/.ssh/.scinco-lock: ~/.ssh/authorized_keys was left as it was"; exit 4; }
+  fi
+  if [ -L "$l" ] || [ ! -d "$l" ]; then say "~/.ssh/.scinco-lock is not add-pc's lock: ~/.ssh/authorized_keys was left as it was"; exit 4; fi
   find "$l" -prune -mmin +2 -exec rmdir {} \; 2>/dev/null
   n=$((n + 1))
-  if [ "$n" -gt 60 ]; then say "another add-pc is changing ~/.ssh/authorized_keys: it was left as it was"; exit 3; fi
+  if [ "$n" -gt 60 ]; then say "another add-pc has been changing ~/.ssh/authorized_keys for a minute: it was left as it was"; exit 3; fi
   sleep 1
 done
-trap 'rm -f "$t" "$o" "$w"; rmdir "$l" 2>/dev/null' EXIT
-mine() { m=$1; shift; grep "$@" -e " $M1\$" -e " $M2\$" "$m"; }
-if [ -f "$f" ] && mine "$f" -q; then
-  if [ -L "$f" ] || [ ! -O "$f" ]; then say "~/.ssh/authorized_keys is a link or not yours: it was left as it was"; exit 4; fi
+trap 'rm -f "$t" "$o" "$w" "$c"; rmdir "$l" 2>/dev/null' EXIT
+# What a run that was killed left: only add-pc's own names, plain files of this user, over 2 minutes old, of a
+# process that is gone (this run holds the lock, so no other run is busy with them).
+for x in .ssh/.scinco-new.* .ssh/.scinco-old.* .ssh/.scinco-was.* .ssh/.scinco-cut.*; do
+  p=${x##*.}
+  case "$p" in ''|*[!0-9]*) continue ;; esac
+  [ -f "$x" ] && [ ! -L "$x" ] && [ -O "$x" ] || continue
+  ! kill -0 "$p" 2>/dev/null || continue
+  [ -n "$(find "$x" -prune -mmin +2 2>/dev/null)" ] && rm -f "$x"
+done
+cr=$(printf '\r')
+mine() { m=$1; shift; grep -a "$@" -e " $M1\$" -e " $M2\$" -e " $M1$cr\$" -e " $M2$cr\$" "$m"; }
+found=1
+if [ -e "$f" ] || [ -L "$f" ]; then
+  mine "$f" -q
+  found=$?
+  [ "$found" -le 1 ] || { say "could not read ~/.ssh/authorized_keys: it was left as it was"; exit 4; }
+fi
+if [ "$found" = 0 ] || [ -n "$LINE" ]; then
+  if [ -L "$f" ] || { [ -e "$f" ] && [ ! -O "$f" ]; }; then say "~/.ssh/authorized_keys is a link or not yours: it was left as it was"; exit 4; fi
+fi
+if [ "$found" = 0 ]; then
   ok=
   for try in 1 2 3 4 5; do
     # All is worked out from one snapshot; the file is replaced only if it is that snapshot, or that and more after it.
-    rm -f "$t" "$o" "$w"
+    rm -f "$t" "$o" "$w" "$c"
     cp -p "$f" "$w" || break
     size=$(wc -c <"$w" | tr -d ' ')
+    end=$(tail -c 1 "$w" | wc -l | tr -d ' ')
     keep=$(mine "$w" -c -v)
-    case "$keep$size" in ''|*[!0-9]*) break ;; esac
+    ours=$(mine "$w" | wc -c | tr -d ' ')
+    case "$keep$size$end$ours" in ''|*[!0-9]*) break ;; esac
     cp -p "$w" "$t" || break
     mine "$w" -v >"$t"
     [ $? -le 1 ] || break
-    if [ -n "$LINE" ]; then printf '%s\n' "$LINE" >>"$t" || break; keep=$((keep + 1)); fi
+    # Every byte accounted for: the lines kept and ours make up the snapshot exactly (grep ends each with a newline).
+    kept=$(wc -c <"$t" | tr -d ' ')
+    [ "$((kept + ours))" = "$((size + 1 - end))" ] || break
     [ "$(wc -l <"$t" | tr -d ' ')" = "$keep" ] || break
+    # A last line without a newline that is not ours keeps having none (when nothing is added after it).
+    if [ "$end" = 0 ] && [ -z "$LINE" ] && [ "$kept" -gt 0 ]; then
+      tail -n 1 "$w" | mine - -q
+      case $? in 0) ;; 1) head -c "$((kept - 1))" "$t" >"$c" && cat "$c" >"$t" || break ;; *) break ;; esac
+    fi
+    if [ -n "$LINE" ]; then printf '%s\n' "$LINE" >>"$t" || break; fi
     ln "$f" "$o" 2>/dev/null || o=
     if [ -n "$o" ]; then
       [ "$(head -c "$size" "$o" | cksum)" = "$(cksum <"$w")" ] || continue
@@ -155,7 +195,7 @@ if [ -f "$f" ] && mine "$f" -q; then
   done
   if [ -z "$ok" ]; then say "could not change ~/.ssh/authorized_keys safely: it was left as it was"; exit 4; fi
 elif [ -n "$LINE" ]; then
-  if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then printf '\n' >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }; fi
+  if [ -s "$f" ] && [ "$(tail -c 1 "$f" | wc -l | tr -d ' ')" = 0 ]; then printf '\n' >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }; fi
   printf '%s\n' "$LINE" >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }
 fi
 KEYS
@@ -168,9 +208,12 @@ keys_script() { # mark other-mark [line]
 }
 # For the hub's sh: the job key's line (`mark`, and an earlier one) out, `line` in, and the report files away.
 limits_hub() { # mark old-mark pc-id old-pc-id [line]
+  # The report first: it goes also when the hub then refuses to change authorized_keys.
+  printf 'cd && rm -f .config/scinco/pc-limits/%s.json .config/scinco/pc-limits/%s.json\n' "$3" "$4"
   keys_script "$1" "$2" "${5:-}"
-  printf 'mkdir -p .config/scinco/pc-limits && rm -f .config/scinco/pc-limits/%s.json .config/scinco/pc-limits/%s.json\n' "$3" "$4"
 }
+# The job key's line in the hub's authorized_keys, for this computer's id and the key's public half.
+limits_line() { printf '%s' "restrict,command=\"exec sh -c '${forced//PCID/$1}'\" $2"; }
 limits_stop() {
   if [ -f "$LPLIST" ]; then launchctl bootout "gui/$(id -u)/$LLABEL" 2>/dev/null || true; rm -f "$LPLIST"; fi
   if [ -f "$LUNIT" ]; then systemctl --user disable --now scinco-hub-limits.service >/dev/null 2>&1 || true; rm -f "$LUNIT"; systemctl --user daemon-reload || true; fi
@@ -182,16 +225,22 @@ lssh() { # the hub's sign-in as saved for the job (hub, SSH port)
   [ -z "$(lconf sshport)" ] || l+=(-p "$(lconf sshport)")
   "${l[@]}" "$@"
 }
-# Returns 2 when the hub refused to change its authorized_keys (then the key and the conf stay here, to try again).
+# The job stops in any case. Returns 3 when another add-pc on the hub held its authorized_keys (the key and the conf
+# stay here: --remove again takes the line out), 2 when the hub refused to change it (its line is said, to delete by
+# hand; nothing stays here), 0 otherwise.
 limits_remove() {
-  local h mark id rc=0
+  local h mark id rc=0 pub
   h=$(lconf hub); mark=$(lconf keymark); id=$(lconf pcid)
+  pub=$(cat "$LKEY.pub" 2>/dev/null || true)
   limits_stop
   [ -n "$mark" ] && { limits_hub "$mark" "$mark" "$id" "$id" | lssh "$h" sh -s; } || rc=$?
   [ -n "$mark" ] || rc=255
   case $rc in
     0) say "✓ limits job removed, here and on $h" ;;
-    3|4) say "! $h did not change its ~/.ssh/authorized_keys (above): nothing was changed there. Run this again later."; return 2 ;;
+    3) say "! the limits job stopped here, but another add-pc on $h was changing ~/.ssh/authorized_keys: its line is still there. Run --remove again in a minute."; return 3 ;;
+    4) say "! the limits job stopped here, but $h would not change ~/.ssh/authorized_keys (above). Delete this line from ~/.ssh/authorized_keys on $h by hand:"
+       if [ -n "$pub" ]; then printf '%s\n' "$(limits_line "$id" "$pub")" >&2; else say "  the line that ends with $mark"; fi
+       rm -f "$LKEY" "$LKEY.pub" "$LCONF"; return 2 ;;
     *) say "! could not reach $h: there, delete the line that ends with $mark from ~/.ssh/authorized_keys, and ~/.config/scinco/pc-limits/$id.json" ;;
   esac
   rm -f "$LKEY" "$LKEY.pub" "$LCONF"
@@ -207,7 +256,10 @@ limits_install() {
   old_hub=$(lconf hub); old_mark=$(lconf keymark); old_id=$(lconf pcid)
   # Running it again: one job, one line on the hub. Another hub: the old one's line goes first.
   if [ -f "$LCONF" ] && [ "$old_hub" != "$hub" ]; then
-    limits_remove >/dev/null 2>&1 || { say "! $old_hub did not let its line for this computer's limits go. Run --remove, then this again."; return 2; }
+    # Refused there: the line to delete by hand is said, and the job moves on. Busy there: try again in a minute.
+    local moved=0
+    limits_remove || moved=$?
+    [ "$moved" != 3 ] || { say "! run this again in a minute"; return 2; }
     old_mark=""; old_id=""
   fi
   limits_stop
@@ -221,12 +273,13 @@ limits_install() {
   pub=$(cat "$LKEY.pub")
   case "$pub" in "ssh-ed25519 "*" scinco-limits-"*) ;; *) say "! $LKEY.pub was not made by add-pc. Move it away, then run this again."; return 1 ;; esac
   mark=${pub##* }
-  line="restrict,command=\"exec sh -c '${forced//PCID/$id}'\" $pub"
+  line=$(limits_line "$id" "$pub")
   local rc=0
   limits_hub "$mark" "${old_mark:-$mark}" "$id" "${old_id:-$id}" "$line" | "${SSH[@]}" "$hub" sh -s || rc=$?
   case $rc in
     0) ;;
-    3|4) say "! $hub did not change its ~/.ssh/authorized_keys (above): nothing was changed there, and the limits job was not added."; return 2 ;;
+    3) say "! another add-pc on $hub was changing ~/.ssh/authorized_keys: the limits job was not added. Run this again in a minute."; return 2 ;;
+    4) say "! $hub would not change its ~/.ssh/authorized_keys (above): nothing was changed there, and the limits job was not added."; return 2 ;;
     *) say "! could not save the limits key on $hub"; return 1 ;;
   esac
   printf 'hub=%s\npcid=%s\nkeymark=%s\n' "$hub" "$id" "$mark" >"$LCONF"
@@ -313,8 +366,10 @@ JS
 
 if [ "${1:-}" = --remove ]; then
   [ -f "$CONF" ] || [ -f "$LCONF" ] || fail "this computer is not on a hub (no $CONF)"
-  [ ! -f "$LCONF" ] || limits_remove || exit 1
-  [ -f "$CONF" ] || exit 0
+  # The hub refusing the job key's line does not stop the rest: the line was said; the end is an error.
+  lrm=0
+  [ ! -f "$LCONF" ] || limits_remove || lrm=$?
+  if [ ! -f "$CONF" ]; then [ "$lrm" = 0 ] || fail "a line of this computer's stays in ~/.ssh/authorized_keys on the hub (above)"; exit 0; fi
   hub=$(conf hub); env_id=$(conf env); device=$(conf device); sshport=$(conf sshport); hport=$(conf hport)
   [ -z "$sshport" ] || SSH+=(-p "$sshport")
   stop_tunnel
@@ -328,6 +383,7 @@ if [ "${1:-}" = --remove ]; then
   fi
   rm -f "$CONF"
   say "✓ tunnel removed"
+  [ "$lrm" = 0 ] || fail "a line of this computer's stays in ~/.ssh/authorized_keys on $hub (above)"
   exit 0
 fi
 
