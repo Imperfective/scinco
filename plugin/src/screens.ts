@@ -609,7 +609,10 @@ export const SET_BUTTON: Button = { label: tr('설정'), action: 'botset' }
 /**
  * 0.8.7 (owner): the bot screen's fixed order, numbered: 1 글보기, 2 확인 필요 (n) (always there,
  * dim at 0, so nothing shifts), 3 직접 말하기, 4 작업 현황, 5 전체 세션 보기, 6 설정; then 7 작업 멈추기
- * while it works or 7 다시 시도 after a failure. A group has no 1 (글보기).
+ * while it works or 7 다시 시도 after a failure.
+ * After 0.9.2 (owner): the numbers count the buttons that are shown, from 1 with no gap. A group has no
+ * 글보기, so it reads 1 확인 필요 … 5 설정. The order stays; the number is a label (the action goes by
+ * the button, never by its number).
  */
 export function botColumn(ui: Ui, first: Button | null): Button[] {
   const n = askItems(ui).length
@@ -621,8 +624,7 @@ export function botColumn(ui: Ui, first: Button | null): Button[] {
     ...(!isGroup(ui) && ui.active ? [{ label: tr('작업 멈추기'), action: 'stopask' }] : []),
     ...(!isGroup(ui) && !ui.active && ui.done?.status === 'failed' ? [{ label: tr('다시 시도'), action: 'rerun' }] : []),
   ]
-  const from = first ? 1 : 2
-  return list.map((b, i) => ({ ...b, n: from + i }))
+  return list.map((b, i) => ({ ...b, n: i + 1 }))
 }
 
 /** The wake word's settings: 켜기·끄기, 녹음, 녹음 지우기 (second tap; only when there is one). */
