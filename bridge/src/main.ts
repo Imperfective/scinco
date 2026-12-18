@@ -78,7 +78,7 @@ import { createBridgeServer } from './server.ts'
 import { Devices } from './devices.ts'
 import { purgeTrash } from './trash.ts'
 import { TurnManager } from './turns.ts'
-import { tightest, UsageReader, widgetLimit } from './usage.ts'
+import { ownLimit, UsageReader } from './usage.ts'
 import type { Adapter } from './types.ts'
 import { VoiceManager, WhisperWorker } from './voice.ts'
 import { Tunnel } from './tunnel.ts'
@@ -292,20 +292,18 @@ const notifier = publicEdition && env.RELAY_URL && env.BRIDGE_NOTIFY !== '0'
   ? new Notifier({
       sources: async () => (await Promise.all([registry.notifySources(), pcs?.notifySources() ?? []])).flat(),
       device: (id) => devices.has(id), bridgeId, pcName: herePcName, file: join(stateDir, 'notify.json'),
-      // What is left of this PC's AI account: the lowest of its bots' in use (they may use different
-      // accounts). Idle ones are left out, so an unused account's number does not stand in (usage.ts IN_USE_MS).
+      // What is left of this PC's AI accounts: the lowest of those in use, by any agent of Orca here or any bot
+      // of this bridge. Idle ones are left out, so an unused account's number does not stand in (usage.ts ownLimit).
       limit: async () => {
         if (!usage) return undefined
-        return widgetLimit(registry.list().map((b) => {
-          const m = registry.manager(b.id)
-          return {
-            main: m.mainSession(),
-            read: async () => {
-              const st = await m.agentSettings().catch(() => undefined)
-              return st?.agent ? tightest(await usage.get(st.agent, [st.model, st.modelLabel]).catch(() => undefined)) : undefined
-            },
-          }
-        }))
+        return ownLimit({
+          usage,
+          agents: kind === 'orca' || isIntegration(kind) ? () => directory.agents() : async () => [],
+          bots: registry.list().map((b) => {
+            const m = registry.manager(b.id)
+            return { main: m.mainSession(), settings: () => m.agentSettings() }
+          }),
+        })
       },
     })
   : undefined

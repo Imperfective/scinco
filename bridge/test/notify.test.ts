@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Notifier, OFFERS, TTL, WIDGET_LINE, WIDGET_ROWS, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
 import { TurnManager } from '../src/turns.ts'
-import { IN_USE_MS, inUse, lowest, tightest, USAGE_OLD_MS, widgetLimit, type Tightest } from '../src/usage.ts'
+import { IN_USE_MS, inUse, lowest, ownLimit, providersInUse, tightest, USAGE_OLD_MS, type Tightest } from '../src/usage.ts'
 import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 
 const ID = 'abcd-efgh-jkmn'
@@ -419,28 +419,43 @@ test('widget: what is left of the account goes with the board when known and tru
   assert.ok(!('limit' in v) && Array.isArray(v.rows), 'a failed read costs the board nothing')
 })
 
-test('widget: only the accounts of bots in use count, so an idle account does not stand in for the one that matters', async () => {
+test('widget: only the accounts in use count, by any agent of Orca here or any bot, so an idle one does not stand in', async () => {
   const now = 1_800_000_000_000
-  const hub = { kind: 'weekly' as const, minutes: 10080, left: 88, at: now }
-  const busy = { kind: 'session' as const, minutes: 300, left: 9, at: now }
-  let reads = 0
-  const bot = (main: { state: 'answer' | 'working' | 'done'; updatedAt?: number }, limit: Tightest | undefined) =>
-    ({ main, read: async () => (reads++, limit) })
+  const H = 3600_000
+  const at = now - 60_000
+  const read = { claude: { at, windows: [{ kind: 'weekly', left: 88, minutes: 10080, resetsAt: now + 86_400_000, applies: true }, { kind: 'model', model: 'Fable', left: 4, minutes: 10080, resetsAt: now + 86_400_000, applies: false }] },
+    codex: { at, windows: [{ kind: 'session', left: 9, minutes: 300, resetsAt: now + H, applies: true }] } } as const
+  const asked: string[] = []
+  const usage = {
+    get: async (agent: string, models: Array<string | null | undefined>) => {
+      asked.push(agent)
+      const u = (read as any)[agent]
+      return u && { at: u.at, windows: u.windows.map((w: any) => ({ ...w, applies: w.kind !== 'model' || models.some((m) => m && /fable/i.test(m)) })) }
+    },
+  }
+  const limit = (agents: any[], bots: any[] = []) => ownLimit({ usage, agents: async () => agents, bots }, now)
 
-  // In use: working, waiting for the owner, or changed within the last five hours.
-  assert.equal(inUse({ state: 'working' }, now), true)
-  assert.equal(inUse({ state: 'answer', updatedAt: now - 2 * IN_USE_MS }, now), true)
+  // In use: working or waiting (Orca's words or the bridge's), or changed within the last five hours.
+  for (const state of ['working', 'waiting', 'blocked', 'answer']) assert.equal(inUse({ state, updatedAt: now - 9 * H }, now), true, state)
   assert.equal(inUse({ state: 'done', updatedAt: now - IN_USE_MS }, now), true)
   assert.equal(inUse({ state: 'done', updatedAt: now - IN_USE_MS - 1 }, now), false)
-  assert.equal(inUse({ state: 'done' }, now), false, 'never talked to')
+  assert.equal(inUse({ state: 'idle' }, now), false, 'never active')
+  assert.deepEqual([...providersInUse([{ agent: 'claude-code', state: 'working' }, { agent: 'codex', state: 'done', updatedAt: now - 6 * H }, { agent: 'acp:gemini', state: 'working', hostId: 'ssh:nas' }, { state: 'working' }], now)], ['claude'],
+    'claude-code is claude; an agent on an SSH machine uses that machine\'s account; one without a tool says nothing')
 
-  // A hub whose own bots sit idle: no number at all, rather than its unused 88%; idle bots are not even read.
-  assert.equal(await widgetLimit([bot({ state: 'done', updatedAt: now - 8 * 3600_000 }, hub), bot({ state: 'done' }, hub)], now), undefined)
-  assert.equal(reads, 0)
-  // One bot in use: its account, though an idle one is lower.
-  assert.deepEqual(await widgetLimit([bot({ state: 'done', updatedAt: now - 6 * 3600_000 }, { ...hub, left: 3 }), bot({ state: 'working' }, hub)], now), hub)
-  // Several in use: the lowest; one whose read fails or is unknown does not hide the others.
-  const failing = { main: { state: 'working' as const }, read: async (): Promise<Tightest | undefined> => { throw new Error('orca is away') } }
-  assert.deepEqual(await widgetLimit([bot({ state: 'working' }, hub), bot({ state: 'done', updatedAt: now - 60_000 }, busy), bot({ state: 'answer' }, undefined), failing], now), busy)
-  assert.equal(await widgetLimit([], now), undefined)
+  // A hub whose agents and bots all sit idle: no number rather than its unused 88%, and nothing is read.
+  assert.equal(await limit([{ agent: 'claude', state: 'done', updatedAt: now - 8 * H }]), undefined)
+  assert.deepEqual(asked, [])
+  // An Orca bot of this PC works (not one of the bridge's): its account counts.
+  assert.equal((await limit([{ agent: 'claude', state: 'working' }]))!.left, 88, 'the model\'s own window does not apply: no model known')
+  // Two accounts in use: the lowest, codex here.
+  assert.deepEqual(await limit([{ agent: 'claude', state: 'working' }, { agent: 'codex', state: 'done', updatedAt: now - H }]), { kind: 'session', minutes: 300, left: 9, at, resetsAt: now + H })
+  // A bridge bot in use tells its model: Fable's own window then applies.
+  const bot = (state: 'working' | 'done', model: string, updatedAt?: number) => ({ main: { state, ...(updatedAt ? { updatedAt } : {}) }, settings: async () => ({ agent: 'claude', model, modelLabel: null }) })
+  assert.equal((await limit([], [bot('working', 'fable')]))!.left, 4)
+  assert.equal((await limit([{ agent: 'claude', state: 'working' }], [bot('done', 'fable', now - 7 * H)]))!.left, 88, 'an idle bot\'s model does not count')
+  // Orca cannot be asked, a bot's settings fail: the rest still counts.
+  const failing = { main: { state: 'working' as const }, settings: async () => { throw new Error('orca is away') } }
+  assert.equal((await ownLimit({ usage, agents: async () => { throw new Error('no orca') }, bots: [failing, bot('working', 'opus')] }, now))!.left, 88)
+  assert.equal(await limit([]), undefined)
 })

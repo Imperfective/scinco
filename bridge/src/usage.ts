@@ -30,7 +30,7 @@ export interface Usage {
 type Read = { at: number; windows: Array<Omit<UsageWindow, 'applies'>> }
 
 /** The rateLimits key of an agent (`claude-code` → claude, `acp:gemini` → gemini). */
-const providerOf = (agent: string): string => ({ 'claude-code': 'claude' })[agent] ?? agent.replace(/^acp:/, '')
+export const providerOf = (agent: string): string => ({ 'claude-code': 'claude' })[agent] ?? agent.replace(/^acp:/, '')
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -139,23 +139,52 @@ export const lowest = (list: Array<Tightest | undefined>): Tightest | undefined 
   list.filter((x): x is Tightest => !!x).sort((a, b) => a.left - b.left || b.minutes - a.minutes)[0]
 
 /**
- * A bot's account counts for the Widget while the bot is in use: its conversation is working or waits for
- * the owner, or it last changed within this time. Five hours, the short limit's own window: an account
- * nobody used for that long has a fresh short limit, and its number would only stand in for one that
- * matters (a hub whose own bots sit idle while the owner works with another PC's).
+ * An account counts for the Widget while it is in use: some agent on its PC, of its provider, is working or
+ * waits for the owner, or changed within this time. Five hours, the short limit's own window: an account nobody
+ * used for that long has a fresh short limit, and its number would only stand in for one that matters (a hub
+ * whose own agents sit idle while the owner works with another PC's). The account is the PC's, shared by every
+ * agent of that provider there (Orca bots, the bridge's bots, worker sessions), so all of them count.
  */
 export const IN_USE_MS = 5 * 60 * 60_000
 
-/** One of this PC's bots, for the Widget's limit: its conversation, and how to read its account's limit. */
-export interface LimitBot {
-  main: { state: 'answer' | 'working' | 'done'; updatedAt?: number }
-  read: () => Promise<Tightest | undefined>
+/** One agent as Orca lists it (`orca agent list`), or a session row: its tool, its state, its last change. */
+export interface Activity { agent?: string | null; state?: string | null; updatedAt?: number | null; hostId?: string | null }
+
+/** Working or waiting for the owner, in Orca's words (agent list) or the bridge's (SessionInfo). */
+const BUSY = new Set(['working', 'answer', 'waiting', 'blocked'])
+
+export const inUse = (a: Activity, now = Date.now()): boolean =>
+  BUSY.has(String(a.state ?? '')) || (typeof a.updatedAt === 'number' && a.updatedAt > 0 && now - a.updatedAt <= IN_USE_MS)
+
+/**
+ * The providers whose account is in use on one PC. Only agents running on that PC count: one on an SSH machine
+ * of its Orca (`hostId` other than local) uses that machine's account.
+ */
+export function providersInUse(rows: Activity[], now = Date.now()): Set<string> {
+  const out = new Set<string>()
+  for (const a of rows) if (a.agent && (!a.hostId || a.hostId === 'local') && inUse(a, now)) out.add(providerOf(String(a.agent)))
+  return out
 }
 
-export const inUse = (main: LimitBot['main'], now = Date.now()): boolean =>
-  main.state !== 'done' || (!!main.updatedAt && now - main.updatedAt <= IN_USE_MS)
+/** One of this PC's bots, for the Widget's limit: its conversation, and its model when it is read. */
+export interface LimitBot {
+  main: { state: 'answer' | 'working' | 'done'; updatedAt?: number }
+  settings: () => Promise<{ agent?: string; model?: string | null; modelLabel?: string | null } | undefined>
+}
 
-/** The Widget's limit of this PC: the lowest of the accounts of its bots in use; none in use, none read. */
-export async function widgetLimit(bots: LimitBot[], now = Date.now()): Promise<Tightest | undefined> {
-  return lowest(await Promise.all(bots.filter((b) => inUse(b.main, now)).map((b) => b.read().catch(() => undefined))))
+/**
+ * The Widget's limit of this PC: the lowest of its accounts in use. A provider is in use when one of Orca's agents
+ * here (`agents`) or one of the bridge's bots is; a bot in use also tells its model, so a model's own window (Fable's
+ * weekly) counts only when a bot in use runs that model. Idle accounts are not read at all.
+ */
+export async function ownLimit(o: { usage: Pick<UsageReader, 'get'>; agents: () => Promise<Activity[]>; bots: LimitBot[] }, now = Date.now()): Promise<Tightest | undefined> {
+  const models = new Map<string, Array<string | null | undefined>>()
+  for (const p of providersInUse(await o.agents().catch(() => []), now)) models.set(p, [])
+  await Promise.all(o.bots.filter((b) => inUse(b.main, now)).map(async (b) => {
+    const st = await b.settings().catch(() => undefined)
+    if (!st?.agent) return
+    const p = providerOf(st.agent)
+    models.set(p, [...(models.get(p) ?? []), st.model, st.modelLabel])
+  }))
+  return lowest(await Promise.all([...models].map(async ([p, m]) => tightest(await o.usage.get(p, m).catch(() => undefined), now))))
 }
