@@ -32,6 +32,8 @@ const HOUR = 3600_000
 /** How long an event is worth showing. A question stays as long as it is open, at most this long. */
 export const TTL: Record<Kind, number> = { answer: 12 * HOUR, failed: 3 * HOUR, done: 2 * HOUR, report: 2 * HOUR }
 export const MAX_EVENTS = 60
+/** Characters of a Widget row's text: the relay wraps it into the expanded view's 8 lines (about 29 Hangul each). */
+export const WIDGET_LINE = 240
 /** This many finished / reported at once become one notification. */
 export const DIGEST_FROM = 3
 /** Offers without an acknowledgement before an event goes behind the others. */
@@ -496,7 +498,7 @@ export class Notifier {
         return {
           state: row.state, at: row.updatedAt ?? 0,
           title: cleanLine(row.main ? source.name : row.name, 60),
-          line: ask?.command ? WORDS[b.lang].command(program(ask.command)) : cleanLine(row.summary, 120),
+          line: ask?.command ? WORDS[b.lang].command(program(ask.command)) : cleanLine(row.summary, WIDGET_LINE),
         }
       })
       .sort((x, y) => order[x.state] - order[y.state] || y.at - x.at)

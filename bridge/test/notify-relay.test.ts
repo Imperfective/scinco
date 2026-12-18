@@ -86,11 +86,11 @@ async function pc(id: string, name: string) {
 function evenApp(recipient: string) {
   const a = {
     code: '', accepted: [] as string[], known: new Set<string>(), shown: [] as Array<{ title: string; description: string }>, open: false,
-    data: async (withId = true) => {
+    data: async (withId = true, version = '1.0.1') => {
       const url = new URL(manifest.data.endpoint)
       const config: Record<string, string> = { code: a.code, lang: 'en' }
       for (const [k, v] of Object.entries(manifest.data.request.query as Record<string, { from: string }>)) url.searchParams.set(k, config[v.from.replace('config.', '')])
-      const r = await relay(url.pathname + url.search, { method: manifest.data.request.method, headers: { accept: 'application/json', 'x-evenhub-plugin-version': '0.8.10', ...(withId ? { 'x-evenhub-recipient-id': recipient } : {}) } })
+      const r = await relay(url.pathname + url.search, { method: manifest.data.request.method, headers: { accept: 'application/json', 'x-evenhub-plugin-version': version, ...(withId ? { 'x-evenhub-recipient-id': recipient } : {}) } })
       assert.equal(r.status, 200)
       const j = (await r.json()) as Record<string, string>
       // Every field the Widget binds is a string within the byte budget.
@@ -155,6 +155,9 @@ test('relay: bind, poll, show once, acknowledge; nothing readable is stored', as
     const w = await app.data()
     assert.equal(w.head, 'Ask 0 · Busy 1 · Done 0')
     assert.match(w.item1, /^○ Job s1\nbusy$/)
+    // A later app: the same rows in measured lines.
+    const later = await app.data(true, '1.0.2')
+    assert.deepEqual([later.head, later.top, later.item1, later.item2], [w.head, '○ Job s1\nbusy', '○ Job s1\nbusy', ''])
     a.set('s1', 'answer', 'Ship the **blue** one?')
     const n = await app.poll()
     assert.deepEqual([n!.title, n!.description], ['Needs your answer · Job s1', 'Ship the blue one?'])

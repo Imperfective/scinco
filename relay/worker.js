@@ -203,12 +203,14 @@ const TEXT = {
   en: { count: (c) => `Ask ${c.answer} · Busy ${c.working} · Done ${c.done}`, off: 'Your PC is off', offMore: 'Back when it is on again', link: 'Open Scinco on your phone', linkMore: 'to connect this widget to your PC', idle: 'All quiet', some: (n) => ` · ${n} PC off` },
 }
 const MARK = { answer: '●', working: '○', done: '■' }
+/** One line of text, whitespace folded; NFC, so a cut never splits a Hangul syllable into its letters. */
+const norm = (text) => String(text ?? '').normalize('NFC').replace(/\s+/g, ' ').trim()
 const cols = (ch) => (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch) ? 2 : 1)
-/** Cut to a display width, and always under the Widget's 512 bytes per container. */
+/** Cut to a display width in columns (the layout of apps up to 1.0.1). */
 function cut(text, width) {
   let w = 0
   let out = ''
-  for (const ch of String(text ?? '').replace(/\s+/g, ' ').trim()) {
+  for (const ch of norm(text)) {
     w += cols(ch)
     if (w > width - 1) return out.trimEnd() + '…'
     out += ch
@@ -216,11 +218,144 @@ function cut(text, width) {
   return out
 }
 
-/** The Widget's fields (plugin/public/widget/manifest.json): always every field, "" when empty. */
-export function widgetFields(views, off, lang) {
+// ── Measured lines (apps after 1.0.1) ─────────────────────────────────────────────────────────
+// The Widget's text is the glasses font (docs/build/widgets: size 20, 28 px per line, wraps at the
+// container width, clipped at its bottom). The relay wraps every line itself, measured in pixels, so
+// the glasses never wrap on their own and every cut is ours: on a character, with "…" at the end.
+// Advance widths (px) of ASCII 32..126 in the firmware font (@evenrealities/pretext 0.1.4; "`" has
+// no glyph there and counts as 10). Everything else counts at least as wide as it is: Hangul 18,
+// other glyphs 20, astral (emoji) 24. Kerning only narrows text, by 1 px at most it widens it; the
+// 16 px kept free on each line cover that (plugin/test checks every line against pretext).
+const ASCII_PX = [5, 4, 6, 15, 13, 14, 16, 4, 7, 7, 8, 10, 5, 10, 5, 8, 12, 8, 12, 12, 13, 12, 12, 13, 12, 12, 4, 5, 10, 10, 10, 12, 17, 14, 12, 12, 12, 11, 11, 12, 12, 6, 9, 12, 10, 16, 12, 12, 12, 12, 12, 12, 12, 12, 14, 16, 14, 14, 13, 7, 8, 7, 10, 9, 10, 12, 11, 11, 11, 11, 10, 11, 11, 4, 7, 10, 4, 16, 11, 11, 11, 11, 8, 11, 8, 12, 12, 16, 12, 12, 10, 9, 4, 9, 16]
+const SOME_PX = { 0xb7: 5, 0x2026: 10 }
+const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
+function glyphPx(ch) {
+  const c = ch.codePointAt(0)
+  if (c >= 32 && c <= 126) return ASCII_PX[c - 32]
+  if (c in SOME_PX) return SOME_PX[c]
+  return HANGUL.test(ch) ? 18 : c > 0xffff ? 24 : 20
+}
+export const textPx = (s) => { let w = 0; for (const ch of s) w += glyphPx(ch); return w }
+const FREE_PX = 16
+/** Lines and widths of the containers in plugin/public/widget/layout.json (28 px per line). */
+export const WIDGET_LAYOUT = {
+  card: { width: 320, lines: { head: 2, top: 7 }, rows: 2 },
+  expanded: { width: 528, lines: { head: 1, item1: 3, item2: 3, item3: 2 }, rows: 3 },
+}
+
+/** `s` cut on a character so that it and "…" fit `max` px. */
+function ellipsize(s, max) {
+  const chars = [...s]
+  while (chars.length && textPx(chars.join('').trimEnd() + '…') > max) chars.pop()
+  return chars.join('').trimEnd() + '…'
+}
+/** Word-wraps one line to `max` px; a word wider than a line is broken between characters. */
+function wrap(text, max) {
+  const lines = []
+  let line = ''
+  for (let word of norm(text).split(' ')) {
+    if (!word) continue
+    const both = line ? `${line} ${word}` : word
+    if (textPx(both) <= max) { line = both; continue }
+    if (line) lines.push(line)
+    while (textPx(word) > max) {
+      const chars = [...word]
+      let n = 0
+      for (let w = 0; n < chars.length && (w += glyphPx(chars[n])) <= max; n++);
+      lines.push(chars.slice(0, n).join(''))
+      word = chars.slice(n).join('')
+    }
+    line = word
+  }
+  if (line) lines.push(line)
+  return lines
+}
+/** At most `n` of the wrapped lines; the last one ends in "…" when text was left out. */
+function clamp(lines, n, max) {
+  if (lines.length <= n) return lines
+  const out = lines.slice(0, n)
+  if (n) out[n - 1] = ellipsize(`${out[n - 1]} ${lines[n]}`, max)
+  return out
+}
+const block = (text, max, n) => clamp(wrap(text, max), n, max)
+
+/**
+ * The first `most` rows, in their order, as at most `n` lines of `max` px: each shown row has its title
+ * line (who) and at least one line of its text (what). Rows that do not fit that way are left out (the
+ * head counts them); the lines left over go to the first rows, until their whole text is shown. A row
+ * that asks nothing gives way while a question before it would be cut.
+ */
+function flow(rows, max, n, most) {
+  const all = rows.slice(0, most).map((r) => {
+    const title = norm(`${MARK[r.state]} ${norm(r.title)}${r.pc ? ` · ${norm(r.pc)}` : ''}`)
+    return { asks: r.state === 'answer', title: textPx(title) <= max ? title : ellipsize(title, max), body: wrap(r.line, max) }
+  })
+  const lay = (k) => {
+    const shown = []
+    let used = 0
+    for (const r of all.slice(0, k)) {
+      const need = 1 + Math.min(1, r.body.length)
+      if (used + need > n) break
+      shown.push({ ...r, give: need - 1 })
+      used += need
+    }
+    for (const s of shown) {
+      const more = Math.min(s.body.length - s.give, n - used)
+      s.give += more
+      used += more
+    }
+    return shown
+  }
+  let shown = lay(all.length)
+  while (shown.length > 1 && !shown.at(-1).asks && shown.some((s) => s.asks && s.give < s.body.length)) shown = lay(shown.length - 1)
+  return shown.flatMap((s) => [s.title, ...clamp(s.body, s.give, max)])
+}
+
+/** Under the Widget's 512 bytes per refreshed container, cut on a character. */
+function bytes(s, max = 512) {
+  const enc = new TextEncoder()
+  if (enc.encode(s).length <= max) return s
+  const chars = [...s]
+  while (chars.length && enc.encode(chars.join('') + '…').length > max) chars.pop()
+  return chars.join('').trimEnd() + '…'
+}
+
+/** Apps after 1.0.1 have the layout of WIDGET_LAYOUT; the Even app names the version in a header. */
+export function measuredLayout(version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version ?? '').trim())
+  return !!m && Number(m[1]) * 1e6 + Number(m[2]) * 1e3 + Number(m[3]) > 1_000_001
+}
+
+/** Head and rows as the measured layout's fields: the card's `top`, the expanded view's `item1..3` in one flow. */
+function measured({ head, rows, text }) {
+  const { card, expanded } = WIDGET_LAYOUT
+  const cw = card.width - FREE_PX
+  const ew = expanded.width - FREE_PX
+  const { item1, item2, item3 } = expanded.lines
+  const ex = rows ? flow(rows, ew, item1 + item2 + item3, expanded.rows) : block(text, ew, item1 + item2 + item3)
+  const fields = {
+    // One line for the expanded view; the card's two lines hold it wrapped (the counts are short).
+    head: block(head, ew, expanded.lines.head).join(''),
+    top: (rows ? flow(rows, cw, card.lines.top, card.rows) : block(text, cw, card.lines.top)).join('\n'),
+    item1: ex.slice(0, item1).join('\n'),
+    item2: ex.slice(item1, item1 + item2).join('\n'),
+    item3: ex.slice(item1 + item2).join('\n'),
+  }
+  for (const k of Object.keys(fields)) fields[k] = bytes(fields[k])
+  return fields
+}
+
+/**
+ * The Widget's fields (plugin/public/widget/manifest.json): always every field, "" when empty.
+ * `version` is the app's (X-EvenHub-Plugin-Version): up to 1.0.1 the fields keep the old cut in
+ * columns, one row per expanded item; after it, measured lines (WIDGET_LAYOUT).
+ */
+export function widgetFields(views, off, lang, version) {
   const t = TEXT[lang === 'ko' ? 'ko' : 'en']
+  const fit = measuredLayout(version)
   if (!views.length) {
     const [head, top] = off ? [t.off, t.offMore] : [t.link, t.linkMore]
+    if (fit) return measured({ head, text: top })
     return { head, top, item1: top, item2: '', item3: '' }
   }
   const counts = { answer: 0, working: 0, done: 0 }
@@ -231,6 +366,10 @@ export function widgetFields(views, off, lang) {
     for (const r of Array.isArray(v.rows) ? v.rows : []) if (r && r.state in rank) rows.push({ ...r, pc: views.length > 1 ? v.pc : '' })
   }
   rows.sort((a, b) => rank[a.state] - rank[b.state] || (b.at || 0) - (a.at || 0))
+  if (fit) {
+    const head = t.count(counts) + (off ? t.some(off) : '')
+    return rows.length ? measured({ head, rows }) : measured({ head, text: t.idle })
+  }
   const row = (r, title, line) => (r ? `${MARK[r.state]} ${cut(r.title + (r.pc ? ` · ${r.pc}` : ''), title)}\n${cut(r.line, line)}` : '')
   return {
     head: t.count(counts) + (off ? t.some(off) : ''),
@@ -257,7 +396,7 @@ async function evenWidget(request, env, url, ip) {
     const was = await env.BRIDGES.get(key, 'json')
     await remember(env, key, was, ids.filter((id, i) => got[i].body || (!got[i].gone && was?.pcs.includes(id))))
   }
-  return plain(200, widgetFields(got.flatMap((g) => (g.body ? [g.body] : [])), got.filter((g) => !g.body && !g.gone).length, url.searchParams.get('lang')))
+  return plain(200, widgetFields(got.flatMap((g) => (g.body ? [g.body] : [])), got.filter((g) => !g.body && !g.gone).length, url.searchParams.get('lang'), request.headers.get('x-evenhub-plugin-version')))
 }
 
 async function evenNotify(request, env, ip) {

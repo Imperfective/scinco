@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Notifier, OFFERS, TTL, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
+import { Notifier, OFFERS, TTL, WIDGET_LINE, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
 import { TurnManager } from '../src/turns.ts'
 import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 
@@ -287,6 +287,19 @@ test('languages: each phone in its own', async () => {
   w.now += MIN
   w.rows = [w.row('a', 'answer', '합칠까요?')]
   assert.equal((await w.poll('r1'))!.title, '확인 필요 · Task a')
+})
+
+test('widget: a row keeps up to WIDGET_LINE characters of its text, for the relay to wrap', async () => {
+  const w = world()
+  const code = await w.phone('d_1', 'r1', { lang: 'ko' })
+  const long = '결론 부분을 요약형으로 바꿀까요? '.repeat(20)
+  w.rows = [w.row('a', 'answer', long), w.row('b', 'working', '짧은 줄')]
+  w.now += MIN
+  const view = (await w.n.widget(code, 'r1'))!
+  assert.deepEqual(view.rows.map((r) => r.title), ['Task a', 'Task b'])
+  assert.equal([...view.rows[0].line].length, WIDGET_LINE)
+  assert.ok(view.rows[0].line.endsWith('…') && long.startsWith(view.rows[0].line.slice(0, -1).trimEnd()))
+  assert.equal(view.rows[1].line, '짧은 줄')
 })
 
 test('cleanLine: one plain line without markdown or secrets', () => {

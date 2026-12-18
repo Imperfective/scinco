@@ -89,6 +89,55 @@ test('widget files: the declared rules', () => {
   }
 })
 
+test('widget text: the layout has the lines the relay fills, and every line fits the glasses font', async () => {
+  const { getTextWidth } = await import('@evenrealities/pretext')
+  const relay: any = await import('../../relay/worker.js')
+  const layout = json('../public/widget/layout.json')
+  // docs/build/widgets: 28 px per line, at most 8 text containers, inside 352x288 / 576x288.
+  for (const [view, plan] of Object.entries(relay.WIDGET_LAYOUT as Record<string, { width: number; lines: Record<string, number> }>)) {
+    const boxes = layout[view].textObject
+    assert.deepEqual(boxes.map((c: any) => c.containerName), Object.keys(plan.lines), view)
+    for (const c of boxes) {
+      assert.equal(c.width, plan.width, `${view}.${c.containerName}`)
+      assert.equal(c.height, plan.lines[c.containerName] * 28, `${view}.${c.containerName}`)
+    }
+  }
+  // The expanded view's rows are one flow: item1..3 touch, so their lines are evenly spaced.
+  const ex = layout.expanded.textObject.slice(1)
+  for (let i = 1; i < ex.length; i++) assert.equal(ex[i].yPosition, ex[i - 1].yPosition + ex[i - 1].height)
+  assert.equal(ex.reduce((n: number, c: any) => n + c.height / 28, 0), 8)
+
+  // Made-up content, Korean and English, short and long: the lines as the firmware font measures them.
+  const ko = { pc: '집 PC', counts: { answer: 2, working: 1, done: 1 }, rows: [
+    { state: 'answer', title: '리서치 봇', line: '보고서 초안을 다 썼어요. 표 3개와 그림 2개를 넣었는데, 결론 부분을 요약형으로 바꿀까요, 아니면 지금처럼 자세하게 둘까요? 둘 다 괜찮다면 요약형으로 하고 원래 결론은 부록으로 옮길게요.', at: 4 },
+    { state: 'answer', title: 'Release bot', line: 'Version 2.3.0 is tagged and the changelog is written. Push the tag to GitHub and publish the package to npm now, or wait until the docs site is updated as well?', at: 3 },
+    { state: 'working', title: '블로그 정리', line: '[2/5] 지난 글 42개의 태그를 정리하는 중', at: 2 },
+    { state: 'done', title: 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW', line: 'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM', at: 1 },
+  ] }
+  // And mixed random text (a fixed seed): ASCII, Hangul, punctuation, spaces.
+  let seed = 7
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n)
+  const alphabet = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:;!?()[]{}<>/\\|@#$%^&*-_=+~"\'`가나다라마바사아자차카타파하글봇질문작업완료테스트·…●○■ ']
+  const text = (n: number) => Array.from({ length: n }, () => alphabet[rnd(alphabet.length)]).join('')
+  const fuzz = Array.from({ length: 30 }, (_, i) => ({ pc: text(8), counts: {}, rows: [0, 1, 2].map((j) => ({ state: ['answer', 'working', 'done'][j], title: text(10 + rnd(60)), line: text(20 + rnd(400)), at: i })) }))
+  const views = [[ko], [ko, { ...ko, pc: 'Laptop' }], [], ...fuzz.map((v) => [v])]
+  for (const v of views) for (const lang of ['ko', 'en']) for (const off of [0, 3]) {
+    const f = relay.widgetFields(v, off, lang, '1.0.2')
+    for (const [view, plan] of Object.entries(relay.WIDGET_LAYOUT as Record<string, { width: number; lines: Record<string, number> }>)) {
+      for (const [name, n] of Object.entries(plan.lines)) {
+        const lines = f[name] ? f[name].split('\n') : []
+        for (const l of lines) assert.ok(getTextWidth(l) <= plan.width - 4, `${view}.${name}: ${getTextWidth(l)} px: ${l}`)
+        if (view === 'card' && name === 'head') {
+          // One line made for the expanded view; the card wraps it into its two lines.
+          assert.equal(lines.length, 1)
+          assert.ok(getTextWidth(lines[0]) <= 2 * (plan.width - 40), lines[0])
+        } else assert.ok(lines.length <= n, `${view}.${name}`)
+        assert.ok(Buffer.byteLength(f[name]) <= 512)
+      }
+    }
+  }
+})
+
 test('the phone page: every notification text has an English one', () => {
   const html = read('../index.html')
   // Wake settings now precede notifications in the page. Select the notification

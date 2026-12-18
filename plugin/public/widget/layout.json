@@ -3,7 +3,7 @@
     "containerTotalNum": 2,
     "textObject": [
       { "containerID": 1, "containerName": "head", "xPosition": 16, "yPosition": 16, "width": 320, "height": 56, "content": "" },
-      { "containerID": 2, "containerName": "top", "xPosition": 16, "yPosition": 88, "width": 320, "height": 168, "content": "" }
+      { "containerID": 2, "containerName": "top", "xPosition": 16, "yPosition": 80, "width": 320, "height": 196, "content": "" }
     ],
     "imageObject": []
   },
@@ -11,9 +11,9 @@
     "containerTotalNum": 4,
     "textObject": [
       { "containerID": 1, "containerName": "head", "xPosition": 24, "yPosition": 16, "width": 528, "height": 28, "content": "" },
-      { "containerID": 2, "containerName": "item1", "xPosition": 24, "yPosition": 60, "width": 528, "height": 56, "content": "" },
-      { "containerID": 3, "containerName": "item2", "xPosition": 24, "yPosition": 132, "width": 528, "height": 56, "content": "" },
-      { "containerID": 4, "containerName": "item3", "xPosition": 24, "yPosition": 204, "width": 528, "height": 56, "content": "" }
+      { "containerID": 2, "containerName": "item1", "xPosition": 24, "yPosition": 52, "width": 528, "height": 84, "content": "" },
+      { "containerID": 3, "containerName": "item2", "xPosition": 24, "yPosition": 136, "width": 528, "height": 84, "content": "" },
+      { "containerID": 4, "containerName": "item3", "xPosition": 24, "yPosition": 220, "width": 528, "height": 56, "content": "" }
     ],
     "imageObject": []
   }
