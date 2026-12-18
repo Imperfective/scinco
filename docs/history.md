@@ -60,3 +60,11 @@ Read turns pages that end at paragraphs; a question comes first on its screen; a
 plain verbs. What is left of the AI account's limit is always at the right end of the header, and on the last line of the
 Widget's board ("!" at 25% or less). The mirrored `icon.png` of the 1.0.5 test is gone: the glasses menu shows the same
 generic icon for every Even Hub app.
+
+**1.0.7**: a bot or session on a PC the hub reaches shows that PC's own AI account limit at the right end of the header,
+and the last line of the Widget's board counts those PCs too: the lowest of the accounts in use, with the PC named in the
+opened view when it is not the hub's. An account counts as in use when any Orca agent of its provider on that PC is
+working or changed in the last 5 hours. Orca does not let one PC read another's accounts, so the PC sends the numbers
+itself: `add-pc` installs a job that sends what is left and when it resets (no email or account name) to the hub every 5
+minutes, with a key that can do nothing else. Run `add-pc` again on each PC to get it (`--limits-only` for a PC paired by
+hand in Orca); `--remove` takes it away. Apps up to 1.0.6 get the Widget's line as before.

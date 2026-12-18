@@ -1,6 +1,6 @@
 {
   "name": "scinco-plugin",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Even G2 plugin: drive a coding agent through the glasses bridge",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
