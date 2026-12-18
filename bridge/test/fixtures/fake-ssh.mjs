@@ -3,7 +3,7 @@
 // password" (any call without BatchMode). Commands run in its sh; -R really forwards. As on a real hub, the forwarded
 // port belongs to a session process of the hub, not to this client: if the client ends while $FAKE_HUB/cut exists
 // (the network is gone), that session never notices and keeps the port.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { delimiter, dirname, join } from 'node:path'
@@ -53,7 +53,8 @@ function client() {
   while (args.length && !host) {
     const a = args.shift()
     if (a === '-o') opts.push(args.shift())
-    else if (a === '-i') key = args.shift()
+    // Git's bash hands a Windows program its own paths (/tmp/…) when MSYS2_ARG_CONV_EXCL is set (the tests do).
+    else if (a === '-i') key = WIN && args[0].startsWith('/') ? spawnSync(join(dirname(process.env.FAKE_HUB_SH || 'sh'), 'cygpath.exe'), ['-w', args.shift()], { encoding: 'utf8' }).stdout.trim() : args.shift()
     else if (a === '-R') forward = args.shift()
     else if (a === '-p') opts.push(`port ${args.shift()}`)
     else if (a !== '-T' && a !== '-n') host = a
@@ -66,10 +67,14 @@ function client() {
   }
   if (host !== 'me@hub.test') die(`ssh: Could not resolve hostname ${host}: not known`)
   const keys = join(home, '.ssh', 'authorized_keys')
-  const known = key && existsSync(keys) && readFileSync(keys, 'utf8').includes(readFileSync(`${key}.pub`, 'utf8').trim())
-  if (opts.includes('BatchMode=yes') && !known && !existsSync(join(home, 'open'))) die('me@hub.test: Permission denied (publickey,password).')
+  const pub = key && existsSync(`${key}.pub`) ? readFileSync(`${key}.pub`, 'utf8').trim() : ''
+  const line = pub && existsSync(keys) ? readFileSync(keys, 'utf8').split('\n').find((l) => l.includes(pub)) : undefined
+  if (opts.includes('BatchMode=yes') && !line && !existsSync(join(home, 'open'))) die('me@hub.test: Permission denied (publickey,password).')
+  // As sshd: a key's line may set the only command it runs (`command="…"`), and `restrict` takes forwarding away.
+  const forced = line && /^(?:[^ ]*,)?command="([^"]*)"/.exec(line)?.[1]
+  if (line && /^restrict[, ]/.test(line) && forward) die('remote port forwarding failed: administratively prohibited')
   const p = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
-    detached: true, stdio: 'inherit', windowsHide: true, env: { ...process.env, FAKE_SESSION: JSON.stringify({ forward, command, client: process.pid }) },
+    detached: true, stdio: 'inherit', windowsHide: true, env: { ...process.env, FAKE_SESSION: JSON.stringify({ forward, command: forced ?? command, client: process.pid }) },
   })
   p.on('exit', (code) => process.exit(code ?? 255))
   // Windows: the launcher that started this may be ended without a word.

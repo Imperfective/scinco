@@ -170,6 +170,10 @@ powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https
 연결 링크를 그 SSH 로만 보냅니다. 화면 원격 조작 권한은 주지 않습니다. macOS·Linux 는 허브에 키로 들어가져야 하고
 (`ssh-copy-id`), Windows 는 키가 없으면 만들고 허브 비밀번호를 한 번 묻습니다.
 빼려면 같은 줄의 `<사용자>@<허브> '집 PC'` 자리에 `--remove` 를 넣으세요.
+같은 줄이 그 PC 의 AI 계정 남은 한도를 5분마다 허브로 보내는 작업도 켭니다(퍼센트·창 길이·리셋 시각만, 이메일·계정 이름은
+안 보냄). 그래서 그 PC 의 봇 머리줄에도 한도가 나옵니다. macOS·Linux 는 Node.js 가 필요하고(Orca 에 들어 있음), 없으면 그렇다고
+알려 줍니다. 허브가 이미 다른 방법으로 아는 PC(Orca 에서 직접 연결)는 같은 줄 끝에 `--limits-only` 를 붙여 한도만 보내세요.
+메일로만 허브에 닿는 PC 는 한도가 나오지 않습니다.
 
 ### Windows (베타)
 
@@ -404,6 +408,10 @@ The first is for macOS and Linux, the second for Windows (beta; PowerShell and c
 port is opened) and sends Orca's pairing link only over that SSH connection. Desktop control is never granted. On macOS and
 Linux you need key access to the hub (`ssh-copy-id`); on Windows a key is made if there is none and the hub's password is
 asked once. To undo it, put `--remove` in place of `<user>@<hub> 'Home PC'`.
+The same line starts a job that sends the hub what is left of that PC's AI accounts every 5 minutes (percentages, window
+lengths and reset times only; no email or account name), so its bots show their limit too. On macOS and Linux it needs
+Node.js (Orca brings one) and says so when there is none. For a PC the hub already reaches another way (paired by hand in
+Orca), add `--limits-only` at the end to send only the limits. PCs that reach the hub only by mail show no limit.
 
 ### Windows (beta)
 

@@ -772,6 +772,7 @@ async function addPc(args) {
   console.log(T(`\n붙일 PC 에서 Orca 를 켜 두고 한 줄을 붙여 넣으세요 (비밀 값은 들어 있지 않아요).`, `\nOn the PC to add, keep Orca open and paste one line (it holds no secret).`))
   console.log(`\n${bold('macOS, Linux')}\n${lines.posix}\n\n${bold(T('Windows (PowerShell 이나 명령 프롬프트)', 'Windows (PowerShell or Command Prompt)'))}\n${lines.windows}\n`)
   console.log(T(`그 PC 가 이 허브를 다른 주소로 찾는다면: scinco add-pc --host=<사용자>@<주소>\n되돌리기: 그 PC 에서 같은 줄의 ${hub} 자리에 --remove`, `If that PC reaches this hub at another address: scinco add-pc --host=<user>@<address>\nTo undo it: the same line on that PC with --remove in place of ${hub}`))
+  console.log(T('이 허브가 이미 다른 방법으로 아는 PC (Orca 에서 직접 연결): 같은 줄 끝에 --limits-only, AI 계정 한도만 보내요', 'A PC this hub already reaches another way (paired by hand in Orca): add --limits-only at the end to send only its AI account limits'))
 }
 
 /** Continuity (docs/design/continuity.md): the bridge's own CLI with the bridge's settings. */

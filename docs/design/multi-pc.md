@@ -70,10 +70,48 @@ hub prints the line to paste for each system, with the hub's address filled in a
    none (`~/.ssh/scinco_hub`) and asks for the hub's password once.
 2. Paste the line from `scinco add-pc`. It keeps the tunnel running (launchd, systemd or a Windows sign-in task), asks Orca
    for a pairing link, and saves it on the hub over SSH.
-3. The PC is on the glasses within half a minute.
+3. The PC is on the glasses within half a minute. The same line also starts the limits job (below): a few minutes later
+   its bots show what is left of its AI accounts.
+
+A PC the hub already reaches another way (paired by hand in Orca) gets only the limits job: the same line with
+`--limits-only`. The plain line refuses such a PC rather than add it a second time.
 
 To remove a PC: `orca environment rm --environment "<name>"` on the hub and the same line with `--remove`
 on the PC. To cut off a PC you no longer hold, run `orca environment rm` on the hub.
+
+## Limits of a paired PC
+
+Orca does not give another PC's account limits (`orca account list` refuses `--environment`), so the PC sends them
+(1.0.7). What the owner sees is the 1.0.6 form: on the header of a bot or session that runs on that PC, the tightest
+window of that PC's account for that bot's tool (claude for Claude Code, codex for Codex), every window in 설정 and on
+the phone's settings page, and "한도 ?" when the reading is more than 30 minutes old. Nothing when that PC is off, when
+it sent nothing, or when the bot's tool has no reading.
+
+- **The sender** is a job that add-pc installs on the PC beside the tunnel: launchd, systemd or `nohup` on macOS and
+  Linux (`hub-limits.sh`, Node.js reads the JSON: the system's, or the one Orca brings), a sign-in task "Scinco hub
+  limits" on Windows (`hub-limits.ps1` in PowerShell 5.1, started without a window by `hub-limits.js`). Every 5 minutes
+  it reads `orca account list --json` there and keeps only, per provider, when Orca read it and each window's percent
+  left, length and reset time: `{"v":1,"limits":{"claude":{"at":…,"windows":[{"kind":"weekly","left":87,"minutes":10080,"resetsAt":…}]}}}`.
+  Emails, account names and ids never leave the PC. A model's own window (Fable) is left out: the hub cannot know which
+  model a paired PC's bot runs, so it shows the account's 5-hour, weekly or monthly window instead. Without Node.js
+  (macOS, Linux) add-pc says the limits will not show and adds no job; the PC is still added.
+- **The transport** is the add-pc SSH login, with a key of its own (`~/.ssh/scinco_limits`). On the hub its line in
+  `authorized_keys` is `restrict,command="…"`: whatever the PC asks, it runs one fixed command that writes at most
+  4097 bytes to `~/.config/scinco/pc-limits/<pc id>.json` (the id from the PC's name, as `pcId`), and nothing else: no
+  shell, no forwarding. Someone who steals that key can only overwrite that one PC's report, which the hub reads as
+  numbers only. No port and no secret is added.
+- **The hub** (`bridge/src/pc-limits.ts`) treats a report as untrusted: at most 4096 bytes, 8 providers, 6 windows each,
+  integers in range, a known window kind; anything else and that PC shows nothing. `GET /limit?bot=pc-…[&session=…]`
+  answers a bot or session on another PC (the app asks; an old bridge answers 404 and the app shows nothing). The
+  Widget's view carries `limits` (notifications.md).
+- **In use**, for the Widget: a provider counts on a PC when any Orca agent of it there is working or changed in the last
+  5 hours. For a paired PC the hub sees that in the agent list it already reads from that PC's Orca; nothing more is sent.
+- `--remove` on the PC takes out the job, the key, its line on the hub and the report. Running add-pc again leaves one
+  job and one line.
+- **Not covered:** PCs that only reach the hub by mail (the PC registered the hub, no add-pc). Their bots show no limit.
+  PCs reached as SSH hosts of the hub's Orca neither.
+- The hub's bridge reads `~/.config/scinco/pc-limits` (`BRIDGE_PC_LIMITS_DIR`): the SSH login used by add-pc must be the
+  user the bridge runs as.
 
 ## What works when something is off
 
@@ -130,3 +168,5 @@ them under 확인 필요 and they count in the bot's and the PC's `asks`. They a
 - Model and effort of a bot on another PC are changed on that PC (Orca has no command for it remotely).
 - A `limited` PC shows no sessions and no Orca Items, because its Orca does not send them.
 - New bots are made on the PC itself or on its own bridge (B).
+- A paired PC's limits need the job from add-pc 1.0.7 (above); a PC reached by mail only, or by hand without
+  `--limits-only`, shows none.

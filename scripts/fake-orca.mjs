@@ -43,6 +43,24 @@ if (a === 'pair') {
   st.devices = [...(st.devices ?? []), deviceId]
   ok({ pairingUrl: `orca://pair?code=${encodeURIComponent(opt('--address'))}&k=s3cret&desktop=${args.includes('--grant-desktop-control')}`, deviceId })
 }
+// What the hub reaches (`host list`), and the limits of this PC's accounts (`account list`). The accounts carry
+// made-up emails and ids: add-pc's limits job must drop them. `limits: false` in the state: Orca read nothing.
+if (a === 'host' && b === 'list') {
+  ok({ hosts: [{ kind: 'local', name: 'This PC', id: 'local' }, ...Object.entries(st.envs ?? {}).map(([id, e]) => ({ kind: 'environment', name: e.name, id }))] })
+}
+if (a === 'account' && b === 'list') {
+  if (st.limits === false) fail('runtime not reachable')
+  const now = Date.now()
+  const used = (usedPercent, windowMinutes, inMs) => ({ usedPercent, windowMinutes, resetsAt: now + inMs })
+  ok({
+    claude: { accounts: [{ id: 'acc-claude-1', email: 'someone@example.com', active: true }] },
+    rateLimits: st.limits ?? {
+      claude: { provider: 'claude', status: 'ok', updatedAt: now - 60_000, accountEmail: 'someone@example.com', session: used(12.4, 300, 2 * 3600_000), weekly: used(13, 10080, 3 * 86400_000), fableWeekly: used(9, 10080, 3 * 86400_000) },
+      codex: { provider: 'codex', status: 'ok', updatedAt: now - 120_000, accountId: 'acc-codex-9', session: used(7, 300, 3600_000), weekly: used(62.5, 10080, 2 * 86400_000) },
+      gemini: { provider: 'gemini', status: 'unavailable', updatedAt: 0 },
+    },
+  })
+}
 if (a === 'environment' && b === 'add') {
   if (!/^orca:\/\/pair\?code=/.test(opt('--pairing-code') ?? '')) fail('bad pairing code')
   const id = randomUUID()

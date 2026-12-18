@@ -4,13 +4,17 @@
 #
 #   powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://scinco.dev/add-pc.ps1))) <user>@<hub> 'PC name'"
 #   ... --port <Orca port here>   --ssh-port <the hub's SSH port>
-#   ... --remove                  undoes it: the tunnel, the pairing, the hub's entry and the key made here
+#   ... --remove                  undoes it: the tunnel, the pairing, the hub's entry, the limits job and the keys made here
+#   ... --limits-only             for a PC the hub already reaches some other way: only the limits job (below)
 #
 # Needs: Orca running here, Orca on the hub (macOS or Linux), and SSH to the hub. If this computer cannot sign in
 # to the hub with a key yet, it makes one and asks for the hub's password once.
 # What it does: keeps an SSH tunnel from here to the hub (a sign-in task of yours, no administrator), asks the Orca
 # here for a pairing link, and saves it in the hub's Orca. No port is opened on the router: the tunnel ends on the
 # hub's own loopback address. The link is only sent over that SSH connection. Desktop control is never granted.
+# It also adds a sign-in task that sends the hub what is left of this computer's AI accounts every 5 minutes
+# (percentages, window lengths, reset times; never an account's name or email), with a key of its own that can only
+# write that one report on the hub.
 # Plain ASCII on purpose (Windows PowerShell 5.1), and no exit: it may run inside your own window.
 
 & {
@@ -23,14 +27,20 @@ function Add-ScincoPc {
   $guard = Join-Path $dir 'hub-tunnel.js'
   $keyFile = Join-Path $env:USERPROFILE '.ssh\scinco_hub'
   $task = 'Scinco hub connection'
-  if ($env:SCINCO_CONFIG) { # a second setup (tests) gets its own task
+  $limitsTask = 'Scinco hub limits'
+  if ($env:SCINCO_CONFIG) { # a second setup (tests) gets its own tasks
     $sha = [Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($dir.ToLowerInvariant()))
     $task += ' ' + (-join ($sha[0..4] | ForEach-Object { $_.ToString('x2') }))
+    $limitsTask += ' ' + (-join ($sha[0..4] | ForEach-Object { $_.ToString('x2') }))
   }
+  $limitsConf = Join-Path $dir 'hub-limits'
+  $limitsJob = Join-Path $dir 'hub-limits.ps1'
+  $limitsLoop = Join-Path $dir 'hub-limits.js'
+  $limitsKey = Join-Path $env:USERPROFILE '.ssh\scinco_limits'
 
   function Say([string]$Text) { Write-Host $Text }
   function Stop-Here([string]$Text) { Write-Host "x $Text" -ForegroundColor Red; throw 'This computer was not added.' }
-  function Show-Usage { Stop-Here "usage: add-pc.ps1 <user>@<hub> ['PC name'] [--port <Orca port here>] [--ssh-port <port>]`n         add-pc.ps1 --remove" }
+  function Show-Usage { Stop-Here "usage: add-pc.ps1 <user>@<hub> ['PC name'] [--port <Orca port here>] [--ssh-port <port>] [--limits-only]`n         add-pc.ps1 --remove" }
 
   # Runs a program with exact arguments and UTF-8 both ways: 5.1 drops quotes and empty arguments, and pipes text
   # to programs in the PC's old code page. The text given to a program never shows up in a process list.
@@ -67,9 +77,9 @@ function Add-ScincoPc {
   }
 
   # The conf file holds plain `key=value` lines, the same ones as add-pc.sh, and is read, never executed.
-  function Read-Conf([string]$Key) {
-    if (-not (Test-Path -LiteralPath $confFile)) { return '' }
-    foreach ($l in [IO.File]::ReadAllLines($confFile, $utf8)) { if ($l.StartsWith("$Key=")) { return $l.Substring($Key.Length + 1) } }
+  function Read-Conf([string]$Key, [string]$File = $confFile) {
+    if (-not (Test-Path -LiteralPath $File)) { return '' }
+    foreach ($l in [IO.File]::ReadAllLines($File, $utf8)) { if ($l.StartsWith("$Key=")) { return $l.Substring($Key.Length + 1) } }
     ''
   }
   function Add-Conf([string]$Line) { [IO.File]::AppendAllText($confFile, "$Line`n", $utf8) }
@@ -91,6 +101,191 @@ function Add-ScincoPc {
   function Invoke-Hub([string]$Hub, [string[]]$Options, [string]$Script) {
     $path = 'PATH="$PATH:$HOME/.local/bin:$HOME/.orca/cli/bin:/usr/local/bin:/opt/homebrew/bin"; export PATH'
     Invoke-Program $ssh ($Options + @($Hub, 'sh -s')) "$path`n$Script`n"
+  }
+
+  # ---- What is left of this computer's AI accounts, for the hub (docs/design/multi-pc.md "Limits of a paired PC") ----
+  # A task runs hub-limits.ps1 every 5 minutes: it reads `orca account list --json` here and sends the hub only
+  # percentages, window lengths, reset times and when Orca read them, per provider. It signs in with a key of its own
+  # (scinco_limits): on the hub that key runs one fixed command, which writes this PC's report file and nothing else
+  # (no shell, no forwarding). add-pc.sh has the same line (a test compares them).
+  $forced = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && head -c 4097 > $d/PCID.$$ && mv -f $d/PCID.$$ $d/PCID.json'
+  # The PC's id on the hub, from its name (bridge/src/pcs.ts pcId): JavaScript's \s, then trimmed and lower case.
+  function Get-PcId([string]$Name) {
+    $n = ($Name.Normalize([Text.NormalizationForm]::FormC) -replace '[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ').Trim(' ').ToLowerInvariant()
+    $h = [Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($n))
+    'pc-' + (-join ($h[0..3] | ForEach-Object { $_.ToString('x2') }))
+  }
+  # Whether the hub's Orca already reaches a PC (a paired environment) of this name.
+  function Test-HubHas([string]$Id) {
+    $r = Invoke-Hub $hub $o 'orca host list --json'
+    try { $j = ConvertFrom-Json $r.Out } catch { return $false }
+    $res = if ($null -ne $j.result) { $j.result } else { $j }
+    foreach ($x in @($res.hosts)) { if ($x -and $x.kind -eq 'environment' -and (Get-PcId ([string]$x.name)) -eq $Id) { return $true } }
+    $false
+  }
+  # For the hub's sh: takes out the lines of two keys and two report files, then adds $Line.
+  function Get-LimitsHubScript([string]$Mark, [string]$OldMark, [string]$Id, [string]$OldId, [string]$Line = '') {
+    $s = "cd || exit 1`numask 077`nmkdir -p .ssh .config/scinco/pc-limits || exit 1`nf=.ssh/authorized_keys`n[ -f `"`$f`" ] || : > `"`$f`"`n" +
+      "grep -v -e ' $Mark`$' -e ' $OldMark`$' `"`$f`" > `"`$f.scinco`"; cat `"`$f.scinco`" > `"`$f`"; rm -f `"`$f.scinco`"`n" +
+      "rm -f .config/scinco/pc-limits/$Id.json .config/scinco/pc-limits/$OldId.json`n"
+    if ($Line) { $s += "echo '$Line' >> .ssh/authorized_keys`n" }
+    $s
+  }
+  function Stop-Limits {
+    if (Get-ScheduledTask -TaskName $limitsTask -ErrorAction SilentlyContinue) {
+      Stop-ScheduledTask -TaskName $limitsTask -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName $limitsTask -Confirm:$false
+    }
+    foreach ($x in @(Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($limitsLoop) })) {
+      Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $limitsLoop, $limitsJob -Force -ErrorAction SilentlyContinue
+  }
+  function Remove-Limits {
+    $h = Read-Conf 'hub' $limitsConf; $mark = Read-Conf 'keymark' $limitsConf; $id = Read-Conf 'pcid' $limitsConf
+    $login = Read-Conf 'login' $limitsConf; $loginMark = Read-Conf 'loginmark' $limitsConf
+    Stop-Limits
+    # A sign-in key made only for --limits-only goes too; the last sign-in with it takes its own line out.
+    $drop = $loginMark -and $loginMark -ne (Read-Conf 'keymark')
+    $other = if ($drop) { $loginMark } else { $mark }
+    if ($mark -and (Invoke-Hub $h (Get-SshOptions $login (Read-Conf 'sshport' $limitsConf)) (Get-LimitsHubScript $mark $other $id $id)).Code -eq 0) {
+      Say "+ limits job removed, here and on $h"
+    } else {
+      Say "! could not reach ${h}: there, delete the lines that end with $mark$(if ($drop) { " or $loginMark" }) from ~/.ssh/authorized_keys, and ~/.config/scinco/pc-limits/$id.json"
+    }
+    Remove-Item -LiteralPath $limitsKey, "$limitsKey.pub", $limitsConf -Force -ErrorAction SilentlyContinue
+    if ($drop) { Remove-Item -LiteralPath $login, "$login.pub" -Force -ErrorAction SilentlyContinue }
+  }
+  # Starts (again) the task that sends this computer's limits to $hub as $Name. Says what went wrong, then returns $false.
+  function Install-Limits([string]$Name, [string]$Login, [string]$LoginMark) {
+    $id = Get-PcId $Name
+    $oldMark = Read-Conf 'keymark' $limitsConf; $oldId = Read-Conf 'pcid' $limitsConf
+    # Running it again: one task, one line on the hub. Another hub: the old one's line goes first.
+    if ((Test-Path -LiteralPath $limitsConf) -and (Read-Conf 'hub' $limitsConf) -ne $hub) { Remove-Limits *> $null; $oldMark = ''; $oldId = '' }
+    Stop-Limits
+    $keygen = Join-Path (Split-Path $ssh) 'ssh-keygen.exe'
+    if (-not (Test-Path -LiteralPath $keygen)) { $keygen = "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe" }
+    if (-not (Test-Path -LiteralPath $limitsKey)) {
+      New-Item -ItemType Directory -Force -Path (Split-Path $limitsKey) | Out-Null
+      $made = Invoke-Program $keygen @('-q', '-t', 'ed25519', '-N', '', '-C', ('scinco-limits-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)), '-f', $limitsKey)
+      if ($made.Code -ne 0) { Say "! ssh-keygen failed: the glasses will not show the limits of this computer's AI accounts"; return $false }
+    }
+    $public = [IO.File]::ReadAllText("$limitsKey.pub").Trim()
+    if ($public -notmatch '\Assh-ed25519 [A-Za-z0-9+/=]+ scinco-limits-[0-9a-f]{12}\z') { Say "! $limitsKey.pub was not made by add-pc. Move it away, then run this again."; return $false }
+    $mark = ($public -split ' ')[-1]
+    $line = 'restrict,command="' + $forced.Replace('PCID', $id) + '" ' + $public
+    $old = if ($oldMark) { $oldMark } else { $mark }
+    $was = if ($oldId) { $oldId } else { $id }
+    if ((Invoke-Hub $hub $o (Get-LimitsHubScript $mark $old $id $was $line)).Code -ne 0) { Say "! could not save the limits key on $hub"; return $false }
+    $c = "hub=$hub`nsshport=$sshPort`npcid=$id`nkeymark=$mark`nkey=$limitsKey`nssh=$ssh`norca=$orca`nlogin=$Login`nloginmark=$LoginMark`n"
+    [IO.File]::WriteAllText($limitsConf, $c, $utf8)
+    [IO.File]::WriteAllText($limitsJob, @'
+# Scinco (written by add-pc.ps1): sends the hub what is left of this computer's AI accounts, then ends; hub-limits.js
+# starts it again every few minutes. Only percentages, window lengths, reset times and when Orca read them leave this
+# computer, per provider; never an account's name, email or id. -From <file>: print the report for that JSON only.
+param([string]$From = '')
+$ErrorActionPreference = 'Stop'
+$utf8 = New-Object Text.UTF8Encoding($false)
+function ConvertTo-Argument([string]$Value) {
+  if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
+  '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+}
+function Invoke-Program([string]$File, [string[]]$Arguments, [string]$Text = '') {
+  $p = New-Object Diagnostics.Process
+  $p.StartInfo.FileName = $File
+  $p.StartInfo.Arguments = (@($Arguments | ForEach-Object { ConvertTo-Argument $_ }) -join ' ')
+  $p.StartInfo.UseShellExecute = $false
+  $p.StartInfo.CreateNoWindow = $true
+  $p.StartInfo.RedirectStandardInput = $true
+  $p.StartInfo.RedirectStandardOutput = $true
+  $p.StartInfo.RedirectStandardError = $true
+  $p.StartInfo.StandardOutputEncoding = $utf8
+  [void]$p.Start()
+  $out = $p.StandardOutput.ReadToEndAsync()
+  $err = $p.StandardError.ReadToEndAsync()
+  try { $b = $utf8.GetBytes($Text); $p.StandardInput.BaseStream.Write($b, 0, $b.Length); $p.StandardInput.Close() } catch {}
+  if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch {}; return [pscustomobject]@{ Code = -1; Out = '' } }
+  [pscustomobject]@{ Code = $p.ExitCode; Out = $out.Result }
+}
+function Test-Number($v) { ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal]) -and -not [double]::IsNaN([double]$v) -and -not [double]::IsInfinity([double]$v) }
+function Test-Time($v) { (Test-Number $v) -and [double]$v -gt 1.5e12 -and [double]$v -lt 4.2e12 }
+function Get-Round($v) { [long][Math]::Round([double]$v, [MidpointRounding]::AwayFromZero) }
+# The same as hub-limits.cjs of add-pc.sh (a test compares them).
+function ConvertTo-LimitReport([string]$Text) {
+  $j = ConvertFrom-Json $Text
+  if ($null -eq $j -or $j.ok -eq $false) { return '' }
+  $res = if ($null -ne $j.result) { $j.result } else { $j }
+  $r = $res.rateLimits
+  $out = @()
+  if ($r -is [Management.Automation.PSCustomObject]) {
+    foreach ($prop in $r.PSObject.Properties) {
+      $x = $prop.Value
+      if ($out.Count -ge 8 -or $prop.Name -cnotmatch '\A[a-z][a-z0-9-]{0,23}\z' -or -not ($x -is [Management.Automation.PSCustomObject]) -or $x.status -ceq 'unavailable' -or -not (Test-Time $x.updatedAt)) { continue }
+      $w = @()
+      foreach ($k in 'session', 'weekly', 'monthly') {
+        $y = $x.$k
+        if (-not ($y -is [Management.Automation.PSCustomObject]) -or -not (Test-Number $y.usedPercent)) { continue }
+        # Doubles throughout: with a plain 0 PowerShell picks Max(int, int) and rounds 0.4 away.
+        $left = [Math]::Min([double]100, [Math]::Max([double]0, [double]100 - [double]$y.usedPercent))
+        $minutes = if (Test-Number $y.windowMinutes) { Get-Round $y.windowMinutes } else { 0 }
+        if ($minutes -lt 0 -or $minutes -gt 527040) { continue }
+        $l = if ($left -gt 0) { [Math]::Max([long]1, (Get-Round $left)) } else { 0 }
+        $at = if (Test-Time $y.resetsAt) { [string](Get-Round $y.resetsAt) } else { 'null' }
+        $w += '{"kind":"' + $k + '","left":' + $l + ',"minutes":' + $minutes + ',"resetsAt":' + $at + '}'
+      }
+      if ($w.Count) { $out += '"' + $prop.Name + '":{"at":' + (Get-Round $x.updatedAt) + ',"windows":[' + ($w -join ',') + ']}' }
+    }
+  }
+  '{"v":1,"limits":{' + ($out -join ',') + '}}'
+}
+$conf = @{}
+try {
+  if ($From) { $text = [IO.File]::ReadAllText($From, $utf8) } else {
+    foreach ($l in [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'hub-limits'), $utf8)) { $i = $l.IndexOf('='); if ($i -gt 0) { $conf[$l.Substring(0, $i)] = $l.Substring($i + 1) } }
+    $read = Invoke-Program $conf.orca @('account', 'list', '--json')
+    if ($read.Code -ne 0) { exit 2 }
+    $text = $read.Out
+  }
+  $report = ConvertTo-LimitReport $text
+} catch { exit 2 }
+if (-not $report) { exit 2 }
+if ($From) { [Console]::Out.Write("$report`n"); exit 0 }
+$o = @('-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'IdentitiesOnly=yes', '-o', 'ClearAllForwardings=yes', '-o', 'ControlPath=none', '-i', $conf.key)
+if ($conf.sshport -and $conf.sshport -ne '22') { $o += '-p', $conf.sshport }
+if ((Invoke-Program $conf.ssh ($o + @($conf.hub, 'true')) "$report`n").Code -ne 0) { exit 3 }
+exit 0
+'@, $utf8)
+    [IO.File]::WriteAllText($limitsLoop, @'
+// Scinco (written by add-pc.ps1): runs hub-limits.ps1 without a window, every few minutes.
+var shell = new ActiveXObject('WScript.Shell'), a = WScript.Arguments;
+for (;;) {
+  shell.Run('"' + a(1) + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + a(2) + '"', 0, true);
+  WScript.Sleep(1000 * a(0));
+}
+'@, $utf8)
+    $every = if ("$env:SCINCO_LIMITS_EVERY" -match '\A[1-9][0-9]{0,5}\z') { $env:SCINCO_LIMITS_EVERY } else { '300' }
+    $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $first = (Invoke-Program $ps @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $limitsJob)).Code
+    $mins = [Math]::Max(1, [int]([int]$every / 60))
+    if ($first -eq 0) {
+      if ((Invoke-Hub $hub $o "head -c 7 .config/scinco/pc-limits/$id.json").Out -eq '{"v":1,') { Say "+ limits: sent to $hub, then every $mins minutes" }
+      else { Say "! $hub did not keep this computer's limits (its sshd may be older than OpenSSH 7.2). The task keeps trying." }
+    } elseif ($first -eq 2) { Say "! could not read this computer's limits now (is Orca running?). The task tries again every $mins minutes." }
+    else { Say "! could not send this computer's limits to $hub now. The task tries again every $mins minutes." }
+    $line = (@('//B', '//Nologo', '//E:JScript', $limitsLoop, $every, $ps, $limitsJob) | ForEach-Object { "`"$_`"" }) -join ' '
+    $wscript = "$env:SystemRoot\System32\wscript.exe"
+    try {
+      if ($env:SCINCO_NO_SERVICE) { throw 'SCINCO_NO_SERVICE' }
+      $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+      Register-ScheduledTask -TaskName $limitsTask -Description 'Scinco (https://scinco.dev): the limits of the AI accounts here, to the hub. Remove it with add-pc.ps1 --remove' `
+        -Action (New-ScheduledTaskAction -Execute $wscript -Argument $line) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) `
+        -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) `
+        -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew) -Force | Out-Null
+      Start-ScheduledTask -TaskName $limitsTask
+    } catch {
+      Start-Process -FilePath $wscript -ArgumentList $line -WindowStyle Hidden
+      if (-not $env:SCINCO_NO_SERVICE) { Say "! no sign-in task ($($_.Exception.Message.Trim())): the limits are sent until this computer restarts" }
+    }
+    $true
   }
 
   # After a network drop the hub keeps the dead SSH session for many minutes, and with it the tunnel's port, so every
@@ -118,7 +313,9 @@ function Add-ScincoPc {
   }
 
   if ($words -contains '--remove') {
-    if (-not (Test-Path -LiteralPath $confFile)) { Stop-Here "this computer is not on a hub (no $confFile)" }
+    if (-not (Test-Path -LiteralPath $confFile) -and -not (Test-Path -LiteralPath $limitsConf)) { Stop-Here "this computer is not on a hub (no $confFile)" }
+    if (Test-Path -LiteralPath $limitsConf) { Remove-Limits }
+    if (-not (Test-Path -LiteralPath $confFile)) { return }
     $hub = Read-Conf 'hub'; $envId = Read-Conf 'env'; $device = Read-Conf 'device'; $key = Read-Conf 'key'; $mark = Read-Conf 'keymark'
     $o = Get-SshOptions $key (Read-Conf 'sshport')
     Stop-Tunnel # first, or it would come back
@@ -142,10 +339,11 @@ function Add-ScincoPc {
     return
   }
 
-  $hub = ''; $name = ''; $port = '6768'; $sshPort = '22'
+  $hub = ''; $name = ''; $port = '6768'; $sshPort = '22'; $only = $false
   for ($i = 0; $i -lt $words.Count; $i++) {
     $w = $words[$i]
-    if ($w -eq '--port') { $i++; $port = $words[$i] }
+    if ($w -eq '--limits-only') { $only = $true }
+    elseif ($w -eq '--port') { $i++; $port = $words[$i] }
     elseif ($w -eq '--ssh-port') { $i++; $sshPort = $words[$i] }
     elseif ($w.StartsWith('-')) { Show-Usage }
     elseif (-not $hub) { $hub = $w }
@@ -165,8 +363,10 @@ function Add-ScincoPc {
 
   if (-not $orca) { Stop-Here "orca is not on this computer's PATH. In Orca: Settings -> CLI, or install it from https://orca.dev" }
   if ((Invoke-Program $orca @('status', '--json')).Out -notmatch '"reachable":\s*true') { Stop-Here 'Orca is not running here. Open it, then run this again.' }
-  $tcp = New-Object Net.Sockets.TcpClient
-  try { $tcp.Connect('127.0.0.1', [int]$port) } catch { Stop-Here "nothing listens on port $port here. Find Orca's port in Settings -> Remote Orca Servers, then add --port <port>." } finally { $tcp.Close() }
+  if (-not $only) {
+    $tcp = New-Object Net.Sockets.TcpClient
+    try { $tcp.Connect('127.0.0.1', [int]$port) } catch { Stop-Here "nothing listens on port $port here. Find Orca's port in Settings -> Remote Orca Servers, then add --port <port>." } finally { $tcp.Close() }
+  }
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
   # 1. Sign in to the hub without a password: the key that works already, else one made here for this.
@@ -205,6 +405,20 @@ function Add-ScincoPc {
   $o = Get-SshOptions $key $sshPort
   if ((Invoke-Hub $hub $o 'command -v orca').Code -ne 0) { Stop-Here "orca was not found on $hub" }
   Say "+ Orca here, Orca on $hub"
+
+  # A PC the hub already reaches some other way (paired by hand, or an earlier add-pc whose conf is gone): no second
+  # entry for it. --limits-only adds only the limits task, and leaves the connection to the hub as it is.
+  if ($only) {
+    if (-not (Test-HubHas (Get-PcId $name))) { Stop-Here "$hub has no PC named '$name'. Give the name exactly as the glasses show it under PC." }
+    # A sign-in key made by add-pc without a tunnel of its own is this task's: --remove takes it away too.
+    $loginMark = if ($key -and -not (Test-Path -LiteralPath $confFile)) { $mark } else { '' }
+    if (-not (Install-Limits $name $key $loginMark)) { Stop-Here 'the limits task was not added' }
+    Say "+ ${name}: its limits show on the glasses within a few minutes. The connection to the hub was left as it was."
+    return
+  }
+  if (-not (Test-Path -LiteralPath $confFile) -and (Test-HubHas (Get-PcId $name))) {
+    Stop-Here "$hub already has a PC named '$name', added some other way. To send it only this computer's limits, run the same line with --limits-only. (A leftover of an earlier add-pc? Remove it on the hub first: orca environment rm --environment '$name')"
+  }
 
   # 2. Running it again (a new name, a new hub) starts clean.
   $oldEnv = Read-Conf 'env'; $oldHub = Read-Conf 'hub'; $oldDevice = Read-Conf 'device'
@@ -284,6 +498,7 @@ for (;;) {
   if ((Invoke-Hub $hub $o "orca bot list --environment '$envId' --json").Out -notmatch '"ok":\s*true') {
     Stop-Here "the hub saved it but cannot reach the Orca here yet. Check that port $port is Orca's, then run this again."
   }
+  [void](Install-Limits $name $key '')
   Say "+ $name is on the hub. It shows up on the glasses under PC within half a minute."
 }
 try { Add-ScincoPc @args } catch {
