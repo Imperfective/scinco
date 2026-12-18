@@ -45,3 +45,7 @@ working, "3 min ago" for a question or a finished work), questions first, and a 
 Opened, the same board has each work's latest words under its name, cut at the end of a sentence. `scinco update` and
 setting up again keep the settings they find (Continuity, the bot's name, the language); the file before a change is
 kept as `bridge.env.bak`.
+
+**1.0.4**: on the Widget's board the mark, the name and the time each have their own column, so the times start on one
+line down the right side. 1.0.3 lined them up with spaces, which the glasses draw at another width. Apps 1.0.2 and 1.0.3
+show the time right after the name instead.
