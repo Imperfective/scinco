@@ -39,3 +39,9 @@ this phone).
 **1.0.2**: the Widget on the glasses shows more of each text. Opened, it has eight lines in one flow, so a whole question
 can be read; the card has seven. Questions come first, and a text that still does not fit ends in "…" on a character.
 The relay measures the lines; apps up to 1.0.1 get the text as before.
+
+**1.0.3**: the Widget on the glasses is a board of the works: one line each with its mark, name and time ("12 min" while
+working, "3 min ago" for a question or a finished work), questions first, and a last line that counts what does not fit.
+Opened, the same board has each work's latest words under its name, cut at the end of a sentence. `scinco update` and
+setting up again keep the settings they find (Continuity, the bot's name, the language); the file before a change is
+kept as `bridge.env.bak`.
