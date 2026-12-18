@@ -155,9 +155,11 @@ test('relay: bind, poll, show once, acknowledge; nothing readable is stored', as
     const w = await app.data()
     assert.equal(w.head, 'Ask 0 · Busy 1 · Done 0')
     assert.match(w.item1, /^○ Job s1\nbusy$/)
-    // A later app: the same rows in measured lines.
-    const later = await app.data(true, '1.0.2')
-    assert.deepEqual([later.head, later.top, later.item1, later.item2], [w.head, '○ Job s1\nbusy', '○ Job s1\nbusy', ''])
+    // Later apps: the board. The card has a line per work; the expanded view its latest words under the name.
+    for (const version of ['1.0.2', '1.0.3']) {
+      const later = await app.data(true, version)
+      assert.deepEqual([later.head, later.top, later.item1, later.item2], [w.head, '○ Job s1', '○ Job s1\n     busy', ''], version)
+    }
     a.set('s1', 'answer', 'Ship the **blue** one?')
     const n = await app.poll()
     assert.deepEqual([n!.title, n!.description], ['Needs your answer · Job s1', 'Ship the blue one?'])

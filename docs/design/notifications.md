@@ -44,16 +44,41 @@ expanded 576×288; both views share one response, and a container name may appea
 - **The relay makes every line** (`relay/worker.js`, `WIDGET_LAYOUT`): it measures in pixels with the firmware
   font's widths (`@evenrealities/pretext`), wraps each line itself with 16 px to spare, and cuts on a character
   (NFC first) with "…". The glasses never wrap on their own, so nothing is clipped silently at a container's bottom.
-- **Card**: `head` (counts) and `top`, 7 lines: at most 2 rows. **Expanded**: `head` and 8 lines of rows in one
-  flow over `item1` (3 lines), `item2` (3), `item3` (2), touching, so a row may continue in the next container.
-  At most 3 rows.
-- **Order**: questions first. Each row has its title line (who) and at least one line of text (what); the lines
-  left over go to the first rows until their whole text shows; a row that asks nothing gives way while a question
-  before it would be cut. The bridge sends up to 240 characters of a row's text (`WIDGET_LINE`).
+- **A board, not paragraphs.** The card has one line per work: its mark (● asks, ○ works, ■ done), its name (cut
+  with "…" only when the name itself is too long) and, padded with spaces to the right edge, how long: asking and
+  done "5분 전" / "5m ago", working "12분" / "12m" since it started, nothing when the PC does not know. Questions
+  first, then working, then finished, newest first. When more works exist than lines, the last line says how many
+  and of which kind ("외 3건 (완료 3)", "+3 more (3 done)"), from the counts, so nothing disappears silently.
+  Order and mark tell the states apart; group labels would cost lines.
+- **The expanded view** is the same board with the works' latest words under their names (indented 25 px, the
+  mark and its space). Every plan from "all works, one line each" to "the first work only" is laid out and the
+  best taken: questions shown whole (at least their last question sentence, with as much as fits of what comes
+  before it), then every work on the board when they all fit, else words under the first two works, then the most
+  works, then the most words. Text that does not fit ends where a sentence ends (when that keeps a third of the
+  room), else where a clause ends with "…" (half), else between words or characters with "…".
+- **Where and whose**: the expanded view names the PC (several PCs, or a row another PC lists) and the bot (only
+  when the board has works of more than one) at the right, before the time. The card does not: its line is for the name.
+- **Head**: the counts, one line that fits the card in both layouts. PCs that are off go into it when they fit,
+  else on the board's last line ("PC 2대 꺼짐").
+- **Layouts**: apps after 1.0.2 (`layout.json`): card `head` 1 line at y 16, `top` 8 lines at y 52 (the gap is
+  8 px, as in the expanded view); 1.0.2 (`LAYOUT_102`): `head` 2 lines, `top` 7 at y 80 (its second head line
+  stays empty). Expanded, both: `head` and 8 lines in one flow over `item1` (3), `item2` (3), `item3` (2), touching.
+  Field names are the same, so the board reaches 1.0.2 with the relay alone.
+- **What the bridge sends** (`Notifier.widget`): up to 12 rows (`WIDGET_ROWS`), each up to 240 characters of text
+  (`WIDGET_LINE`); per view `now` (the PC's clock, for the times); per row `since` (a bot's turn start; a session's
+  when a look saw it start: not on the first look, not after 10 minutes without one), `bot`, and `pc` for another
+  PC's row. A bridge from before sends 4 rows and none of these: the "more" line counts the rest, and its working
+  rows show no time.
+- **Times are as old as the data**: the Widget asks every 5 minutes (`interval` 300), so "3분 전" may be up to 5
+  minutes behind.
+- **Bytes**: a card line padded to the right edge is mostly spaces; when the 8 lines pass 512 bytes the times
+  follow the names (" · ") instead, and when that is still too much, fewer works and the "more" line.
 - **Old apps**: the Even app sends `X-EvenHub-Plugin-Version`. Up to 1.0.1 (and without the header) the relay
   answers as before: one row per expanded item, cut in columns (`item1..3` at 46, `top` at 28 + 96). A new app
-  with an old relay gets those old fields in its taller boxes: the same text as before, nothing missing.
-- Not checked on glasses: that the Widget font is the one pretext measures (its line height is 27, the Widget's 28).
+  with an old relay gets that relay's text in its boxes: 1.0.2's running text, and its card head (made for two
+  lines) may lose its second line. Release the relay first.
+- Not checked on glasses: that the Widget font is the one pretext measures (its line height is 27, the Widget's 28),
+  and that runs of spaces (the right-aligned times, the indent) are drawn as measured, not folded.
 
 ## Limits
 

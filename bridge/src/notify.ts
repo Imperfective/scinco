@@ -34,6 +34,10 @@ export const TTL: Record<Kind, number> = { answer: 12 * HOUR, failed: 3 * HOUR, 
 export const MAX_EVENTS = 60
 /** Characters of a Widget row's text: the relay wraps it into the expanded view's 8 lines (about 29 Hangul each). */
 export const WIDGET_LINE = 240
+/** Rows the Widget gets: the card's board has a line per work (8); the relay counts the rest. */
+export const WIDGET_ROWS = 12
+/** A look this long after the one before cannot say when a work started. */
+const SINCE_GAP = 10 * 60_000
 /** This many finished / reported at once become one notification. */
 export const DIGEST_FROM = 3
 /** Offers without an acknowledgement before an event goes behind the others. */
@@ -114,13 +118,19 @@ interface Binding {
   digests: Digest[]
 }
 
-interface Known { state: SessionInfo['state']; sig: string; at: number; seen: number }
+/** `since`: when it started working, when a look saw that happen (not on the first look, not after a long gap). */
+interface Known { state: SessionInfo['state']; sig: string; at: number; seen: number; since?: number }
 
 interface Saved { bindings: Binding[]; events: NotifyEvent[]; known: Record<string, Known>; keys: string[]; looked: number; ok: Record<string, number> }
 
 export interface Offer { id: string; title: string; description: string; kind: Kind; at: number; tier: number }
-export interface WidgetRow { state: SessionInfo['state']; title: string; line: string; at: number }
-export interface WidgetView { lang: Lang; pc: string; counts: { answer: number; working: number; done: number }; rows: WidgetRow[] }
+/**
+ * One work on the Widget's board. `at`: its latest change; `since`: when it started working, when known;
+ * `bot`: whose it is; `pc`: the other PC it runs on (relay/worker.js widgetFields).
+ */
+export interface WidgetRow { state: SessionInfo['state']; title: string; line: string; at: number; since?: number; bot?: string; pc?: string }
+/** `now`: this PC's clock, so the relay's "12분" does not depend on its own. */
+export interface WidgetView { lang: Lang; pc: string; now: number; counts: { answer: number; working: number; done: number }; rows: WidgetRow[] }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const pcKey = (name: string) => name.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -313,6 +323,8 @@ export class Notifier {
     const lists = await Promise.all(sources.map((s) => (s.sessions ? within(s.sessions(), sourceMs) : Promise.resolve([]))))
     const now = this.now()
     const first = !this.s.looked
+    // Only a look soon after the one before knows roughly when a work started.
+    const recent = !first && now - this.s.looked < SINCE_GAP
     const open = new Set<string>() // questions that are still open
     const rows: typeof this.rows = []
     const readOk = new Set<string>() // bots / PCs that answered this time
@@ -354,7 +366,7 @@ export class Notifier {
         const changed = was ? was.state !== row.state || (row.state !== 'working' && was.sig !== sig && at > was.at)
           : row.state === 'answer' || (row.state === 'done' && at > since)
         if (row.state === 'answer') open.add(was && !changed ? `${ref}|${row.id}|answer|${was.sig}` : key)
-        if (!was || changed) this.s.known[row.id] = { state: row.state, sig, at, seen: now }
+        if (!was || changed) this.s.known[row.id] = { state: row.state, sig, at, seen: now, ...(row.state === 'working' && recent ? { since: at } : {}) }
         else was.seen = now
         if (first || !changed) continue
         if (row.state !== 'answer' || was) this.drop((e) => e.session === row.id) // it went on: the old news is over
@@ -493,16 +505,20 @@ export class Notifier {
     const now = this.now()
     const rows = this.rows
       .filter(({ source, row }) => this.mine(b, source.pc) && !row.old && (row.state !== 'done' || now - (row.updatedAt ?? 0) < 3 * HOUR))
-      .map(({ source, row }) => {
+      .map(({ source, row }): WidgetRow => {
         const ask = row.main && row.state === 'answer' ? source.news?.().find((n) => n.kind === 'answer') : undefined
+        const since = row.state !== 'working' ? undefined : row.main ? row.since : this.s.known[row.id]?.since
         return {
           state: row.state, at: row.updatedAt ?? 0,
           title: cleanLine(row.main ? source.name : row.name, 60),
           line: ask?.command ? WORDS[b.lang].command(program(ask.command)) : cleanLine(row.summary, WIDGET_LINE),
+          ...(since ? { since } : {}),
+          ...(source.name !== source.pc ? { bot: cleanLine(source.name, 40) } : {}),
+          ...(source.pc ? { pc: cleanLine(source.pc, 30) } : {}),
         }
       })
       .sort((x, y) => order[x.state] - order[y.state] || y.at - x.at)
     const n = (s: SessionInfo['state']) => rows.filter((r) => r.state === s).length
-    return { lang: b.lang, pc: cleanLine(this.o.pcName(), 30), counts: { answer: n('answer'), working: n('working'), done: n('done') }, rows: rows.slice(0, 4) }
+    return { lang: b.lang, pc: cleanLine(this.o.pcName(), 30), now, counts: { answer: n('answer'), working: n('working'), done: n('done') }, rows: rows.slice(0, WIDGET_ROWS) }
   }
 }

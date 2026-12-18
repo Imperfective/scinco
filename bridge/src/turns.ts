@@ -590,7 +590,7 @@ export class TurnManager {
       const what = last?.type === 'tool' ? `${last.name} ${last.detail ?? ''}` : last?.type === 'delta'
         ? turn.events.filter((e) => e.type === 'delta').map((e) => (e as { text: string }).text).join('').trim().split('\n').at(-1) ?? ''
         : ''
-      return { ...base, state: 'working', summary: line(what) || line(turn.prompt), updatedAt: last?.at ?? turn.startedAt }
+      return { ...base, state: 'working', summary: line(what) || line(turn.prompt), updatedAt: last?.at ?? turn.startedAt, since: turn.startedAt }
     }
     const sum = summarize(turn.id, turn.prompt, turn.events)
     return { ...base, state: 'done', summary: line(sum.headline), text: sum.text, updatedAt: turn.events.at(-1)?.at }

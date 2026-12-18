@@ -120,21 +120,27 @@ test('widget text: the layout has the lines the relay fills, and every line fits
   const alphabet = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:;!?()[]{}<>/\\|@#$%^&*-_=+~"\'`가나다라마바사아자차카타파하글봇질문작업완료테스트·…●○■ ']
   const text = (n: number) => Array.from({ length: n }, () => alphabet[rnd(alphabet.length)]).join('')
   const fuzz = Array.from({ length: 30 }, (_, i) => ({ pc: text(8), counts: {}, rows: [0, 1, 2].map((j) => ({ state: ['answer', 'working', 'done'][j], title: text(10 + rnd(60)), line: text(20 + rnd(400)), at: i })) }))
-  const views = [[ko], [ko, { ...ko, pc: 'Laptop' }], [], ...fuzz.map((v) => [v])]
-  for (const v of views) for (const lang of ['ko', 'en']) for (const off of [0, 3]) {
-    const f = relay.widgetFields(v, off, lang, '1.0.2')
-    for (const [view, plan] of Object.entries(relay.WIDGET_LAYOUT as Record<string, { width: number; lines: Record<string, number> }>)) {
+  // Many works (the board's "more" line), times, several bots.
+  const now = Date.now()
+  const busy = { pc: 'Desk', now, counts: { answer: 1, working: 5, done: 6 }, rows: [...ko.rows.slice(0, 1), ...Array.from({ length: 11 }, (_, i) => ({
+    state: i < 5 ? 'working' : 'done', title: i % 2 ? `작업 ${i} 정리` : `Job number ${i}`, line: text(40 + rnd(200)), at: now - i * 600_000, since: now - i * 900_000, bot: i % 3 ? 'Tidy bot' : '정리 봇',
+  }))] }
+  const views = [[ko], [ko, { ...ko, pc: 'Laptop' }], [busy], [busy, { ...ko, pc: 'Laptop' }], [], ...fuzz.map((v) => [v])]
+  // App 1.0.2 has the old card (a head two lines high, 7 lines under it); later apps have layout.json.
+  assert.deepEqual(relay.LAYOUT_102.card, { width: 320, lines: { head: 2, top: 7 } })
+  assert.deepEqual(relay.LAYOUT_102.expanded, relay.WIDGET_LAYOUT.expanded)
+  for (const v of views) for (const lang of ['ko', 'en']) for (const off of [0, 3]) for (const [version, layout] of [['1.0.2', relay.LAYOUT_102], ['1.0.3', relay.WIDGET_LAYOUT]]) {
+    const f = relay.widgetFields(v, off, lang, version)
+    for (const [view, plan] of Object.entries(layout as Record<string, { width: number; lines: Record<string, number> }>)) {
       for (const [name, n] of Object.entries(plan.lines)) {
         const lines = f[name] ? f[name].split('\n') : []
-        for (const l of lines) assert.ok(getTextWidth(l) <= plan.width - 4, `${view}.${name}: ${getTextWidth(l)} px: ${l}`)
-        if (view === 'card' && name === 'head') {
-          // One line made for the expanded view; the card wraps it into its two lines.
-          assert.equal(lines.length, 1)
-          assert.ok(getTextWidth(lines[0]) <= 2 * (plan.width - 40), lines[0])
-        } else assert.ok(lines.length <= n, `${view}.${name}`)
+        for (const l of lines) assert.ok(getTextWidth(l) <= plan.width - 4, `${version} ${view}.${name}: ${getTextWidth(l)} px: ${l}`)
+        assert.ok(lines.length <= n, `${version} ${view}.${name}`)
         assert.ok(Buffer.byteLength(f[name]) <= 512)
       }
     }
+    // The head is one line of the card in both layouts: neither view wraps it.
+    assert.ok(getTextWidth(f.head) <= layout.card.width - 4 && !f.head.includes('\n'), f.head)
   }
 })
 

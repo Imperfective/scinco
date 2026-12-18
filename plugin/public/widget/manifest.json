@@ -26,7 +26,7 @@
     "config": { "code": "sample", "lang": "en" },
     "response": {
       "head": "Ask 1 · Busy 2 · Done 3",
-      "top": "● Fix login\nRun the tests?",
+      "top": "● Fix login\n○ Tidy docs",
       "item1": "● Fix login\nRun the tests?",
       "item2": "○ Tidy docs\n3 of 5 files",
       "item3": "■ Add tests\n12 passed"

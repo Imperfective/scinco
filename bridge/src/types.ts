@@ -135,6 +135,8 @@ export interface SessionInfo {
   /** The session's latest message in full (for the read-only full view). */
   text?: string
   updatedAt?: number
+  /** Working: when this stretch of work started, when the bridge knows it (the Widget's "12분"). */
+  since?: number
   /** The Glass conversation the bridge drives (turns, confirms). Others are read-only. */
   main?: boolean
   /** The button test (POST /test-question): its own card, opens like Glass. */

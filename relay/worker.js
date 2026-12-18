@@ -199,8 +199,18 @@ async function remember(env, key, was, pcs) {
 }
 
 const TEXT = {
-  ko: { count: (c) => `확인 ${c.answer} · 작업 ${c.working} · 완료 ${c.done}`, off: 'PC가 꺼져 있어요', offMore: '켜지면 다시 보여 드려요', link: '폰에서 Scinco를 열어 주세요', linkMore: '이 위젯을 내 PC와 연결해요', idle: '지금은 조용해요', some: (n) => ` · PC ${n}대 꺼짐` },
-  en: { count: (c) => `Ask ${c.answer} · Busy ${c.working} · Done ${c.done}`, off: 'Your PC is off', offMore: 'Back when it is on again', link: 'Open Scinco on your phone', linkMore: 'to connect this widget to your PC', idle: 'All quiet', some: (n) => ` · ${n} PC off` },
+  ko: {
+    count: (c) => `확인 ${c.answer} · 작업 ${c.working} · 완료 ${c.done}`, off: 'PC가 꺼져 있어요', offMore: '켜지면 다시 보여 드려요', link: '폰에서 Scinco를 열어 주세요', linkMore: '이 위젯을 내 PC와 연결해요', idle: '지금은 조용해요', some: (n) => ` · PC ${n}대 꺼짐`,
+    offLine: (n) => `PC ${n}대 꺼짐`, state: { answer: '확인', working: '작업', done: '완료' },
+    more: (n, parts) => `외 ${n}건 (${parts.join(', ')})`, part: (s, n) => `${s} ${n}`,
+    now: '방금', unit: { m: '분', h: '시간', d: '일' }, ago: ' 전',
+  },
+  en: {
+    count: (c) => `Ask ${c.answer} · Busy ${c.working} · Done ${c.done}`, off: 'Your PC is off', offMore: 'Back when it is on again', link: 'Open Scinco on your phone', linkMore: 'to connect this widget to your PC', idle: 'All quiet', some: (n) => ` · ${n} PC off`,
+    offLine: (n) => `${n} PC off`, state: { answer: 'ask', working: 'busy', done: 'done' },
+    more: (n, parts) => `+${n} more (${parts.join(', ')})`, part: (s, n) => `${n} ${s}`,
+    now: 'now', unit: { m: 'm', h: 'h', d: 'd' }, ago: ' ago',
+  },
 }
 const MARK = { answer: '●', working: '○', done: '■' }
 /** One line of text, whitespace folded; NFC, so a cut never splits a Hangul syllable into its letters. */
@@ -237,10 +247,18 @@ function glyphPx(ch) {
 }
 export const textPx = (s) => { let w = 0; for (const ch of s) w += glyphPx(ch); return w }
 const FREE_PX = 16
-/** Lines and widths of the containers in plugin/public/widget/layout.json (28 px per line). */
+/**
+ * Lines and widths of the containers (28 px per line). WIDGET_LAYOUT is plugin/public/widget/layout.json
+ * (apps after 1.0.2): the card's counts on one line, 8 lines of the board under them. LAYOUT_102 is the
+ * layout of app 1.0.2: the card's head is two lines high and its board has 7.
+ */
 export const WIDGET_LAYOUT = {
-  card: { width: 320, lines: { head: 2, top: 7 }, rows: 2 },
-  expanded: { width: 528, lines: { head: 1, item1: 3, item2: 3, item3: 2 }, rows: 3 },
+  card: { width: 320, lines: { head: 1, top: 8 } },
+  expanded: { width: 528, lines: { head: 1, item1: 3, item2: 3, item3: 2 } },
+}
+export const LAYOUT_102 = {
+  card: { width: 320, lines: { head: 2, top: 7 } },
+  expanded: WIDGET_LAYOUT.expanded,
 }
 
 /** `s` cut on a character so that it and "…" fit `max` px. */
@@ -249,6 +267,8 @@ function ellipsize(s, max) {
   while (chars.length && textPx(chars.join('').trimEnd() + '…') > max) chars.pop()
   return chars.join('').trimEnd() + '…'
 }
+/** `s` as it is when it fits `max` px, else cut with "…". */
+const fit = (s, max) => (textPx(s) <= max ? s : ellipsize(s, max))
 /** Word-wraps one line to `max` px; a word wider than a line is broken between characters. */
 function wrap(text, max) {
   const lines = []
@@ -270,114 +290,294 @@ function wrap(text, max) {
   if (line) lines.push(line)
   return lines
 }
+/** `s` cut with "…" to fit `max` px, between words when that keeps most of the line. */
+function ellipsizeWords(s, max) {
+  const kept = ellipsize(s, max).slice(0, -1)
+  const space = kept.lastIndexOf(' ')
+  return s[kept.length] === ' ' || space < kept.length * 0.6 ? kept + '…' : kept.slice(0, space).trimEnd() + '…'
+}
 /** At most `n` of the wrapped lines; the last one ends in "…" when text was left out. */
 function clamp(lines, n, max) {
   if (lines.length <= n) return lines
   const out = lines.slice(0, n)
-  if (n) out[n - 1] = ellipsize(`${out[n - 1]} ${lines[n]}`, max)
+  if (n) out[n - 1] = ellipsizeWords(`${out[n - 1]} ${lines[n]}`, max)
   return out
 }
 const block = (text, max, n) => clamp(wrap(text, max), n, max)
 
+// Where a text may end without "…": after a sentence (".", "?", "!", "…", also before a closing quote or
+// bracket), and where a clause ends (",", ";", ":"), which keeps its "…" since the sentence goes on.
+const SENTENCE = /[.?!…]["'”’)\]]*(?= |$)/g
+const CLAUSE = /[,;:](?= )/g
+const ends = (t, re) => [...t.matchAll(re)].map((m) => m.index + m[0].length)
+
 /**
- * The first `most` rows, in their order, as at most `n` lines of `max` px: each shown row has its title
- * line (who) and at least one line of its text (what). Rows that do not fit that way are left out (the
- * head counts them); the lines left over go to the first rows, until their whole text is shown. A row
- * that asks nothing gives way while a question before it would be cut.
+ * At most `n` lines of `text`, `max` px wide. When it does not fit, the cut falls at the end of a
+ * sentence when that keeps at least a third of what fits, else at the end of a clause (with "…") when
+ * that keeps half; only then in the middle of a sentence, with "…".
  */
-function flow(rows, max, n, most) {
-  const all = rows.slice(0, most).map((r) => {
-    const title = norm(`${MARK[r.state]} ${norm(r.title)}${r.pc ? ` · ${norm(r.pc)}` : ''}`)
-    return { asks: r.state === 'answer', title: textPx(title) <= max ? title : ellipsize(title, max), body: wrap(r.line, max) }
-  })
-  const lay = (k) => {
-    const shown = []
-    let used = 0
-    for (const r of all.slice(0, k)) {
-      const need = 1 + Math.min(1, r.body.length)
-      if (used + need > n) break
-      shown.push({ ...r, give: need - 1 })
-      used += need
+function excerpt(text, max, n) {
+  const t = norm(text)
+  const all = wrap(t, max)
+  if (all.length <= n || n < 1) return all.slice(0, n)
+  const plain = clamp(all, n, max)
+  const room = [...plain.join(' ')].length
+  for (const [re, tail, part] of [[SENTENCE, '', 1 / 3], [CLAUSE, '…', 1 / 2]]) {
+    for (const at of ends(t, re).reverse()) {
+      const s = tail ? t.slice(0, at - 1).trimEnd() + tail : t.slice(0, at)
+      if ([...s].length < room * part) break
+      const lines = wrap(s, max)
+      if (lines.length <= n) return lines
     }
-    for (const s of shown) {
-      const more = Math.min(s.body.length - s.give, n - used)
-      s.give += more
-      used += more
-    }
-    return shown
   }
-  let shown = lay(all.length)
-  while (shown.length > 1 && !shown.at(-1).asks && shown.some((s) => s.asks && s.give < s.body.length)) shown = lay(shown.length - 1)
-  return shown.flatMap((s) => [s.title, ...clamp(s.body, s.give, max)])
+  return plain
+}
+
+/**
+ * What a question row shows in `n` lines: all of it when it fits; else its question (up to the last
+ * sentence that asks) with as many of the sentences before it as fit, so the question comes first.
+ */
+const asks = (t) => ends(t, SENTENCE).filter((at) => /\?["'”’)\]]*$/.test(t.slice(0, at)))
+/** The last sentence of `text` that asks (ends in "?"), or "" when none does. */
+function question(text) {
+  const t = norm(text)
+  const last = asks(t).at(-1)
+  return last ? t.slice([0, ...ends(t, SENTENCE)].filter((s) => s < last).at(-1), last).trim() : ''
+}
+function asking(text, max, n) {
+  const t = norm(text)
+  const all = wrap(t, max)
+  if (all.length <= n) return all
+  const last = asks(t).at(-1)
+  if (!last) return excerpt(t, max, n)
+  const starts = [0, ...ends(t, SENTENCE)].filter((s) => s < last)
+  for (const from of starts) {
+    const lines = wrap(t.slice(from, last), max)
+    if (lines.length <= n) return lines
+  }
+  return excerpt(t.slice(starts.at(-1), last), max, n)
 }
 
 /** Under the Widget's 512 bytes per refreshed container, cut on a character. */
+const enc = new TextEncoder()
+const byteLength = (s) => enc.encode(s).length
 function bytes(s, max = 512) {
-  const enc = new TextEncoder()
-  if (enc.encode(s).length <= max) return s
+  if (byteLength(s) <= max) return s
   const chars = [...s]
-  while (chars.length && enc.encode(chars.join('') + '…').length > max) chars.pop()
+  while (chars.length && byteLength(chars.join('') + '…') > max) chars.pop()
   return chars.join('').trimEnd() + '…'
 }
 
-/** Apps after 1.0.1 have the layout of WIDGET_LAYOUT; the Even app names the version in a header. */
-export function measuredLayout(version) {
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version ?? '').trim())
-  return !!m && Number(m[1]) * 1e6 + Number(m[2]) * 1e3 + Number(m[3]) > 1_000_001
+/** "12분", "3분 전", "now": how long a row has been in its state. Empty when it is not known. */
+function age(ms, t, ago) {
+  // A PC clock a little ahead of the relay's (a bridge before `now`) reads as "just now".
+  if (!Number.isFinite(ms) || ms < -5 * 60_000) return ''
+  const m = Math.floor(Math.max(0, ms) / 60_000)
+  if (m < 1) return t.now
+  const [n, u] = m < 60 ? [m, 'm'] : m < 1440 ? [Math.floor(m / 60), 'h'] : [Math.min(99, Math.floor(m / 1440)), 'd']
+  return `${n}${t.unit[u]}${ago ? t.ago : ''}`
 }
 
-/** Head and rows as the measured layout's fields: the card's `top`, the expanded view's `item1..3` in one flow. */
-function measured({ head, rows, text }) {
-  const { card, expanded } = WIDGET_LAYOUT
-  const cw = card.width - FREE_PX
-  const ew = expanded.width - FREE_PX
-  const { item1, item2, item3 } = expanded.lines
-  const ex = rows ? flow(rows, ew, item1 + item2 + item3, expanded.rows) : block(text, ew, item1 + item2 + item3)
-  const fields = {
-    // One line for the expanded view; the card's two lines hold it wrapped (the counts are short).
-    head: block(head, ew, expanded.lines.head).join(''),
-    top: (rows ? flow(rows, cw, card.lines.top, card.rows) : block(text, cw, card.lines.top)).join('\n'),
+// ── The board (apps after 1.0.1) ──────────────────────────────────────────────────────────────
+// One line per work: its mark, its name (cut with "…" only when the name itself is too long) and, at
+// the right edge, how long it has been at it (working: since it started, when the PC knows; asking and
+// finished: since then). Questions first, then working, then finished. When more works exist than lines,
+// the last line says how many and of which kind. The expanded view has the same board with the works'
+// latest words under the first of them, indented under the name.
+const GAP_PX = 12 // at least this much between a name and its time
+const INDENT = '     ' // 25 px: the mark and its space, so a row's words start under its name
+
+/** `left` and `right` on one line of `max` px, `right` at its right edge (padded with spaces, 5 px each). */
+function spread(left, right, max) {
+  if (!right) return fit(left, max)
+  const l = fit(left, max - textPx(right) - GAP_PX)
+  return l + ' '.repeat(Math.max(2, Math.floor((max - textPx(l) - textPx(right)) / 5))) + right
+}
+/** The same on fewer bytes: " · " between them. */
+const close = (left, right, max) => (right ? `${fit(left, max - textPx(right) - 15)} · ${right}` : fit(left, max))
+
+/** Rows that are not shown, as one line: how many, and of which kind. */
+function moreLine(left, t, max) {
+  const n = left.answer + left.working + left.done
+  const parts = ['answer', 'working', 'done'].filter((s) => left[s]).map((s) => t.part(t.state[s], left[s]))
+  return fit(t.more(n, parts), max)
+}
+
+/** What is left over when `shown` rows are on the board and `counts` were counted. */
+function leftOver(rows, shown, counts) {
+  const left = { answer: 0, working: 0, done: 0 }
+  for (const s of Object.keys(left)) {
+    const all = Math.max(counts[s], rows.filter((r) => r.state === s).length)
+    left[s] = all - shown.filter((r) => r.state === s).length
+  }
+  return left
+}
+const anyLeft = (left) => left.answer + left.working + left.done > 0
+
+/** The card: one line per work, as many as `n` lines and 512 bytes hold. */
+function cardBoard(rows, counts, n, max, t) {
+  for (let k = Math.min(rows.length, n); k >= 0; k--) {
+    const shown = rows.slice(0, k)
+    const left = leftOver(rows, shown, counts)
+    if (anyLeft(left) && k + 1 > n) continue
+    const tail = anyLeft(left) ? [moreLine(left, t, max)] : []
+    for (const line of [spread, close]) {
+      const lines = [...shown.map((r) => line(`${MARK[r.state]} ${r.title}`, r.when, max)), ...tail]
+      if (byteLength(lines.join('\n')) <= 512) return lines
+    }
+  }
+  return []
+}
+
+/** The title line of a row in the expanded view: name, then where (PC, bot) and when at the right. */
+function titleLine(r, max) {
+  const name = `${MARK[r.state]} ${r.title}`
+  const min = Math.min(textPx(name), 200)
+  for (const right of [[r.pc, r.bot, r.when], [r.pc, r.when], [r.when]].map((p) => p.filter(Boolean).join(' · '))) {
+    if (max - textPx(right) - GAP_PX >= min || !right.includes(' · ')) return spread(name, right, max)
+  }
+}
+
+/**
+ * The expanded view: `n` lines. Every plan from "all rows, one line each" down to "the first row only"
+ * is laid out, and the best one taken: the most questions shown whole (their question sentence, at
+ * least), then every work on the board when they all fit, else words under the first two works; then the
+ * most works, then the most of the questions' words, then the most words.
+ */
+function expandedBoard(rows, counts, n, max, t) {
+  const wide = max - textPx(INDENT)
+  const cache = new Map()
+  const words = (r, i, k) => {
+    const key = `${i}:${k}`
+    if (!cache.has(key)) cache.set(key, r.state === 'answer' ? asking(r.line, wide, k) : excerpt(r.line, wide, k))
+    return cache.get(key)
+  }
+  const whole = (r, i) => words(r, i, 99).length
+  // A question counts as shown when all of its text is, or at least its last question sentence.
+  const told = (r, i, k) => {
+    const q = question(r.line)
+    const got = words(r, i, k)
+    return got.length === whole(r, i) || (!!q && got.join(' ').includes(q))
+  }
+  const firstTwo = rows.map((r, i) => i).filter((i) => rows[i].state !== 'answer').slice(0, 2)
+  let best
+  for (let k = Math.min(rows.length, n); k >= 1; k--) {
+    const shown = rows.slice(0, k)
+    const left = leftOver(rows, shown, counts)
+    let free = n - k - (anyLeft(left) ? 1 : 0)
+    if (free < 0) continue
+    const give = shown.map(() => 0)
+    const more = (i, upTo) => {
+      const want = Math.min(upTo, give[i] + free)
+      const got = words(shown[i], i, want).length
+      if (got > give[i]) (free -= got - give[i]), (give[i] = got)
+    }
+    shown.forEach((r, i) => r.state === 'answer' && more(i, whole(r, i)))
+    for (const i of firstTwo) if (i < k) more(i, 1)
+    shown.forEach((r, i) => more(i, 1))
+    shown.forEach((r, i) => r.state !== 'answer' && more(i, 2))
+    shown.forEach((r, i) => more(i, whole(r, i))) // room to spare: the whole text, first rows first
+    const asking = shown.map((r, i) => i).filter((i) => shown[i].state === 'answer')
+    const score = [
+      asking.filter((i) => give[i] && told(shown[i], i, give[i])).length, anyLeft(left) ? 0 : 1, firstTwo.filter((i) => give[i]).length, k,
+      asking.reduce((s, i) => s + give[i], 0), give.reduce((a, b) => a + b, 0),
+    ]
+    const j = best ? score.findIndex((x, i) => x !== best.score[i]) : -1
+    if (!best || (j >= 0 && score[j] > best.score[j])) best = { score, shown, give, left }
+  }
+  if (!best) return [moreLine(leftOver(rows, [], counts), t, max)]
+  const lines = best.shown.flatMap((r, i) => [titleLine(r, max), ...words(r, i, best.give[i]).map((l) => INDENT + l)])
+  return anyLeft(best.left) ? [...lines, moreLine(best.left, t, max)] : lines
+}
+
+/** Apps after 1.0.1 have a measured layout; the Even app names the version in a header. */
+const versionOf = (version) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version ?? '').trim())
+  return m ? Number(m[1]) * 1e6 + Number(m[2]) * 1e3 + Number(m[3]) : 0
+}
+export const measuredLayout = (version) => versionOf(version) > 1_000_001
+/** The layout of the app that asks: up to 1.0.1 none (columns), 1.0.2 LAYOUT_102, later WIDGET_LAYOUT. */
+export const layoutFor = (version) => (!measuredLayout(version) ? null : versionOf(version) > 1_000_002 ? WIDGET_LAYOUT : LAYOUT_102)
+
+/** The head on one line of the card when it fits; else the counts alone, and the rest on a line of the board. */
+function headAnd(counts, off, t, max) {
+  const head = t.count(counts)
+  const full = head + (off ? t.some(off) : '')
+  return textPx(full) <= max ? { head: full, foot: [] } : { head: fit(head, max), foot: off ? [fit(t.offLine(off), max)] : [] }
+}
+
+/** Splits the expanded view's lines over item1..3 (one flow) and keeps every field under 512 bytes. */
+function fields(layout, head, top, ex) {
+  const { item1, item2 } = layout.expanded.lines
+  const f = {
+    head, top: top.join('\n'),
     item1: ex.slice(0, item1).join('\n'),
     item2: ex.slice(item1, item1 + item2).join('\n'),
     item3: ex.slice(item1 + item2).join('\n'),
   }
-  for (const k of Object.keys(fields)) fields[k] = bytes(fields[k])
-  return fields
+  for (const k of Object.keys(f)) f[k] = bytes(f[k])
+  return f
+}
+
+/** A head and a text (no rows: not linked, PC off, all quiet) in the measured layout. */
+function measuredText(layout, head, text) {
+  const { card, expanded } = layout
+  const cw = card.width - FREE_PX
+  const ew = expanded.width - FREE_PX
+  const { item1, item2, item3 } = expanded.lines
+  return fields(layout, fit(head, cw), block(text, cw, card.lines.top), block(text, ew, item1 + item2 + item3))
 }
 
 /**
  * The Widget's fields (plugin/public/widget/manifest.json): always every field, "" when empty.
  * `version` is the app's (X-EvenHub-Plugin-Version): up to 1.0.1 the fields keep the old cut in
- * columns, one row per expanded item; after it, measured lines (WIDGET_LAYOUT).
+ * columns, one row per expanded item; after it, the board in measured lines (layoutFor).
+ * A view may carry `now` (the PC's clock, for the times) and per row `since` (when a work started),
+ * `bot` and `pc` (another PC's row); a bridge from before the board sends none of them and at most 4
+ * rows: its working rows show no time, and the counts still name every work (the "more" line).
  */
 export function widgetFields(views, off, lang, version) {
   const t = TEXT[lang === 'ko' ? 'ko' : 'en']
-  const fit = measuredLayout(version)
+  const layout = layoutFor(version)
   if (!views.length) {
     const [head, top] = off ? [t.off, t.offMore] : [t.link, t.linkMore]
-    if (fit) return measured({ head, text: top })
+    if (layout) return measuredText(layout, head, top)
     return { head, top, item1: top, item2: '', item3: '' }
   }
   const counts = { answer: 0, working: 0, done: 0 }
   const rank = { answer: 0, working: 1, done: 2 }
   const rows = []
   for (const v of views) {
-    for (const k of Object.keys(counts)) counts[k] += Number(v.counts?.[k]) || 0
-    for (const r of Array.isArray(v.rows) ? v.rows : []) if (r && r.state in rank) rows.push({ ...r, pc: views.length > 1 ? v.pc : '' })
+    for (const k of Object.keys(counts)) counts[k] += Math.max(0, Number(v.counts?.[k]) || 0)
+    const now = Number(v.now) || Date.now()
+    for (const r of Array.isArray(v.rows) ? v.rows : []) {
+      if (!r || !(r.state in rank)) continue
+      const from = r.state === 'working' ? Number(r.since) : Number(r.at)
+      rows.push({ ...r, pc: norm(r.pc) || (views.length > 1 ? norm(v.pc) : ''), title: norm(r.title), bot: norm(r.bot) === norm(r.title) ? '' : norm(r.bot), line: r.line, sort: Number(r.at) || 0, ago: from > 0 ? now - from : NaN })
+    }
   }
-  rows.sort((a, b) => rank[a.state] - rank[b.state] || (b.at || 0) - (a.at || 0))
-  if (fit) {
-    const head = t.count(counts) + (off ? t.some(off) : '')
-    return rows.length ? measured({ head, rows }) : measured({ head, text: t.idle })
+  rows.sort((a, b) => rank[a.state] - rank[b.state] || b.sort - a.sort)
+  if (!layout) {
+    const row = (r, title, line) => (r ? `${MARK[r.state]} ${cut(r.title + (r.pc ? ` · ${r.pc}` : ''), title)}\n${cut(r.line, line)}` : '')
+    return {
+      head: t.count(counts) + (off ? t.some(off) : ''),
+      top: rows.length ? row(rows[0], 28, 96) : t.idle,
+      item1: rows.length ? row(rows[0], 46, 46) : t.idle,
+      item2: row(rows[1], 46, 46),
+      item3: row(rows[2], 46, 46),
+    }
   }
-  const row = (r, title, line) => (r ? `${MARK[r.state]} ${cut(r.title + (r.pc ? ` · ${r.pc}` : ''), title)}\n${cut(r.line, line)}` : '')
-  return {
-    head: t.count(counts) + (off ? t.some(off) : ''),
-    top: rows.length ? row(rows[0], 28, 96) : t.idle,
-    item1: rows.length ? row(rows[0], 46, 46) : t.idle,
-    item2: row(rows[1], 46, 46),
-    item3: row(rows[2], 46, 46),
-  }
+  const cw = layout.card.width - FREE_PX
+  const ew = layout.expanded.width - FREE_PX
+  const { head, foot } = headAnd(counts, off, t, cw)
+  if (!rows.length) return measuredText(layout, head, [...foot, t.idle].join(' · '))
+  // Only one bot: its name on every row says nothing.
+  if (new Set(rows.map((r) => r.bot || r.title)).size < 2) for (const r of rows) r.bot = ''
+  for (const r of rows) r.when = age(r.ago, t, r.state !== 'working')
+  const { item1, item2, item3 } = layout.expanded.lines
+  const top = [...cardBoard(rows, counts, layout.card.lines.top - foot.length, cw, t), ...foot]
+  const ex = [...expandedBoard(rows, counts, item1 + item2 + item3 - foot.length, ew, t), ...foot]
+  return fields(layout, head, top, ex)
 }
 
 async function evenWidget(request, env, url, ip) {

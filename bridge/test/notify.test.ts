@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Notifier, OFFERS, TTL, WIDGET_LINE, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
+import { Notifier, OFFERS, TTL, WIDGET_LINE, WIDGET_ROWS, cleanLine, type NotifySource, type TurnNews } from '../src/notify.ts'
 import { TurnManager } from '../src/turns.ts'
 import type { Adapter, Emit, SessionInfo } from '../src/types.ts'
 
@@ -302,6 +302,45 @@ test('widget: a row keeps up to WIDGET_LINE characters of its text, for the rela
   assert.equal(view.rows[1].line, '짧은 줄')
 })
 
+test('widget: the board gets up to WIDGET_ROWS rows, the PC clock, whose they are, and since when they work (when known)', async () => {
+  const w = world()
+  w.rows = [w.row('a', 'working'), w.row('c', 'done')]
+  const code = await w.phone('d_1', 'r1')
+  // A minute later: b is new, c works again. The look before was a minute ago, so both started about now.
+  w.now += MIN
+  const started = w.now
+  w.rows = [w.row('a', 'working'), w.row('b', 'working'), w.row('c', 'working')]
+  w.far = [w.row('f', 'done')]
+  let view = (await w.n.widget(code, 'r1'))!
+  assert.equal(view.now, w.now)
+  const by = (id: string) => view.rows.find((r) => r.title === `Task ${id}`)!
+  assert.equal(by('a').since, undefined, 'already working at the first look: its start is not known')
+  assert.equal(by('b').since, started)
+  assert.equal(by('c').since, started)
+  assert.equal(by('b').bot, 'Scinco')
+  assert.equal(by('f').pc, 'Laptop')
+  assert.equal(by('f').bot, undefined, "another PC's own list: no bot name")
+  // The start stays while it works, and goes when it is done.
+  w.now += 10 * MIN
+  w.rows = [w.row('a', 'working'), w.row('b', 'working'), w.row('c', 'done')]
+  view = (await w.n.widget(code, 'r1'))!
+  assert.equal(by('b').since, started)
+  assert.equal(by('c').since, undefined)
+  // After a long time without a look, a work that is new to the bridge may have started long ago.
+  w.now += 60 * MIN
+  w.rows = [...w.rows, w.row('d', 'working')]
+  view = (await w.n.widget(code, 'r1'))!
+  assert.equal(by('d').since, undefined)
+  // Many works: the first WIDGET_ROWS rows, questions first; the counts have them all.
+  w.now += MIN
+  w.rows = Array.from({ length: WIDGET_ROWS + 3 }, (_, i) => w.row(`m${i}`, i === 7 ? 'answer' : 'working', 'x', { updatedAt: w.now - i * 1000 }))
+  w.far = []
+  view = (await w.n.widget(code, 'r1'))!
+  assert.equal(view.rows.length, WIDGET_ROWS)
+  assert.equal(view.rows[0].title, 'Task m7')
+  assert.deepEqual(view.counts, { answer: 1, working: WIDGET_ROWS + 2, done: 0 })
+})
+
 test('cleanLine: one plain line without markdown or secrets', () => {
   assert.equal(cleanLine('# Result\n\n- **Fixed** the `login` bug, see [the PR](https://x.test/1)\n- tests pass'), 'Result Fixed the login bug, see the PR tests pass')
   assert.equal(cleanLine('Look:\n```sh\nrm -rf /\n```\ndone'), 'Look: done')
@@ -325,8 +364,13 @@ test('TurnManager.news: question, answer, stop, failure, report', async () => {
     start: (_i, _t, e) => (emit = e, { finished: new Promise<void>((r) => (finish = r)) }),
   }
   const m = new TurnManager({ adapter, allowlist: [], botName: 'B' })
+  const before = Date.now()
   m.startTurn('go')
   assert.deepEqual(m.news(), [])
+  // The bot's own row on the Widget's board: working since its turn started.
+  const main = m.mainSession()
+  assert.equal(main.state, 'working')
+  assert.ok(main.since! >= before && main.since! <= Date.now())
   emit({ type: 'approval_request', id: 'a1', summary: 'Run it?', choices: ['once', 'deny'], command: 'git push' })
   assert.deepEqual(m.news().map((n) => [n.key, n.kind, n.command]), [['q:a1', 'answer', 'git push']])
   await m.approve('a1', 'once')
