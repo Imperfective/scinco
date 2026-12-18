@@ -4,6 +4,7 @@
 // Privacy: the audio stays in this WebView. Of a recording only its MFCC frames are kept (wake.ts). The microphone is
 // on only while a take is heard, or while the app waits for the phrase (`tick`); every way out of either turns it off.
 
+import { t as tr } from './i18n.ts'
 import { WakeDetector, recordOnce, train, type WakeModel } from './wake.ts'
 
 /** Recordings needed (and kept: the newest ones). */
@@ -35,6 +36,24 @@ export interface WakeHost {
   /** The phrase was heard. */
   wake(): void
   changed(): void
+}
+
+/** The wake word can start voice input: switched on, and its three recordings exist. */
+export function wakeActive(v: WakeView | undefined): boolean {
+  return !!v && v.on && v.takes >= TAKES
+}
+
+/** Under the switch: on or off, how many of the three recordings exist, and what is next when some are missing. */
+export function wakeState(on: boolean, takes: number): string {
+  if (takes >= TAKES) return on ? tr('켜짐 · 목소리 {0}/3 등록됨', takes) : tr('꺼짐 · 목소리 {0}/3 등록됨', takes)
+  return on ? tr('켜짐 · 목소리 {0}/3 · 녹음을 마치면 들어요', takes) : tr('꺼짐 · 목소리 {0}/3 · 켜면 남은 녹음부터 해요', takes)
+}
+
+/** The phone's microphone button: grey while the wake word is off, accent while the voice input it started listens. */
+export type MicState = 'off' | 'ready' | 'listening'
+export function micState(v: WakeView, listening: boolean): MicState {
+  if (!wakeActive(v)) return 'off'
+  return listening ? 'listening' : 'ready'
 }
 
 export interface WakeTiming { ready: number; listen: number; got: number }
@@ -134,9 +153,24 @@ export class WakeControl {
     await this.save()
   }
 
+  /** The phrase could be heard now: on, recorded, no recording running, the app in front and idle. */
+  private could(hidden = false): boolean {
+    return this.enabled && !!this.detector && !this.rec && !hidden && !this.gone && this.host.idle()
+  }
+
+  /**
+   * The phone's microphone button: what hearing the phrase does (`host.wake`), whenever the phrase could be heard now.
+   * When it could not (off, a recording, a voice input already open, not connected), nothing happens, as with the phrase.
+   */
+  tap(): boolean {
+    if (!this.could()) return false
+    this.host.wake()
+    return true
+  }
+
   /** Once a second: the microphone follows whether the app may listen for the phrase. */
   async tick(hidden = false): Promise<void> {
-    const want = this.enabled && !!this.detector && !this.rec && !hidden && !this.gone && this.host.idle()
+    const want = this.could(hidden)
     if (want && !this.listening) {
       this.listening = true
       const on = await this.host.microphone(true).catch(() => false)

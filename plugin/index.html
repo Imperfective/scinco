@@ -5,9 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
     <title>Orca Glass</title>
+    <script>
+      // The saved theme before the first paint (theme.ts does the same later, also from the Even app's storage).
+      // The key is the edition's (vite.config.ts fills it in).
+      (function () {
+        var c = ''
+        try { c = localStorage.getItem('__THEME_KEY__') || '' } catch (e) {}
+        if (c !== 'light' && c !== 'dark') c = 'system'
+        var dark = c === 'dark' || (c === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        var t = dark ? 'dark' : 'light'
+        document.documentElement.setAttribute('data-theme', t)
+        document.documentElement.setAttribute('data-theme-choice', c)
+        var m = document.querySelector('meta[name="color-scheme"]')
+        if (m) m.setAttribute('content', t)
+      })()
+    </script>
     <style>
       /*
-       * A messenger page: flat white (dark on a dark phone), near-black text, one deep teal, hairline dividers and bold
+       * A messenger page: flat white (black on a dark phone or with the 검정 theme), near-black text, one deep teal, hairline dividers and bold
        * names. Every message is a row on the left: a round avatar, the sender's name and time, then the text. Buttons are
        * badges (a soft teal tint with a bold teal label); the one main action of a place is solid teal.
        * Pretendard (SIL OFL 1.1, public/fonts/Pretendard-LICENSE.txt) ships with the app: no font is fetched from the web.
@@ -27,7 +42,10 @@
         /* One deep teal: solid for the main action, a pale tint with a bold teal label for every other button */
         --accent: #0b4f5a; --accent-hover: #0a4750; --accent-press: #083c44; --accent-ink: #ffffff; --accent-text: #0b4f5a; --link: #0e6f7c;
         --tint: #e4eef0; --tint-hover: #d8e7ea; --tint-on: #c9dee2;
+        /* The label of a soft badge that is selected (the mode in use), and the 작업 중 tag: the teal of the other badges here */
+        --sel-text: #0b4f5a; --work-tint: #e4eef0;
         --send-off: #e4e9ed; --send-off-ink: #6c7782;
+        --switch-off: #cdd2d7; --knob: #ffffff;
         /* The info pages' band */
         --band: #0b4f5a; --band-ink: #ffffff; --band-btn: #ffffff33; --band-btn-on: #ffffff4d; --band-top: #d5d9dc;
         --warn: #b26b00; --warn-text: #865000; --warn-tint: #fdf1d8; --warn-tint-on: #f9e2b1; --warn-line: #efd296;
@@ -40,23 +58,30 @@
         --ease-out: cubic-bezier(.1, .9, .2, 1); --ease: cubic-bezier(.33, 0, .67, 1);
         --col: 760px;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          color-scheme: dark;
-          --base: #111315; --raised: #1b1e21; --fill: #1f2327; --fill-2: #2a2f34; --line: #25292d; --line-strong: #363c42;
-          --press: #ffffff0f; --hover: #ffffff08;
-          --text: #eef0f2; --soft: #b7bec6; --faint: #959da6;
-          --accent: #146b77; --accent-hover: #187885; --accent-press: #115c66; --accent-ink: #ffffff; --accent-text: #8fd8e0; --link: #7fd0d9;
-          --tint: #1a3238; --tint-hover: #1f3b42; --tint-on: #26464e;
-          --send-off: #23282d; --send-off-ink: #7c868f;
-          --band: #0f4049; --band-ink: #ffffff; --band-top: #000000;
-          --warn: #e0a53a; --warn-text: #f2c66d; --warn-tint: #3a2e15; --warn-tint-on: #4a3a19; --warn-line: #5c4a20;
-          --bad: #ff8a80; --danger-text: #ff9e96; --danger-tint: #3b1f1f; --danger-tint-hover: #4a2727;
-          --code-bg: #16191c; --code-head: #1f2327; --code-ink: #e8eaed; --inline: #262b30;
-          --me-av: #2a2f34; --me-av-ink: #b7bec6;
-          --smoke: #00000099;
-          --sh-float: 0 2px 10px #00000080, 0 0 0 1px #ffffff14; --sh-sheet: 0 -2px 20px #00000066;
-        }
+      /*
+       * The dark theme is black: a black page, sheets and menus a step lighter, grey fills a step above them. It is in use
+       * when <html data-theme="dark">: the 테마 setting is 검정, or 기본 on a dark phone (theme.ts and the script above).
+       * Quiet graphite: soft badges, chips and secondary buttons are dark grey with near-white labels; teal (a calmer one) is
+       * only what is selected, the main action, a switch that is on, and links. Amber and red are muted to sit on black.
+       */
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --base: #000000; --raised: #141618; --fill: #1a1c1f; --fill-2: #26292d; --line: #222427; --line-strong: #34373b;
+        --press: #ffffff14; --hover: #ffffff0a;
+        --text: #eef0f2; --soft: #b7bec6; --faint: #959da6;
+        --accent: #33686f; --accent-hover: #3a6e75; --accent-press: #2c6067; --accent-ink: #ffffff; --accent-text: #e3e6e9; --link: #8ccad1;
+        --tint: #1f2226; --tint-hover: #272a2e; --tint-on: #2f3337;
+        --sel-text: #8ccad1; --work-tint: #17272a;
+        --send-off: #1c1f22; --send-off-ink: #7c868f;
+        --switch-off: #3d4146; --knob: #ffffff;
+        --band: #1a1d20; --band-ink: #ffffff; --band-top: #000000;
+        --warn: #d2a24e; --warn-text: #e6c88c; --warn-tint: #262119; --warn-tint-on: #312a1f; --warn-line: #3f3626;
+        --bad: #f08c84; --danger-text: #efa59e; --danger-tint: #2a1c1c; --danger-tint-hover: #352323;
+        --code-bg: #0c0d0e; --code-head: #1a1c1f; --code-ink: #e8eaed; --inline: #1f2225;
+        --me-av: #26292d; --me-av-ink: #b7bec6;
+        --smoke: #000000a6;
+        /* No shadow shows on black: a faint light edge marks what floats. */
+        --sh-float: 0 2px 10px #000000, 0 0 0 1px #ffffff1f; --sh-sheet: 0 0 0 1px #ffffff14, 0 -2px 20px #00000080;
       }
 
       * { box-sizing: border-box; }
@@ -164,7 +189,7 @@
       .nnote { color: var(--soft); }
       .ntag { flex: none; display: grid; place-items: center; width: 26px; height: 22px; font-size: 11px; line-height: 1; border-radius: 6px; background: var(--fill-2); color: var(--soft); }
       .ntag.answer { background: var(--warn-tint); color: var(--warn-text); }
-      .ntag.working { background: var(--tint); color: var(--accent-text); }
+      .ntag.working { background: var(--work-tint); color: var(--sel-text); }
       .ntag.answer { color: var(--warn); }
       .nfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 12px 8px; border-top: 1px solid var(--line); }
       .nfoot small { font-size: 12.5px; }
@@ -308,10 +333,23 @@
       #box:focus-within { box-shadow: inset 0 0 0 1.5px var(--line-strong); }
       #prompt { flex: 1; min-width: 0; resize: none; min-height: 48px; max-height: 160px; height: 48px; border: 0; background: none; padding: 12px 0; line-height: 1.5; border-radius: 0; box-shadow: none; }
       #prompt:focus { box-shadow: none; background: none; }
+      /*
+       * 헤이 신코 without saying it (public edition): a line microphone at the right end of the box, bottom-aligned as the
+       * box grows. Grey and disabled while the wake word is off; teal with a soft tint while the voice input it started listens.
+       */
+      #mic { flex: none; align-self: flex-end; width: 44px; height: 44px; min-height: 44px; margin: 2px -10px 2px 4px; padding: 0; border-radius: 22px;
+        display: grid; place-items: center; background: none; color: var(--soft); }
+      #mic svg { width: 22px; height: 22px; stroke-width: 1.9; }
+      #mic:active { background-color: var(--press); }
+      @media (hover: hover) { #mic:hover { background-color: var(--hover); } }
+      #mic:disabled { opacity: .5; color: var(--faint); background: none; }
+      #mic[aria-pressed='true'] { color: var(--accent-ink); background-color: var(--accent); box-shadow: inset 0 0 0 4px var(--fill); }
+      #mic[aria-pressed='true']:active { background-color: var(--accent-press); }
+      @media (hover: hover) { #mic[aria-pressed='true']:hover { background-color: var(--accent-hover); } }
       #crow { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-height: 46px; }
       #modes { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; }
       #modes button { min-height: 44px; border: solid transparent; border-width: 6px 0; padding: 4px 10px; font-size: 13.5px; line-height: 1.4; background-color: transparent; color: var(--soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-      #modes button.on { background-color: var(--tint); color: var(--accent-text); font-weight: 700; }
+      #modes button.on { background-color: var(--tint); color: var(--sel-text); font-weight: 700; }
       #modes button:active { background-color: var(--press); }
       #modes button.on:active { background-color: var(--tint-on); }
       @media (hover: hover) { #modes button:hover { background-color: var(--hover); } #modes button.on:hover { background-color: var(--tint-hover); } }
@@ -423,7 +461,22 @@
       #newbot > label:first-child, #addpc > label:first-child { margin-top: 0; color: var(--text); font-size: 16px; font-weight: 700; }
       #newbot textarea { margin: 8px 0; }
       #newbot button { width: 100%; }
-      .check { display: flex; gap: 14px; align-items: center; color: var(--text); font-size: 15.5px; min-height: 48px; margin: 0; }
+      /*
+       * On/off settings are switches: the words on the left, a pill on the right (teal with the knob right when on, light
+       * grey with the knob left when off). The whole row is the label, so all of it toggles; 48px tall.
+       */
+      .switchrow { display: flex; gap: 16px; align-items: center; justify-content: space-between; color: var(--text); font-size: 15.5px; line-height: 1.45; min-height: 48px; margin: 0; padding: 4px 0; cursor: pointer; }
+      .switchrow > span { flex: 1; min-width: 0; }
+      input.switch { -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 16px; cursor: pointer;
+        background: radial-gradient(circle closest-side, var(--knob) 92%, transparent 100%) no-repeat 3px 50% / 26px 26px, var(--switch-off);
+        box-shadow: none; transition: background-position 150ms var(--ease), background-color 150ms var(--ease); }
+      input.switch:checked { background-color: var(--accent); background-position: 23px 50%; }
+      input.switch:disabled { opacity: .45; cursor: default; }
+      .switchrow:has(input.switch:disabled) { cursor: default; color: var(--soft); }
+      input.switch:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+      @media (prefers-reduced-motion: reduce) { input.switch { transition: none; } }
+      .state { margin: 0 0 2px; color: var(--soft); font-size: 14px; }
+      .state:empty { display: none; }
       section.box > small, section.box details { display: block; margin-top: 8px; }
       summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--text); font-weight: 600; }
       section.box ol { padding-left: 20px; color: var(--soft); font-size: 14px; }
@@ -558,6 +611,7 @@
           <div id="blocked" hidden></div>
           <div id="box">
             <textarea id="prompt" rows="1" enterkeyhint="enter"></textarea>
+            <button id="mic" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg></button>
           </div>
           <div id="crow">
             <div id="modes" hidden></div>
@@ -582,9 +636,11 @@
       <section id="settings" class="page" hidden>
         <div id="setinfo" class="infotop"></div>
         <section id="chatset" class="rows" hidden></section>
+        <section id="themebox" class="rows"></section>
         <section id="wakebox" class="box" hidden>
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg>헤이 신코</h2>
-          <label class="check"><input type="checkbox" id="wake-on" /> <span id="wake-desc"></span></label>
+          <label class="switchrow"><span id="wake-desc"></span><input type="checkbox" role="switch" class="switch" id="wake-on" aria-describedby="wake-state" /></label>
+          <p id="wake-state" class="state"></p>
           <div id="wake-msg" class="msg" role="status"></div>
           <div class="acts"><button id="wake-rec" class="alt"></button><button id="wake-stop" class="alt" hidden>그만하기</button><button id="wake-clear" class="kill" hidden></button></div>
           <small>안경의 설정 → 헤이 신코에서도 똑같이 할 수 있어요.</small>
@@ -592,10 +648,10 @@
         </section>
         <section id="notifybox" class="box" hidden>
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0" /></svg>안경 알림</h2>
-          <label class="check"><input type="checkbox" id="notify-answer" /> <span>확인이 필요할 때</span></label>
-          <label class="check"><input type="checkbox" id="notify-failed" /> <span>작업이 실패했을 때</span></label>
-          <label class="check"><input type="checkbox" id="notify-done" /> <span>작업이 끝났을 때</span></label>
-          <label class="check"><input type="checkbox" id="notify-report" /> <span>봇이 먼저 보고할 때</span></label>
+          <label class="switchrow"><span>확인이 필요할 때</span><input type="checkbox" role="switch" class="switch" id="notify-answer" /></label>
+          <label class="switchrow"><span>작업이 실패했을 때</span><input type="checkbox" role="switch" class="switch" id="notify-failed" /></label>
+          <label class="switchrow"><span>작업이 끝났을 때</span><input type="checkbox" role="switch" class="switch" id="notify-done" /></label>
+          <label class="switchrow"><span>봇이 먼저 보고할 때</span><input type="checkbox" role="switch" class="switch" id="notify-report" /></label>
           <div id="notify-msg" class="msg" role="status"></div>
           <details>
             <summary>알림이 안 뜨면</summary>
