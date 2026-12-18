@@ -74,11 +74,12 @@ test('widget files: the declared rules', () => {
     assert.ok(v.textObject.length >= 1 && v.textObject.length <= 8)
     assert.equal(new Set(v.textObject.map((c: any) => c.containerID)).size, v.textObject.length)
     assert.equal(new Set(v.textObject.map((c: any) => c.containerName)).size, v.textObject.length)
-    let y = 0
     for (const c of v.textObject) {
       assert.ok(c.xPosition >= 0 && c.xPosition + c.width <= w && c.yPosition + c.height <= h, c.containerName)
-      assert.ok(c.yPosition >= y, 'no overlap')
-      y = c.yPosition + c.height
+      for (const d of v.textObject) {
+        const apart = c === d || c.xPosition + c.width <= d.xPosition || d.xPosition + d.width <= c.xPosition || c.yPosition + c.height <= d.yPosition || d.yPosition + d.height <= c.yPosition
+        assert.ok(apart, `no overlap: ${c.containerName}, ${d.containerName}`)
+      }
       assert.equal(c.height % 28, 0, 'whole lines')
       // Every container has a binding that resolves from the sample data, within the first-paint budget.
       const path = m.data.responseMap[m.bindings[c.containerName].from.replace('data.', '')]
@@ -93,19 +94,33 @@ test('widget text: the layout has the lines the relay fills, and every line fits
   const { getTextWidth } = await import('@evenrealities/pretext')
   const relay: any = await import('../../relay/worker.js')
   const layout = json('../public/widget/layout.json')
+  type Plan = Record<string, { width: number; lines: number }>
   // docs/build/widgets: 28 px per line, at most 8 text containers, inside 352x288 / 576x288.
-  for (const [view, plan] of Object.entries(relay.WIDGET_LAYOUT as Record<string, { width: number; lines: Record<string, number> }>)) {
+  const columns = { card: ['cmark', ['top'], 'ctime'], expanded: ['emark', ['item1', 'item2', 'item3'], 'etime'] } as const
+  for (const view of ['card', 'expanded'] as const) {
+    const plan: Plan = relay.WIDGET_LAYOUT[view]
     const boxes = layout[view].textObject
-    assert.deepEqual(boxes.map((c: any) => c.containerName), Object.keys(plan.lines), view)
+    const at = (name: string) => boxes.find((c: any) => c.containerName === name)
+    assert.deepEqual(boxes.map((c: any) => c.containerName), Object.keys(plan), view)
     for (const c of boxes) {
-      assert.equal(c.width, plan.width, `${view}.${c.containerName}`)
-      assert.equal(c.height, plan.lines[c.containerName] * 28, `${view}.${c.containerName}`)
+      assert.equal(c.width, plan[c.containerName].width, `${view}.${c.containerName}`)
+      assert.equal(c.height, plan[c.containerName].lines * 28, `${view}.${c.containerName}`)
     }
+    // The board: marks, names (one flow over touching containers) and times side by side, from the same y
+    // for the same 8 lines, so line i of each column is the same line on the glasses.
+    const [mark, list, time] = columns[view]
+    const flow = list.map(at)
+    for (let i = 1; i < flow.length; i++) assert.equal(flow[i].yPosition, flow[i - 1].yPosition + flow[i - 1].height)
+    for (const c of flow) assert.equal(c.xPosition, flow[0].xPosition)
+    for (const c of [at(mark), at(time)]) assert.deepEqual([c.yPosition, c.height], [flow[0].yPosition, 8 * 28], c.containerName)
+    assert.equal(flow.reduce((n: number, c: any) => n + c.height / 28, 0), 8)
+    assert.ok(at(mark).xPosition + at(mark).width <= flow[0].xPosition && flow[0].xPosition + flow[0].width <= at(time).xPosition)
+    assert.equal(at('head').yPosition + 28 + 8, flow[0].yPosition)
   }
-  // The expanded view's rows are one flow: item1..3 touch, so their lines are evenly spaced.
-  const ex = layout.expanded.textObject.slice(1)
-  for (let i = 1; i < ex.length; i++) assert.equal(ex[i].yPosition, ex[i - 1].yPosition + ex[i - 1].height)
-  assert.equal(ex.reduce((n: number, c: any) => n + c.height / 28, 0), 8)
+  // The layouts of the apps already out: 1.0.2 (a card head two lines high, 7 under it), 1.0.3 (1 and 8).
+  const old = { head: { width: 528, lines: 1 }, item1: { width: 528, lines: 3 }, item2: { width: 528, lines: 3 }, item3: { width: 528, lines: 2 } }
+  assert.deepEqual(relay.LAYOUT_102, { columns: false, card: { head: { width: 320, lines: 2 }, top: { width: 320, lines: 7 } }, expanded: old })
+  assert.deepEqual(relay.LAYOUT_103, { columns: false, card: { head: { width: 320, lines: 1 }, top: { width: 320, lines: 8 } }, expanded: old })
 
   // Made-up content, Korean and English, short and long: the lines as the firmware font measures them.
   const ko = { pc: '집 PC', counts: { answer: 2, working: 1, done: 1 }, rows: [
@@ -126,21 +141,22 @@ test('widget text: the layout has the lines the relay fills, and every line fits
     state: i < 5 ? 'working' : 'done', title: i % 2 ? `작업 ${i} 정리` : `Job number ${i}`, line: text(40 + rnd(200)), at: now - i * 600_000, since: now - i * 900_000, bot: i % 3 ? 'Tidy bot' : '정리 봇',
   }))] }
   const views = [[ko], [ko, { ...ko, pc: 'Laptop' }], [busy], [busy, { ...ko, pc: 'Laptop' }], [], ...fuzz.map((v) => [v])]
-  // App 1.0.2 has the old card (a head two lines high, 7 lines under it); later apps have layout.json.
-  assert.deepEqual(relay.LAYOUT_102.card, { width: 320, lines: { head: 2, top: 7 } })
-  assert.deepEqual(relay.LAYOUT_102.expanded, relay.WIDGET_LAYOUT.expanded)
-  for (const v of views) for (const lang of ['ko', 'en']) for (const off of [0, 3]) for (const [version, layout] of [['1.0.2', relay.LAYOUT_102], ['1.0.3', relay.WIDGET_LAYOUT]]) {
+  for (const v of views) for (const lang of ['ko', 'en']) for (const off of [0, 3]) for (const [version, layout] of [['1.0.2', relay.LAYOUT_102], ['1.0.3', relay.LAYOUT_103], ['1.0.4', relay.WIDGET_LAYOUT]]) {
     const f = relay.widgetFields(v, off, lang, version)
-    for (const [view, plan] of Object.entries(layout as Record<string, { width: number; lines: Record<string, number> }>)) {
-      for (const [name, n] of Object.entries(plan.lines)) {
+    for (const view of ['card', 'expanded']) {
+      for (const [name, { width, lines: n }] of Object.entries(layout[view] as Plan)) {
         const lines = f[name] ? f[name].split('\n') : []
-        for (const l of lines) assert.ok(getTextWidth(l) <= plan.width - 4, `${version} ${view}.${name}: ${getTextWidth(l)} px: ${l}`)
+        for (const l of lines) {
+          // Every line fits as pretext measures it, and still when the glasses draw each space 3 px wider.
+          const spaces = l.split(' ').length - 1
+          assert.ok(getTextWidth(l) + 3 * spaces <= width - 4, `${version} ${view}.${name}: ${getTextWidth(l)} px, ${spaces} spaces: ${l}`)
+        }
         assert.ok(lines.length <= n, `${version} ${view}.${name}`)
         assert.ok(Buffer.byteLength(f[name]) <= 512)
       }
     }
-    // The head is one line of the card in both layouts: neither view wraps it.
-    assert.ok(getTextWidth(f.head) <= layout.card.width - 4 && !f.head.includes('\n'), f.head)
+    // The head is one line of the card in every layout: neither view wraps it.
+    assert.ok(getTextWidth(f.head) <= layout.card.head.width - 4 && !f.head.includes('\n'), f.head)
   }
 })
 

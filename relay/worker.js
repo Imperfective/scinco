@@ -236,7 +236,9 @@ function cut(text, width) {
 // no glyph there and counts as 10). Everything else counts at least as wide as it is: Hangul 18,
 // other glyphs 20, astral (emoji) 24. Kerning only narrows text, by 1 px at most it widens it; the
 // 16 px kept free on each line cover that (plugin/test checks every line against pretext).
-const ASCII_PX = [5, 4, 6, 15, 13, 14, 16, 4, 7, 7, 8, 10, 5, 10, 5, 8, 12, 8, 12, 12, 13, 12, 12, 13, 12, 12, 4, 5, 10, 10, 10, 12, 17, 14, 12, 12, 12, 11, 11, 12, 12, 6, 9, 12, 10, 16, 12, 12, 12, 12, 12, 12, 12, 12, 14, 16, 14, 14, 13, 7, 8, 7, 10, 9, 10, 12, 11, 11, 11, 11, 10, 11, 11, 4, 7, 10, 4, 16, 11, 11, 11, 11, 8, 11, 8, 12, 12, 16, 12, 12, 10, 9, 4, 9, 16]
+// A space counts as 8 px (pretext: 5): the glasses do not draw spaces as pretext measures them (1.0.3's
+// times, right-aligned with spaces, did not line up), so no line may need them to be narrow.
+const ASCII_PX = [8, 4, 6, 15, 13, 14, 16, 4, 7, 7, 8, 10, 5, 10, 5, 8, 12, 8, 12, 12, 13, 12, 12, 13, 12, 12, 4, 5, 10, 10, 10, 12, 17, 14, 12, 12, 12, 11, 11, 12, 12, 6, 9, 12, 10, 16, 12, 12, 12, 12, 12, 12, 12, 12, 14, 16, 14, 14, 13, 7, 8, 7, 10, 9, 10, 12, 11, 11, 11, 11, 10, 11, 11, 4, 7, 10, 4, 16, 11, 11, 11, 11, 8, 11, 8, 12, 12, 16, 12, 12, 10, 9, 4, 9, 16]
 const SOME_PX = { 0xb7: 5, 0x2026: 10 }
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
 function glyphPx(ch) {
@@ -247,19 +249,28 @@ function glyphPx(ch) {
 }
 export const textPx = (s) => { let w = 0; for (const ch of s) w += glyphPx(ch); return w }
 const FREE_PX = 16
+const box = (width, lines) => ({ width, lines })
 /**
- * Lines and widths of the containers (28 px per line). WIDGET_LAYOUT is plugin/public/widget/layout.json
- * (apps after 1.0.2): the card's counts on one line, 8 lines of the board under them. LAYOUT_102 is the
- * layout of app 1.0.2: the card's head is two lines high and its board has 7.
+ * The containers the relay fills, per app version (28 px per line). WIDGET_LAYOUT is
+ * plugin/public/widget/layout.json (apps after 1.0.3): the board in three columns, each its own
+ * container: the marks, the names (and in the expanded view the latest words under them), the times.
+ * A container's text starts at its left edge, so every name and every time starts at the same x
+ * whatever width the glasses give a space or a glyph. LAYOUT_103 and LAYOUT_102 are the layouts of
+ * apps 1.0.3 and 1.0.2: the board in one container, the time after the name (" · 12분").
  */
+const EXPANDED_103 = { head: box(528, 1), item1: box(528, 3), item2: box(528, 3), item3: box(528, 2) }
+export const LAYOUT_102 = { columns: false, card: { head: box(320, 2), top: box(320, 7) }, expanded: EXPANDED_103 }
+export const LAYOUT_103 = { columns: false, card: { head: box(320, 1), top: box(320, 8) }, expanded: EXPANDED_103 }
 export const WIDGET_LAYOUT = {
-  card: { width: 320, lines: { head: 1, top: 8 } },
-  expanded: { width: 528, lines: { head: 1, item1: 3, item2: 3, item3: 2 } },
+  columns: true,
+  card: { head: box(320, 1), cmark: box(28, 8), top: box(190, 8), ctime: box(100, 8) },
+  expanded: { head: box(528, 1), emark: box(28, 8), item1: box(398, 3), item2: box(398, 3), item3: box(398, 2), etime: box(100, 8) },
 }
-export const LAYOUT_102 = {
-  card: { width: 320, lines: { head: 2, top: 7 } },
-  expanded: WIDGET_LAYOUT.expanded,
-}
+/** A mark column holds one glyph per line (20 px): nothing to wrap, 8 px to spare. */
+export const MARK_PX = 20
+/** The board's containers in a view: its list of names (one flow), and the columns of marks and times. */
+const BOARD = { card: { list: ['top'], mark: 'cmark', time: 'ctime' }, expanded: { list: ['item1', 'item2', 'item3'], mark: 'emark', time: 'etime' } }
+const linesOf = (layout, view) => BOARD[view].list.reduce((n, k) => n + layout[view][k].lines, 0)
 
 /** `s` cut on a character so that it and "…" fit `max` px. */
 function ellipsize(s, max) {
@@ -379,22 +390,45 @@ function age(ms, t, ago) {
 }
 
 // ── The board (apps after 1.0.1) ──────────────────────────────────────────────────────────────
-// One line per work: its mark, its name (cut with "…" only when the name itself is too long) and, at
-// the right edge, how long it has been at it (working: since it started, when the PC knows; asking and
-// finished: since then). Questions first, then working, then finished. When more works exist than lines,
-// the last line says how many and of which kind. The expanded view has the same board with the works'
-// latest words under the first of them, indented under the name.
-const GAP_PX = 12 // at least this much between a name and its time
-const INDENT = '     ' // 25 px: the mark and its space, so a row's words start under its name
+// One line per work: its mark, its name (cut with "…" only when the name itself is too long) and how
+// long it has been at it (working: since it started, when the PC knows; asking and finished: since then).
+// Questions first, then working, then finished. When more works exist than lines, the last line says how
+// many and of which kind. The expanded view has the same board with the works' latest words under the
+// first of them. Nothing is lined up with spaces: in WIDGET_LAYOUT the marks and the times are columns of
+// their own; in the older layouts the time follows the name (" · 12분") and the words under a name are
+// indented by two spaces, which reads the same whether the glasses draw them narrower or wider.
+// A board line: `title` (mark, name, time), `words` (latest words of the title above), `note` (no mark).
+const INDENT = '  '
 
-/** `left` and `right` on one line of `max` px, `right` at its right edge (padded with spaces, 5 px each). */
-function spread(left, right, max) {
-  if (!right) return fit(left, max)
-  const l = fit(left, max - textPx(right) - GAP_PX)
-  return l + ' '.repeat(Math.max(2, Math.floor((max - textPx(l) - textPx(right)) / 5))) + right
+/** How the lines of one view are measured: the room of a name (given its time), of words, of a note, of a time. */
+function styleOf(layout, view) {
+  const v = layout[view]
+  const list = v[BOARD[view].list[0]].width - FREE_PX
+  if (layout.columns) return { columns: true, title: () => list, words: list, note: list, time: v[BOARD[view].time].width - FREE_PX }
+  return { columns: false, title: (when) => list - textPx('● ') - (when ? textPx(` · ${when}`) : 0), words: list - textPx(INDENT), note: list, time: list / 2 }
 }
-/** The same on fewer bytes: " · " between them. */
-const close = (left, right, max) => (right ? `${fit(left, max - textPx(right) - 15)} · ${right}` : fit(left, max))
+
+/** The time of a row as it fits the style: "3분 전", or "3분" when the column is too narrow for it; in a column "-" when not known. */
+function timeOf(r, st, t) {
+  for (const s of [age(r.ago, t, r.state !== 'working'), age(r.ago, t, false)]) if (s && textPx(s) <= st.time) return s
+  return st.columns ? '-' : ''
+}
+
+/**
+ * A row's title line: its name and, in the expanded view, where it runs and whose it is (PC, bot) after
+ * it when they fit without cutting the name short; the name cut with "…" only when it is too long.
+ */
+function titleOf(r, st, t, where) {
+  const time = timeOf(r, st, t)
+  const room = st.title(time)
+  const parts = where ? [[r.pc, r.bot], [r.pc]].map((p) => p.filter(Boolean).join(' · ')).filter(Boolean) : []
+  const min = Math.min(textPx(r.title), 160)
+  for (const p of parts) if (room - textPx(` · ${p}`) >= min) return { kind: 'title', mark: MARK[r.state], text: `${fit(r.title, room - textPx(` · ${p}`))} · ${p}`, time }
+  return { kind: 'title', mark: MARK[r.state], text: fit(r.title, room), time }
+}
+const note = (text) => ({ kind: 'note', text })
+/** One board line as text in a layout without columns. */
+const inline = (l) => (l.kind === 'title' ? `${l.mark} ${l.text}${l.time ? ` · ${l.time}` : ''}` : l.kind === 'words' ? INDENT + l.text : l.text)
 
 /** Rows that are not shown, as one line: how many, and of which kind. */
 function moreLine(left, t, max) {
@@ -415,27 +449,15 @@ function leftOver(rows, shown, counts) {
 const anyLeft = (left) => left.answer + left.working + left.done > 0
 
 /** The card: one line per work, as many as `n` lines and 512 bytes hold. */
-function cardBoard(rows, counts, n, max, t) {
+function cardBoard(rows, counts, n, st, t) {
   for (let k = Math.min(rows.length, n); k >= 0; k--) {
     const shown = rows.slice(0, k)
     const left = leftOver(rows, shown, counts)
     if (anyLeft(left) && k + 1 > n) continue
-    const tail = anyLeft(left) ? [moreLine(left, t, max)] : []
-    for (const line of [spread, close]) {
-      const lines = [...shown.map((r) => line(`${MARK[r.state]} ${r.title}`, r.when, max)), ...tail]
-      if (byteLength(lines.join('\n')) <= 512) return lines
-    }
+    const lines = [...shown.map((r) => titleOf(r, st, t, false)), ...(anyLeft(left) ? [note(moreLine(left, t, st.note))] : [])]
+    if (byteLength(lines.map(st.columns ? (l) => l.text : inline).join('\n')) <= 512) return lines
   }
   return []
-}
-
-/** The title line of a row in the expanded view: name, then where (PC, bot) and when at the right. */
-function titleLine(r, max) {
-  const name = `${MARK[r.state]} ${r.title}`
-  const min = Math.min(textPx(name), 200)
-  for (const right of [[r.pc, r.bot, r.when], [r.pc, r.when], [r.when]].map((p) => p.filter(Boolean).join(' · '))) {
-    if (max - textPx(right) - GAP_PX >= min || !right.includes(' · ')) return spread(name, right, max)
-  }
 }
 
 /**
@@ -444,8 +466,8 @@ function titleLine(r, max) {
  * least), then every work on the board when they all fit, else words under the first two works; then the
  * most works, then the most of the questions' words, then the most words.
  */
-function expandedBoard(rows, counts, n, max, t) {
-  const wide = max - textPx(INDENT)
+function expandedBoard(rows, counts, n, st, t) {
+  const wide = st.words
   const cache = new Map()
   const words = (r, i, k) => {
     const key = `${i}:${k}`
@@ -472,8 +494,12 @@ function expandedBoard(rows, counts, n, max, t) {
       const got = words(shown[i], i, want).length
       if (got > give[i]) (free -= got - give[i]), (give[i] = got)
     }
-    shown.forEach((r, i) => r.state === 'answer' && more(i, whole(r, i)))
+    // Questions: all of the text when all of it fits; else as much as makes the question whole, then a line
+    // under the first two works, then what leads up to the questions.
+    const least = (r, i) => { for (let m = 1; m < whole(r, i); m++) if (told(r, i, m)) return m; return whole(r, i) }
+    shown.forEach((r, i) => r.state === 'answer' && more(i, whole(r, i) <= free ? whole(r, i) : least(r, i)))
     for (const i of firstTwo) if (i < k) more(i, 1)
+    shown.forEach((r, i) => r.state === 'answer' && more(i, whole(r, i)))
     shown.forEach((r, i) => more(i, 1))
     shown.forEach((r, i) => r.state !== 'answer' && more(i, 2))
     shown.forEach((r, i) => more(i, whole(r, i))) // room to spare: the whole text, first rows first
@@ -485,9 +511,9 @@ function expandedBoard(rows, counts, n, max, t) {
     const j = best ? score.findIndex((x, i) => x !== best.score[i]) : -1
     if (!best || (j >= 0 && score[j] > best.score[j])) best = { score, shown, give, left }
   }
-  if (!best) return [moreLine(leftOver(rows, [], counts), t, max)]
-  const lines = best.shown.flatMap((r, i) => [titleLine(r, max), ...words(r, i, best.give[i]).map((l) => INDENT + l)])
-  return anyLeft(best.left) ? [...lines, moreLine(best.left, t, max)] : lines
+  if (!best) return [note(moreLine(leftOver(rows, [], counts), t, st.note))]
+  const lines = best.shown.flatMap((r, i) => [titleOf(r, st, t, true), ...words(r, i, best.give[i]).map((text) => ({ kind: 'words', text }))])
+  return anyLeft(best.left) ? [...lines, note(moreLine(best.left, t, st.note))] : lines
 }
 
 /** Apps after 1.0.1 have a measured layout; the Even app names the version in a header. */
@@ -496,42 +522,55 @@ const versionOf = (version) => {
   return m ? Number(m[1]) * 1e6 + Number(m[2]) * 1e3 + Number(m[3]) : 0
 }
 export const measuredLayout = (version) => versionOf(version) > 1_000_001
-/** The layout of the app that asks: up to 1.0.1 none (columns), 1.0.2 LAYOUT_102, later WIDGET_LAYOUT. */
-export const layoutFor = (version) => (!measuredLayout(version) ? null : versionOf(version) > 1_000_002 ? WIDGET_LAYOUT : LAYOUT_102)
-
-/** The head on one line of the card when it fits; else the counts alone, and the rest on a line of the board. */
-function headAnd(counts, off, t, max) {
-  const head = t.count(counts)
-  const full = head + (off ? t.some(off) : '')
-  return textPx(full) <= max ? { head: full, foot: [] } : { head: fit(head, max), foot: off ? [fit(t.offLine(off), max)] : [] }
+/** The layout of the app that asks: up to 1.0.1 none (cut in columns of characters), 1.0.2, 1.0.3, later WIDGET_LAYOUT. */
+export const layoutFor = (version) => {
+  const v = versionOf(version)
+  return v <= 1_000_001 ? null : v === 1_000_002 ? LAYOUT_102 : v === 1_000_003 ? LAYOUT_103 : WIDGET_LAYOUT
 }
 
-/** Splits the expanded view's lines over item1..3 (one flow) and keeps every field under 512 bytes. */
-function fields(layout, head, top, ex) {
-  const { item1, item2 } = layout.expanded.lines
-  const f = {
-    head, top: top.join('\n'),
-    item1: ex.slice(0, item1).join('\n'),
-    item2: ex.slice(item1, item1 + item2).join('\n'),
-    item3: ex.slice(item1 + item2).join('\n'),
+/** The head on one line of the card when it fits; else the counts alone, and the rest on a line of the board. */
+function headAnd(counts, off, t, max, line) {
+  const head = t.count(counts)
+  const full = head + (off ? t.some(off) : '')
+  return textPx(full) <= max ? { head: full, foot: [] } : { head: fit(head, max), foot: off ? [fit(t.offLine(off), line)] : [] }
+}
+
+/**
+ * The fields of a layout from the head and the board lines of both views. The names (and words, notes)
+ * flow over the view's list containers; with columns, the marks and the times go to theirs, line for
+ * line, empty where a line has none. Every field stays under 512 bytes.
+ */
+function fields(layout, head, card, ex) {
+  const f = {}
+  for (const [view, lines] of [['card', card], ['expanded', ex]]) {
+    const b = BOARD[view]
+    const text = lines.map(layout.columns ? (l) => l.text : inline)
+    let i = 0
+    for (const k of Object.keys(layout[view])) {
+      if (k === 'head') f.head = head
+      else if (k === b.mark) f[k] = lines.map((l) => (l.kind === 'title' ? l.mark : '')).join('\n').replace(/\n+$/, '')
+      else if (k === b.time) f[k] = lines.map((l) => (l.kind === 'title' ? l.time : '')).join('\n').replace(/\n+$/, '')
+      else (f[k] = text.slice(i, i + layout[view][k].lines).join('\n')), (i += layout[view][k].lines)
+    }
   }
   for (const k of Object.keys(f)) f[k] = bytes(f[k])
   return f
 }
 
-/** A head and a text (no rows: not linked, PC off, all quiet) in the measured layout. */
-function measuredText(layout, head, text) {
-  const { card, expanded } = layout
-  const cw = card.width - FREE_PX
-  const ew = expanded.width - FREE_PX
-  const { item1, item2, item3 } = expanded.lines
-  return fields(layout, fit(head, cw), block(text, cw, card.lines.top), block(text, ew, item1 + item2 + item3))
+/** A head and texts, each from a new line (no rows: not linked, PC off, all quiet), in the measured layout. */
+function measuredText(layout, head, ...texts) {
+  const list = (view) => {
+    const [st, n] = [styleOf(layout, view), linesOf(layout, view)]
+    return clamp(texts.flatMap((x) => wrap(x, st.note)), n, st.note).map(note)
+  }
+  return fields(layout, fit(head, layout.card.head.width - FREE_PX), list('card'), list('expanded'))
 }
 
 /**
  * The Widget's fields (plugin/public/widget/manifest.json): always every field, "" when empty.
  * `version` is the app's (X-EvenHub-Plugin-Version): up to 1.0.1 the fields keep the old cut in
- * columns, one row per expanded item; after it, the board in measured lines (layoutFor).
+ * columns, one row per expanded item; after it, the board in measured lines, with the fields of the
+ * app's layout (layoutFor).
  * A view may carry `now` (the PC's clock, for the times) and per row `since` (when a work started),
  * `bot` and `pc` (another PC's row); a bridge from before the board sends none of them and at most 4
  * rows: its working rows show no time, and the counts still name every work (the "more" line).
@@ -567,17 +606,14 @@ export function widgetFields(views, off, lang, version) {
       item3: row(rows[2], 46, 46),
     }
   }
-  const cw = layout.card.width - FREE_PX
-  const ew = layout.expanded.width - FREE_PX
-  const { head, foot } = headAnd(counts, off, t, cw)
-  if (!rows.length) return measuredText(layout, head, [...foot, t.idle].join(' · '))
+  const [cs, es] = [styleOf(layout, 'card'), styleOf(layout, 'expanded')]
+  const { head, foot } = headAnd(counts, off, t, layout.card.head.width - FREE_PX, cs.note)
+  if (!rows.length) return measuredText(layout, head, t.idle, ...foot)
   // Only one bot: its name on every row says nothing.
   if (new Set(rows.map((r) => r.bot || r.title)).size < 2) for (const r of rows) r.bot = ''
-  for (const r of rows) r.when = age(r.ago, t, r.state !== 'working')
-  const { item1, item2, item3 } = layout.expanded.lines
-  const top = [...cardBoard(rows, counts, layout.card.lines.top - foot.length, cw, t), ...foot]
-  const ex = [...expandedBoard(rows, counts, item1 + item2 + item3 - foot.length, ew, t), ...foot]
-  return fields(layout, head, top, ex)
+  const card = [...cardBoard(rows, counts, linesOf(layout, 'card') - foot.length, cs, t), ...foot.map(note)]
+  const ex = [...expandedBoard(rows, counts, linesOf(layout, 'expanded') - foot.length, es, t), ...foot.map(note)]
+  return fields(layout, head, card, ex)
 }
 
 async function evenWidget(request, env, url, ip) {

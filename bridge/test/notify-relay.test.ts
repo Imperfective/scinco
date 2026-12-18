@@ -93,10 +93,12 @@ function evenApp(recipient: string) {
       const r = await relay(url.pathname + url.search, { method: manifest.data.request.method, headers: { accept: 'application/json', 'x-evenhub-plugin-version': version, ...(withId ? { 'x-evenhub-recipient-id': recipient } : {}) } })
       assert.equal(r.status, 200)
       const j = (await r.json()) as Record<string, string>
-      // Every field the Widget binds is a string within the byte budget.
-      for (const path of Object.values(manifest.data.responseMap as Record<string, string>)) {
-        const v = j[path.replace('$.', '')]
-        assert.equal(typeof v, 'string', path)
+      // Every field the Widget binds is a string within the byte budget. The manifest is this app's (columns of
+      // marks and times); apps up to 1.0.3 bind only head, top and item1..3.
+      const bound = Object.values(manifest.data.responseMap as Record<string, string>).map((p) => p.replace('$.', ''))
+      for (const k of /^1\.0\.[0-3]$/.test(version) ? ['head', 'top', 'item1', 'item2', 'item3'] : bound) {
+        const v = j[k]
+        assert.equal(typeof v, 'string', k)
         assert.ok(Buffer.byteLength(v) <= 512)
       }
       return j
@@ -158,8 +160,11 @@ test('relay: bind, poll, show once, acknowledge; nothing readable is stored', as
     // Later apps: the board. The card has a line per work; the expanded view its latest words under the name.
     for (const version of ['1.0.2', '1.0.3']) {
       const later = await app.data(true, version)
-      assert.deepEqual([later.head, later.top, later.item1, later.item2], [w.head, '○ Job s1', '○ Job s1\n     busy', ''], version)
+      assert.deepEqual([later.head, later.top, later.item1, later.item2], [w.head, '○ Job s1', '○ Job s1\n  busy', ''], version)
     }
+    // After 1.0.3: marks, names and times in columns of their own (its start was before the first look: "-").
+    const cols = await app.data(true, '1.0.4')
+    assert.deepEqual([cols.cmark, cols.top, cols.ctime, cols.emark, cols.item1, cols.etime], ['○', 'Job s1', '-', '○', 'Job s1\nbusy', '-'])
     a.set('s1', 'answer', 'Ship the **blue** one?')
     const n = await app.poll()
     assert.deepEqual([n!.title, n!.description], ['Needs your answer · Job s1', 'Ship the blue one?'])

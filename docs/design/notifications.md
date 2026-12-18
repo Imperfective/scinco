@@ -44,26 +44,40 @@ expanded 576×288; both views share one response, and a container name may appea
 - **The relay makes every line** (`relay/worker.js`, `WIDGET_LAYOUT`): it measures in pixels with the firmware
   font's widths (`@evenrealities/pretext`), wraps each line itself with 16 px to spare, and cuts on a character
   (NFC first) with "…". The glasses never wrap on their own, so nothing is clipped silently at a container's bottom.
+- **Nothing is lined up with spaces.** 1.0.3 padded each card line with spaces to put the time at the right edge;
+  on the glasses the times did not line up, so spaces are not drawn as pretext measures them (5 px). Now a space
+  counts as 8 px wherever the relay measures, so a line still fits when the glasses draw spaces wider, and no
+  position depends on how wide a space is: what must line up starts a container of its own.
 - **A board, not paragraphs.** The card has one line per work: its mark (● asks, ○ works, ■ done), its name (cut
-  with "…" only when the name itself is too long) and, padded with spaces to the right edge, how long: asking and
-  done "5분 전" / "5m ago", working "12분" / "12m" since it started, nothing when the PC does not know. Questions
-  first, then working, then finished, newest first. When more works exist than lines, the last line says how many
-  and of which kind ("외 3건 (완료 3)", "+3 more (3 done)"), from the counts, so nothing disappears silently.
-  Order and mark tell the states apart; group labels would cost lines.
-- **The expanded view** is the same board with the works' latest words under their names (indented 25 px, the
-  mark and its space). Every plan from "all works, one line each" to "the first work only" is laid out and the
-  best taken: questions shown whole (at least their last question sentence, with as much as fits of what comes
-  before it), then every work on the board when they all fit, else words under the first two works, then the most
-  works, then the most words. Text that does not fit ends where a sentence ends (when that keeps a third of the
-  room), else where a clause ends with "…" (half), else between words or characters with "…".
+  with "…" only when the name itself is too long) and how long: asking and done "5분 전" / "5m ago", working "12분" /
+  "12m" since it started. Questions first, then working, then finished, newest first. When more works exist than
+  lines, the last line says how many and of which kind ("외 3건 (완료 3)", "+3 more (3 done)"), from the counts, so
+  nothing disappears silently. Order and mark tell the states apart; group labels would cost lines.
+- **Columns** (apps after 1.0.3, `layout.json`): each view has three board containers side by side over the same
+  8 lines: the marks (28 px wide, one glyph a line), the names (and the words under them), the times (100 px). A
+  container's text starts at its left edge, so names and times start at the same x on every line. The relay fills
+  them line for line: a mark and a time on the lines that name a work, empty lines elsewhere; a time the PC does
+  not know is "-", so the time column never starts with an empty line. A time wider than its column drops "전" /
+  "ago" ("23시간"). The names column touches the time column; its own 16 px spare keeps them apart.
+- **Apps 1.0.2 and 1.0.3** (`LAYOUT_102`, `LAYOUT_103`, one container for the board): the time follows the name,
+  "○ 이름 · 12분", the name cut so that the time always fits; nothing when the time is not known. The words under a
+  name are indented by two spaces, which reads as an indent whether the glasses draw them narrower or wider.
+- **The expanded view** is the same board with the works' latest words under their names. Every plan from "all
+  works, one line each" to "the first work only" is laid out and the best taken: questions shown whole (at least
+  their last question sentence), then every work on the board when they all fit, else words under the first two
+  works, then the most works, then the most words. A question gets all of its text when all of it fits, else its
+  question sentence first, then the first two works a line each, then what leads up to the question. Text that
+  does not fit ends where a sentence ends (when that keeps a third of the room), else where a clause ends with "…"
+  (half), else between words or characters with "…".
 - **Where and whose**: the expanded view names the PC (several PCs, or a row another PC lists) and the bot (only
-  when the board has works of more than one) at the right, before the time. The card does not: its line is for the name.
-- **Head**: the counts, one line that fits the card in both layouts. PCs that are off go into it when they fit,
-  else on the board's last line ("PC 2대 꺼짐").
-- **Layouts**: apps after 1.0.2 (`layout.json`): card `head` 1 line at y 16, `top` 8 lines at y 52 (the gap is
-  8 px, as in the expanded view); 1.0.2 (`LAYOUT_102`): `head` 2 lines, `top` 7 at y 80 (its second head line
-  stays empty). Expanded, both: `head` and 8 lines in one flow over `item1` (3), `item2` (3), `item3` (2), touching.
-  Field names are the same, so the board reaches 1.0.2 with the relay alone.
+  when the board has works of more than one) after the work's name, when they fit without cutting the name short
+  (the bot gives way first). The card does not: its line is for the name.
+- **Head**: the counts, one line that fits the card. PCs that are off go into it when they fit, else on the
+  board's last line ("PC 2대 꺼짐").
+- **Layouts**: after 1.0.3 (`layout.json`): card `head` 1 line at y 16, then at y 52 for 8 lines `cmark` (x 16),
+  `top` (x 46, 190 wide), `ctime` (x 236, 100); expanded `head`, then `emark` (x 24), `item1..3` (x 54, 398 wide,
+  3 + 3 + 2 lines, touching), `etime` (x 452, 100). 1.0.3: card `head` 1 line, `top` 8 lines; 1.0.2: `head` 2
+  lines, `top` 7 (its second head line stays empty); both expanded `head` and `item1..3` 528 wide.
 - **What the bridge sends** (`Notifier.widget`): up to 12 rows (`WIDGET_ROWS`), each up to 240 characters of text
   (`WIDGET_LINE`); per view `now` (the PC's clock, for the times); per row `since` (a bot's turn start; a session's
   when a look saw it start: not on the first look, not after 10 minutes without one), `bot`, and `pc` for another
@@ -71,14 +85,15 @@ expanded 576×288; both views share one response, and a container name may appea
   rows show no time.
 - **Times are as old as the data**: the Widget asks every 5 minutes (`interval` 300), so "3분 전" may be up to 5
   minutes behind.
-- **Bytes**: a card line padded to the right edge is mostly spaces; when the 8 lines pass 512 bytes the times
-  follow the names (" · ") instead, and when that is still too much, fewer works and the "more" line.
+- **Bytes**: every field stays under 512; when the card's names do not, fewer works and the "more" line.
 - **Old apps**: the Even app sends `X-EvenHub-Plugin-Version`. Up to 1.0.1 (and without the header) the relay
-  answers as before: one row per expanded item, cut in columns (`item1..3` at 46, `top` at 28 + 96). A new app
-  with an old relay gets that relay's text in its boxes: 1.0.2's running text, and its card head (made for two
-  lines) may lose its second line. Release the relay first.
-- Not checked on glasses: that the Widget font is the one pretext measures (its line height is 27, the Widget's 28),
-  and that runs of spaces (the right-aligned times, the indent) are drawn as measured, not folded.
+  answers as before: one row per expanded item, cut in columns (`item1..3` at 46, `top` at 28 + 96). The relay
+  answers each version with the fields of its layout only. A new app with an old relay gets no marks and no times
+  (the old relay does not send those fields), and the old relay's padded lines wrap in the narrower names
+  container: release the relay first.
+- Not checked on glasses: that the Widget font is the one pretext measures (its line height is 27, the Widget's 28);
+  that empty lines inside a container are kept (the mark and time columns rely on it); that 8 px covers the
+  widest space the glasses draw.
 
 ## Limits
 

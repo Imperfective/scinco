@@ -1,19 +1,23 @@
 {
   "card": {
-    "containerTotalNum": 2,
+    "containerTotalNum": 4,
     "textObject": [
       { "containerID": 1, "containerName": "head", "xPosition": 16, "yPosition": 16, "width": 320, "height": 28, "content": "" },
-      { "containerID": 2, "containerName": "top", "xPosition": 16, "yPosition": 52, "width": 320, "height": 224, "content": "" }
+      { "containerID": 2, "containerName": "cmark", "xPosition": 16, "yPosition": 52, "width": 28, "height": 224, "content": "" },
+      { "containerID": 3, "containerName": "top", "xPosition": 46, "yPosition": 52, "width": 190, "height": 224, "content": "" },
+      { "containerID": 4, "containerName": "ctime", "xPosition": 236, "yPosition": 52, "width": 100, "height": 224, "content": "" }
     ],
     "imageObject": []
   },
   "expanded": {
-    "containerTotalNum": 4,
+    "containerTotalNum": 6,
     "textObject": [
       { "containerID": 1, "containerName": "head", "xPosition": 24, "yPosition": 16, "width": 528, "height": 28, "content": "" },
-      { "containerID": 2, "containerName": "item1", "xPosition": 24, "yPosition": 52, "width": 528, "height": 84, "content": "" },
-      { "containerID": 3, "containerName": "item2", "xPosition": 24, "yPosition": 136, "width": 528, "height": 84, "content": "" },
-      { "containerID": 4, "containerName": "item3", "xPosition": 24, "yPosition": 220, "width": 528, "height": 56, "content": "" }
+      { "containerID": 2, "containerName": "emark", "xPosition": 24, "yPosition": 52, "width": 28, "height": 224, "content": "" },
+      { "containerID": 3, "containerName": "item1", "xPosition": 54, "yPosition": 52, "width": 398, "height": 84, "content": "" },
+      { "containerID": 4, "containerName": "item2", "xPosition": 54, "yPosition": 136, "width": 398, "height": 84, "content": "" },
+      { "containerID": 5, "containerName": "item3", "xPosition": 54, "yPosition": 220, "width": 398, "height": 56, "content": "" },
+      { "containerID": 6, "containerName": "etime", "xPosition": 452, "yPosition": 52, "width": 100, "height": 224, "content": "" }
     ],
     "imageObject": []
   }

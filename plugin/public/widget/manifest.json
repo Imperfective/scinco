@@ -16,7 +16,10 @@
         "lang": { "from": "config.lang" }
       }
     },
-    "responseMap": { "head": "$.head", "top": "$.top", "item1": "$.item1", "item2": "$.item2", "item3": "$.item3" }
+    "responseMap": {
+      "head": "$.head", "cmark": "$.cmark", "top": "$.top", "ctime": "$.ctime",
+      "emark": "$.emark", "item1": "$.item1", "item2": "$.item2", "item3": "$.item3", "etime": "$.etime"
+    }
   },
   "notify": {
     "interval": 60,
@@ -26,17 +29,25 @@
     "config": { "code": "sample", "lang": "en" },
     "response": {
       "head": "Ask 1 · Busy 2 · Done 3",
-      "top": "● Fix login\n○ Tidy docs",
-      "item1": "● Fix login\nRun the tests?",
-      "item2": "○ Tidy docs\n3 of 5 files",
-      "item3": "■ Add tests\n12 passed"
+      "cmark": "●\n○\n■",
+      "top": "Fix login\nTidy docs\nAdd tests",
+      "ctime": "2m ago\n12m\n3m ago",
+      "emark": "●\n\n○\n\n■",
+      "item1": "Fix login\nRun tests?\nTidy docs",
+      "item2": "3 of 5 files\nAdd tests\n12 passed",
+      "item3": "",
+      "etime": "2m ago\n\n12m\n\n3m ago"
     }
   },
   "bindings": {
     "head": { "from": "data.head" },
+    "cmark": { "from": "data.cmark" },
     "top": { "from": "data.top" },
+    "ctime": { "from": "data.ctime" },
+    "emark": { "from": "data.emark" },
     "item1": { "from": "data.item1" },
     "item2": { "from": "data.item2" },
-    "item3": { "from": "data.item3" }
+    "item3": { "from": "data.item3" },
+    "etime": { "from": "data.etime" }
   }
 }
