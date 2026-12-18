@@ -113,6 +113,13 @@ async function setup(kind: 'sh' | 'ps1', o: { noNode?: boolean } = {}) {
     })
   }
   const add = (extra: string) => paste((l) => (kind === 'sh' ? `${l} ${extra}` : l.replace(/"$/, ` ${extra}"`)))
+  /** The limits jobs of this setup that run. */
+  const jobs = () => {
+    const tag = t.split(/[\\/]/).pop()!
+    if (!WIN) return spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.includes('hub-limits.') && l.includes(tag) && !/\bps\b/.test(l)).length
+    const ps = `@(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(wscript|bash)\\.exe$' -and $_.CommandLine -and $_.CommandLine.Contains('hub-limits.') -and $_.CommandLine.Contains($env:TAG) }).Count`
+    return Number(spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', env: { ...process.env, TAG: tag }, windowsHide: true }).stdout.trim())
+  }
   const readLog = (): any[] => readFileSync(join(dirs.hub, 'ssh.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   return {
     t, dirs, port, add, paste,
@@ -127,12 +134,12 @@ async function setup(kind: 'sh' | 'ps1', o: { noNode?: boolean } = {}) {
       return existsSync(f) ? readFileSync(f, 'utf8') : undefined
     },
     keys: () => (existsSync(join(dirs.hub, '.ssh', 'authorized_keys')) ? readFileSync(join(dirs.hub, '.ssh', 'authorized_keys'), 'utf8') : ''),
-    /** The limits jobs of this setup that run. */
-    jobs: () => {
-      const tag = t.split(/[\\/]/).pop()!
-      if (!WIN) return spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l.includes('hub-limits.') && l.includes(tag) && !/\bps\b/.test(l)).length
-      const ps = `@(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(wscript|bash)\\.exe$' -and $_.CommandLine -and $_.CommandLine.Contains('hub-limits.') -and $_.CommandLine.Contains($env:TAG) }).Count`
-      return Number(spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', env: { ...process.env, TAG: tag }, windowsHide: true }).stdout.trim())
+    jobs,
+    /** How many limits jobs run, once it is `n` (a job just started or ended may take a moment): at most 20 s. */
+    waitJobs: async (n: number) => {
+      let c = jobs()
+      for (const end = Date.now() + 20_000; c !== n && Date.now() < end; c = jobs()) await sleep(300)
+      return c
     },
     /** Ends the tunnel's ssh on this PC (its session on the hub is another process), and starts it again as launchd,
      * systemd or the sign-in task's script do. */
@@ -263,7 +270,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       // The job keeps sending (every 2 s here).
       for (let i = 0; i < 40 && !parseReport(pc.report() ?? ''); i++) await sleep(250)
       assert.ok(parseReport(pc.report()!), 'sent again by the job')
-      assert.equal(pc.jobs(), 1)
+      assert.equal(await pc.waitJobs(1), 1)
 
       // The owner's own lines, with bytes that are not UTF-8 (the hub's sh in a UTF-8 locale), around ours.
       const hubKeys = join(pc.dirs.hub, '.ssh', 'authorized_keys')
@@ -280,7 +287,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.equal(Object.keys(pc.hubState().envs).length, 1, 'no second entry')
       assert.equal(pc.pcState().devices.length, 1)
       assert.equal(pc.keys().split('\n').filter((l) => l.startsWith('restrict,command=')).length, 1, 'one line for the job\'s key')
-      assert.equal(pc.jobs(), 1, 'one job')
+      assert.equal(await pc.waitJobs(1), 1, 'one job')
       assert.ok(parseReport(pc.report()!))
 
       const gone = await pc.remove()
@@ -297,7 +304,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_limits')))
       await sleep(4000)
       assert.equal(pc.report(), undefined, 'the job has stopped')
-      assert.equal(pc.jobs(), 0)
+      assert.equal(await pc.waitJobs(0), 0)
       assert.ok(!existsSync(join(pc.dirs.hub, '.config', 'scinco', `tunnel-${c.hport}.pid`)))
       for (let i = 0; i < 20 && (await through(Number(c.hport))) !== 'closed'; i++) await new Promise((d) => setTimeout(d, 200))
       assert.equal(await through(Number(c.hport)), 'closed')
@@ -346,12 +353,55 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_limits')))
       if (kind === 'ps1') assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')))
       await sleep(3000)
-      assert.equal(pc.jobs(), 0)
+      assert.equal(await pc.waitJobs(0), 0)
       assert.equal(pc.report(), undefined, 'the job has stopped')
       for (let i = 0; i < 20 && (await through(Number(c.hport))) !== 'closed'; i++) await sleep(200)
       assert.equal(await through(Number(c.hport)), 'closed')
     } finally {
       rmSync(lock, { force: true })
+      await pc.remove()
+      pc.close()
+    }
+  })
+
+  test(`add-pc.${kind}: --remove while another add-pc holds the hub's authorized_keys: the next --remove finishes it`, { skip: missing }, async () => {
+    const pc = await setup(kind)
+    const hubKeys = join(pc.dirs.hub, '.ssh', 'authorized_keys')
+    const lock = join(pc.dirs.hub, '.ssh', '.scinco-lock')
+    const fastSleep = join(pc.dirs.hub, 'bin', 'sleep')
+    try {
+      const r = await pc.add(`--port ${pc.port}`)
+      assert.equal(r.code, 0, r.out)
+      const before = readFileSync(hubKeys)
+      // Another run holds the lock the whole time (fresh, so not taken over); the hub's wait of a minute, made short.
+      mkdirSync(lock)
+      writeFileSync(fastSleep, '#!/bin/sh\ncase "$1" in 1) set -- 0.02 ;; esac\nPATH="${PATH#*:}" exec sleep "$@"\n')
+      chmodSync(fastSleep, 0o755)
+      const busy = await pc.remove()
+      rmSync(fastSleep)
+      rmSync(lock, { recursive: true })
+      assert.equal(busy.code, 1, busy.out)
+      assert.match(busy.out, /another add-pc on me@hub\.test was changing ~\/\.ssh\/authorized_keys[^]*Run --remove again in a minute/)
+      assert.ok(readFileSync(hubKeys).equals(before), 'the hub\'s file is as it was')
+      assert.ok(existsSync(join(pc.dirs.home, '.ssh', 'scinco_limits')), 'the job\'s key stays, for the next --remove')
+      assert.equal(await pc.waitJobs(0), 0, 'the job has stopped')
+      if (kind === 'ps1') {
+        // The sign-in key may be the only way into the hub: nothing else goes yet.
+        assert.match(busy.out, /nothing else was removed yet/)
+        assert.ok(existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')), 'the sign-in key stays')
+        assert.ok(existsSync(join(pc.t, 'conf', 'hub-tunnel')), 'the tunnel stays')
+      }
+      // A minute later: everything goes.
+      const gone = await pc.remove()
+      assert.equal(gone.code, 0, gone.out)
+      assert.doesNotMatch(readFileSync(hubKeys, 'utf8'), /scinco-/, 'no line of add-pc\'s left on the hub')
+      assert.deepEqual(pc.hubState().envs, {})
+      assert.deepEqual(readdirSync(join(pc.t, 'conf')), [])
+      assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_limits')))
+      if (kind === 'ps1') assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')))
+    } finally {
+      rmSync(fastSleep, { force: true })
+      rmSync(lock, { recursive: true, force: true })
       await pc.remove()
       pc.close()
     }
@@ -383,7 +433,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       const again = await pc.add('--limits-only')
       assert.equal(again.code, 0, again.out)
       assert.equal(pc.keys().split('\n').filter((l) => l.startsWith('restrict,command=')).length, 1)
-      assert.equal(pc.jobs(), 1)
+      assert.equal(await pc.waitJobs(1), 1)
 
       // The same PC, now to another hub: the job moves there and the first hub keeps none of it. (On Windows the sign-in
       // key made for --limits-only was deleted half way through this, and the second hub got nothing.)
@@ -405,7 +455,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.equal(pc.report(), undefined, 'the first hub has it no more')
       assert.doesNotMatch(pc.keys(), /scinco-limits/, 'nor the job\'s line')
       assert.equal(keysOf(hub2).split('\n').filter((l) => l.startsWith('restrict,command=')).length, 1)
-      assert.equal(pc.jobs(), 1)
+      assert.equal(await pc.waitJobs(1), 1)
       if (kind === 'ps1') {
         assert.ok(existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')), 'the sign-in key is still here')
         assert.match(moved.out, /the line of the sign-in key \(scinco-[0-9a-f]{12}\) stays on me@hub\.test/)
