@@ -120,6 +120,9 @@ export class UsageReader {
 /** Older than this, a reading is not shown as a number (plugin screens.ts USAGE_OLD_MS). */
 export const USAGE_OLD_MS = 30 * 60_000
 
+/** How far ahead of this clock a reading may be dated and still count (clocks of one PC, a few seconds apart). */
+const FUTURE_MS = 5 * 60_000
+
 /** One limit, as the Widget gets it (relay/worker.js): the tightest window still trusted, with when it was read. */
 export interface Tightest { kind: UsageWindow['kind']; model?: string; minutes: number; left: number; at: number; resetsAt?: number }
 
@@ -128,7 +131,8 @@ export interface Tightest { kind: UsageWindow['kind']; model?: string; minutes: 
  * not reset since. Undefined otherwise: the Widget then shows no number (the glasses' usageNow, same rule).
  */
 export function tightest(u: Usage | undefined, now = Date.now()): Tightest | undefined {
-  if (!u || !(now - u.at <= USAGE_OLD_MS)) return undefined
+  // Dated ahead of this clock (more than a little): not a reading to trust, however fresh it looks.
+  if (!u || !(now - u.at <= USAGE_OLD_MS) || u.at - now > FUTURE_MS) return undefined
   const w = u.windows.filter((x) => x.applies && (!x.resetsAt || x.resetsAt > now)).sort((a, b) => a.left - b.left || b.minutes - a.minutes)[0]
   if (!w) return undefined
   return { kind: w.kind, ...(w.model ? { model: w.model } : {}), minutes: w.minutes, left: w.left, at: u.at, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) }

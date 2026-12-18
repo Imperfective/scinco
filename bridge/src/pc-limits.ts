@@ -6,6 +6,12 @@
 // nothing else. On the hub that key's forced command writes one file, `<dir>/<pc id>.json` (at most 4097 bytes),
 // for that PC only. This file reads those files.
 //
+// The PC's clock is not trusted either. A report says when the PC sent it (`sent`) and when Orca read each provider
+// (`at`), both on the PC's clock; the hub keeps only their difference, the reading's age when it was sent, and counts
+// on from when the report arrived (the file's time, the hub's clock). Reset times move by the same offset. A clock
+// that is hours off still shows its limit, and goes to "한도 ?" 30 minutes after its job stops, like any other; one
+// that is more than a day off (MAX_SKEW_MS) shows nothing.
+//
 // What arrives is untrusted: a file that is too big, not JSON, or has anything unexpected in it shows nothing,
 // never an error. Bounded: 8 providers, 6 windows each, numbers in range. A model's own window is never taken (the
 // hub cannot know which model a paired PC's bot runs), so a paired PC's bot shows its account's session, weekly
@@ -21,6 +27,8 @@ const MAX_PROVIDERS = 8
 const MAX_WINDOWS = 6
 const KINDS = new Set(['session', 'weekly', 'monthly'])
 const PROVIDER = /^[a-z][a-z0-9-]{0,23}$/
+/** How far a paired PC's clock may be off the hub's (`sent` against the report's arrival). */
+export const MAX_SKEW_MS = 24 * 3600_000
 /** `pc-<hex8>`, the PC's id on the hub (pcs.ts pcId): the file name. */
 export const REPORT_ID = /^pc-[0-9a-f]{8}$/
 
@@ -39,8 +47,11 @@ function windowOf(w: any): Window | null {
   return { kind: w.kind, left: w.left, minutes: w.minutes, resetsAt: w.resetsAt ?? null }
 }
 
-/** The report in a file's text, or undefined when anything about it is wrong (then nothing is shown for that PC). */
-export function parseReport(text: string): PcReport | undefined {
+/**
+ * The report in a file's text, on the hub's clock: `received` is when it arrived (the file's time). Undefined when
+ * anything about it is wrong (then nothing is shown for that PC).
+ */
+export function parseReport(text: string, received = Date.now()): PcReport | undefined {
   if (Buffer.byteLength(text) > MAX_REPORT_BYTES) return undefined
   let json: any
   try {
@@ -49,6 +60,8 @@ export function parseReport(text: string): PcReport | undefined {
     return undefined
   }
   if (!json || typeof json !== 'object' || json.v !== 1 || !json.limits || typeof json.limits !== 'object' || Array.isArray(json.limits)) return undefined
+  if (!time(json.sent) || !Number.isFinite(received) || Math.abs(received - json.sent) > MAX_SKEW_MS) return undefined
+  const shift = received - json.sent
   const entries = Object.entries<any>(json.limits)
   if (entries.length > MAX_PROVIDERS) return undefined
   const out: PcReport = new Map()
@@ -56,7 +69,9 @@ export function parseReport(text: string): PcReport | undefined {
     if (!PROVIDER.test(provider) || !r || typeof r !== 'object' || !time(r.at) || !Array.isArray(r.windows) || r.windows.length > MAX_WINDOWS) return undefined
     const windows = r.windows.map(windowOf)
     if (windows.some((w: Window | null) => !w)) return undefined
-    out.set(provider, { at: r.at, windows })
+    // Read before it was sent: its age then, on the PC's own clock, counted on from the arrival.
+    const at = received - Math.max(0, json.sent - r.at)
+    out.set(provider, { at, windows: windows.map((w: Window) => ({ ...w, resetsAt: w.resetsAt === null ? null : w.resetsAt + shift })) })
   }
   return out
 }
@@ -90,7 +105,7 @@ export class PcLimits {
       const st = statSync(file)
       stamp = `${st.size}:${st.mtimeMs}`
       if (was?.stamp === stamp) report = was.report
-      else if (st.isFile() && st.size <= MAX_REPORT_BYTES) report = parseReport(readFileSync(file, 'utf8'))
+      else if (st.isFile() && st.size <= MAX_REPORT_BYTES) report = parseReport(readFileSync(file, 'utf8'), st.mtimeMs)
     } catch {
       // No report from that PC (it has not run the new add-pc, or it was removed).
     }

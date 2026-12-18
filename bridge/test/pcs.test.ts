@@ -341,7 +341,7 @@ test('a paired PC\'s limit: its bots and sessions get their own provider\'s, fro
   try {
     await pc.list()
     assert.deepEqual(await limit(`${home}.homebot`), {}, 'it has not sent anything (no new add-pc there)')
-    reports.set(home, JSON.stringify({ v: 1, limits: {
+    reports.set(home, JSON.stringify({ v: 1, sent: now, limits: {
       claude: { at: now - 60_000, windows: [{ kind: 'weekly', left: 41, minutes: 10080, resetsAt: now + 86_400_000 }] },
       codex: { at: now - 60_000, windows: [{ kind: 'session', left: 12, minutes: 300, resetsAt: now + 3600_000 }, { kind: 'weekly', left: 70, minutes: 10080, resetsAt: null }] },
     } }))
