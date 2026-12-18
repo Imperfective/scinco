@@ -17,7 +17,7 @@ import type { MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
 import {
   PC_ICON, botCardState, botName, buttons, choiceText, currentPc, deleteWarning, groupBlocked, homeItems, isGroup, itemQuestion, itemStep,
-  liveSessions, pastSessions, pcCardLine, pcCardState, remoteBlocked, sessionChoices, sessionsLabel, settingsText, severalPcs, shortTime, takesDirect, usageLines,
+  limitKey, liveSessions, onOtherPc, pastSessions, pcCardLine, pcCardState, remoteBlocked, remoteUsage, sessionChoices, sessionsLabel, settingsText, severalPcs, shortTime, takesDirect, usageLines,
   type AgentSettings, type Box, type DeviceInfo, type Intent, type Session, type Ui,
 } from './screens.ts'
 
@@ -1476,6 +1476,11 @@ async function readSettings(): Promise<void> {
       const at = host.chatKey()
       const st = await host.client().agentSettings()
       if (at === host.chatKey()) ui.settings = st
+    } else if (onOtherPc(ui) && (s ? !s.main : !isGroup(ui))) {
+      // 1.0.7: on another PC: what is left of that PC's own account, as the glasses show it.
+      const bot = ui.bot.id
+      const r = await host.client().limit(s?.id).catch(() => null)
+      if (r && bot === ui.bot.id) ui.remoteLimits = { ...ui.remoteLimits, [limitKey(bot, s?.id)]: r.usage ?? null }
     }
   } catch (err) {
     phoneNote(tr('모델 정보를 못 읽었어요: {0}', errText(err)))
@@ -1494,13 +1499,15 @@ function paintSettings(s?: Session): void {
   const own = ownPc(currentPc(ui)) && !ui.bot.remote
   const name = s ? s.name : botName(ui)
   const st = s ? (ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined) : group || !own ? undefined : ui.settings
+  // 1.0.7: a bot or session on another PC: its PC's own account (the glasses' 설정 says the same).
+  const usage = usageLines(st ?? remoteUsage(ui, s && !s.main ? s.id : undefined))
   const live = s?.state !== 'done'
   const n = liveSessions(ui).filter((x) => x.canStop !== false).length
   const pc = currentPc(ui)
   const pcName = pc?.name ?? ''
   const botState = ui.bots.find((b) => b.id === ui.bot.id)?.state ?? ''
   paintTheme()
-  if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usageLines(st), armed, offAsk, own, n, pickOpen, pcName, pc?.state, botState, botName(ui), severalPcs(ui), host.singleBot(), group])) return
+  if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usage, armed, offAsk, own, n, pickOpen, pcName, pc?.state, botState, botName(ui), severalPcs(ui), host.singleBot(), group])) return
   // Where this is: PC › 봇 › 세션.
   const path = placePath({ pc: pcName, severalPcs: severalPcs(ui), bot: botName(ui), singleBot: host.singleBot(), group, session: s?.name })
   const marks: Record<PlaceLevel, HTMLElement> = {
@@ -1535,7 +1542,6 @@ function paintSettings(s?: Session): void {
   const box = $('chatset')
   box.hidden = !ui.connected || !!s?.item
   box.replaceChildren(el('h3', 'group', s ? tr('이 세션의 설정') : tr('이 봇의 설정')))
-  const usage = usageLines(st)
   const pick = async (change: { model?: string; effort?: string }) => {
     pickOpen = ''
     phoneNote(tr('바꾸는 중…'), 15_000)
@@ -1575,6 +1581,7 @@ function paintSettings(s?: Session): void {
     if (usage.length) box.append(el('div', 'usage', usage.join('\n')))
   } else if (s ? s.settings : own && !group) box.append(el('div', 'empty', tr('불러오는 중…')))
   else if (!s && !own) box.append(el('div', 'empty', tr('모델·노력과 끄기는 {0} 에서 해요.', currentPc(ui)?.name ?? tr('그 PC'))))
+  if (!st && usage.length) box.append(el('div', 'usage', usage.join('\n')))
   // A session without its own model and effort: no heading over nothing.
   if (box.childElementCount < 2) box.hidden = true
   // What cannot be taken back: red rows at the bottom.

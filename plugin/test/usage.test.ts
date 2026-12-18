@@ -99,3 +99,46 @@ test('설정: the model, every window with its reset time, all lines fit, the bu
     }
   })
 })
+
+test('1.0.7, a bot or session on a paired PC: that PC\'s own limit as the hub has it; old: "한도 ?"; none: nothing', async () => {
+  const { pairedScreens: p } = await import('../src/fixtures.ts')
+  const { limitKey, onOtherPc, remoteUsage } = await import('../src/screens.ts')
+  assert.match(head(p['paired-1-limit']), /^■ Glass  완료 +! 5시간 12% 남음$/)
+  assert.match(head(p['paired-2-old']), /^■ Glass  완료 +한도 \?$/)
+  assert.doesNotMatch(render(p['paired-2-old']).mirror, /%/)
+  assert.equal(head(p['paired-3-none']), '■ Glass  완료')
+  assert.equal(head({ ...p['paired-1-limit'], remoteLimits: undefined }), '■ Glass  완료', 'not loaded yet, or a bridge from before (404)')
+  assert.match(head(p['paired-4-session']), /주간 41% 남음$/, 'a session: its own entry')
+  assert.equal(head({ ...p['paired-4-session'], remoteLimits: p['paired-1-limit'].remoteLimits }), head({ ...p['paired-4-session'], remoteLimits: undefined }), 'never the bot\'s entry under a session')
+  const set = body(p['paired-5-set'])
+  assert.ok(set.some((l) => /집 PC 에서 해요/.test(l)))
+  assert.deepEqual(set.filter((l) => /%/.test(l)).map((l) => l.replace(/ · .*/, '')), ['! 5시간 12% 남음', '주간 38% 남음'])
+  assert.ok(onOtherPc({ bot: { id: 'pc-1a2b3c4d', name: '집 PC' } }), 'a PC\'s sessions')
+  assert.ok(!onOtherPc({ bot: { id: 'glass', name: 'Glass' } }))
+  // This PC's bots never read another PC's entry, whatever is in the map.
+  const local = { ...p['paired-3-none'], bot: { id: 'pc-1a2b3c4d.glass', name: 'Glass' }, remoteLimits: p['paired-1-limit'].remoteLimits }
+  assert.equal(remoteUsage(local), undefined, 'not marked as on another PC: this PC\'s, its settings say')
+  const here = { ...p['paired-1-limit'], bot: { id: 'glass', name: 'Glass' }, remoteLimits: { glass: p['paired-1-limit'].remoteLimits!['pc-1a2b3c4d.glass'] } }
+  assert.equal(remoteUsage(here), undefined)
+  assert.equal(limitKey('b', 's'), 'b#s')
+  inLang('en', () => assert.match(head(p['paired-1-limit']), / ! 5h 12% left$/))
+  for (const u of Object.values(p)) assert.ok(px(head(u)) <= LEFT_TEXT_W, head(u))
+})
+
+test('1.0.7: GET /limit carries the bot (and session); a bridge from before answers 404 and the app shows nothing', async () => {
+  const { BridgeClient } = await import('../src/bridge-client.ts')
+  const seen: string[] = []
+  const real = globalThis.fetch
+  globalThis.fetch = (async (url: string) => {
+    seen.push(String(url))
+    return new Response(JSON.stringify({ error: 'not found' }), { status: 404 })
+  }) as typeof fetch
+  try {
+    const c = new BridgeClient({ url: 'https://hub.example', token: 't' } as never)
+    c.bot = 'pc-1a2b3c4d.glass'
+    await assert.rejects(c.limit('w 1'))
+    assert.match(seen[0], /^https:\/\/hub\.example\/limit\?session=w%201&glass_client=[^&]+&bot=pc-1a2b3c4d\.glass$/)
+  } finally {
+    globalThis.fetch = real
+  }
+})

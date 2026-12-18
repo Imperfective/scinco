@@ -117,6 +117,8 @@ export class BridgeClient {
   /** "지난 세션 모두 닫기". */
   closePast = () => this.call<{ ok: boolean; closed: number; released: number; warnings: string[] }>('POST', '/sessions/close-past', {})
   agentSettings = () => this.call<AgentSettings>('GET', '/agent-settings')
+  /** 1.0.7, a bot (or one of its sessions) on another PC behind this bridge: what is left of that PC's account. */
+  limit = (session?: string) => this.call<{ usage?: AgentSettings['usage'] }>('GET', `/limit${session ? `?session=${encodeURIComponent(session)}` : ''}`)
   setAgentSettings = (change: { model?: string; effort?: string }) => this.call<AgentSettings>('POST', '/agent-settings', change)
   /** 0.8.5: one session's model / effort (sessions with `settings`); a change keeps its conversation. */
   sessionSettings = (id: string) => this.call<AgentSettings>('GET', `/sessions/settings?id=${encodeURIComponent(id)}`)

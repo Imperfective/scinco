@@ -426,6 +426,20 @@ export const usageScreens: Record<string, Ui> = {
   'usage-9b-set-session': { ...sessView, screen: 'botset', focus: 0, sessionSettings: { ...withLeft({ ...settings, modelLabel: 'Sonnet 5.5' }, claudeLeft(6)), id: 'w1' } },
 }
 Object.assign(extraScreens, usageScreens)
+// 1.0.7: a bot or session on a paired PC: that PC's own account, from what it sends the hub (`paired-*`).
+const pairedRef = 'pc-1a2b3c4d.glass'
+const homePc: MergedPc = { id: 'pc-1a2b3c4d', key: 'main:pc-1a2b3c4d', link: 'main', up: true, name: '집 PC', kind: 'env', state: 'on', bots: [], live: 1, asks: 0 }
+const paired: Ui = { ...usageBot, bot: { id: pairedRef, name: 'Glass', remote: true }, settings: undefined, sessionSettings: undefined, pcs: [homePc], pc: homePc.key }
+const pairedLeft = (windows: UsageWindow[], at = now) => ({ [pairedRef]: { at, windows } })
+const codexLeft = [win('session', 12, 2 * H), win('weekly', 38, 2 * D)]
+export const pairedScreens: Record<string, Ui> = {
+  'paired-1-limit': { ...paired, remoteLimits: pairedLeft(codexLeft) },
+  'paired-2-old': { ...paired, remoteLimits: pairedLeft(codexLeft, now - 2 * H) },
+  'paired-3-none': { ...paired, remoteLimits: { [pairedRef]: null } },
+  'paired-4-session': { ...sessView, bot: paired.bot, pcs: paired.pcs, pc: paired.pc, settings: undefined, sessionSettings: undefined, remoteLimits: { [`${pairedRef}#w1`]: { at: now, windows: [win('session', 71, 3 * H), win('weekly', 41, 4 * D)] } } },
+  'paired-5-set': { ...paired, screen: 'botset', remoteLimits: pairedLeft(codexLeft) },
+}
+Object.assign(extraScreens, pairedScreens)
 
 // ── The phone page (`?fixture=phone-*&phone=chat|sheet|…`): a conversation as the phone keeps it ────────
 // Fictional content only. `phoneTurns` fills the phone's chat log (main.ts, fixture mode).

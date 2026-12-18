@@ -284,6 +284,11 @@ export interface Ui {
    */
   settingsFor?: string
   sessionSettings?: AgentSettings & { id?: string }
+  /**
+   * 1.0.7: what is left of the account of a bot or session on another PC (bridge GET /limit, that PC's own report),
+   * by `limitKey`; null: asked, none known.
+   */
+  remoteLimits?: Record<string, AgentSettings['usage'] | null>
   /** Agent / folder picker for "+ 새 세션" and "+ 새 봇" (screen 'where'). */
   where?: Where
   /** Editors attached to the bridge (Scinco Link), and the open editor screen. */
@@ -593,7 +598,21 @@ export function pickSettings(ui: Ui): AgentSettings | undefined {
 /** The open session's header right side, once loaded: what is left (1.0.6; its model is in 설정). */
 export function sessionModelText(ui: Ui): string {
   const st = ui.sessionSettings
-  return st && ui.session && st.id === ui.session.id && st.models ? usageRight(st) : ''
+  if (st && ui.session && st.id === ui.session.id && st.models) return usageRight(st)
+  return ui.session ? usageRight(remoteUsage(ui, ui.session.id)) : ''
+}
+
+/** A bot, or a PC's sessions, that run on another PC behind this bridge (a hub's `pc-<hex8>[.<bot>]`). */
+export const onOtherPc = (ui: Pick<Ui, 'bot'>): boolean => !!ui.bot?.remote || /^pc-[0-9a-f]{8}$/.test(ui.bot?.id ?? '')
+export const limitKey = (bot: string, session?: string): string => (session ? `${bot}#${session}` : bot)
+/**
+ * 1.0.7: what is left of the account a bot (or `session`) on another PC runs on, once loaded: that PC's own, for
+ * that bot's tool. Undefined for this PC's bots (theirs is in their settings) and while not known.
+ */
+export function remoteUsage(ui: Ui, session?: string): Pick<AgentSettings, 'usage'> | undefined {
+  if (!ui.bot || !onOtherPc(ui) || (!session && isGroup(ui))) return undefined
+  const u = ui.remoteLimits?.[limitKey(ui.bot.id, session)]
+  return u ? { usage: u } : undefined
 }
 
 // ── Usage left (owner: in place of the version) ───────────────────────────────────────────────
@@ -610,7 +629,7 @@ export const USAGE_LOW = 25
  * `tight` undefined = unknown (old data, or every window has been reset since). Null: no data at all,
  * then nothing is shown.
  */
-export function usageNow(st?: AgentSettings, now = Date.now()): { windows: UsageWindow[]; tight?: UsageWindow } | null {
+export function usageNow(st?: Pick<AgentSettings, 'usage'>, now = Date.now()): { windows: UsageWindow[]; tight?: UsageWindow } | null {
   const u = st?.usage
   if (!u?.windows.some((w) => w.applies)) return null
   const windows = now - u.at > USAGE_OLD_MS ? [] : u.windows.filter((w) => !w.resetsAt || w.resetsAt > now)
@@ -626,7 +645,7 @@ export function windowText(w: UsageWindow): string {
 }
 
 /** Every window with its reset in local time, the model's own limits first (설정, phone page); [] without data. */
-export function usageLines(st?: AgentSettings, now = Date.now()): string[] {
+export function usageLines(st?: Pick<AgentSettings, 'usage'>, now = Date.now()): string[] {
   const u = usageNow(st, now)
   if (!u) return []
   if (!u.tight) return [tr('남은 한도: 알 수 없음 (오래된 정보)')]
@@ -910,14 +929,15 @@ export function sessionChoices(s?: Session): { options: string[]; recommended?: 
  * 설정 with every limit, and the corner stays short. A group has none (its account is on another PC).
  */
 export function headRight(ui: Ui): string {
-  return ui.settings && !isGroup(ui) ? usageRight(ui.settings) : ''
+  if (isGroup(ui)) return ''
+  return ui.settings ? usageRight(ui.settings) : usageRight(remoteUsage(ui))
 }
 
 /**
  * "주간 38% 남음" (the tightest limit), "한도 ?" when the reading is too old; '' without any. It stays on the
  * header's right end; the name gives way to it, never the state (render).
  */
-function usageRight(st: AgentSettings): string {
+function usageRight(st?: Pick<AgentSettings, 'usage'>): string {
   const u = usageNow(st)
   if (!u) return ''
   return ['', '', u.tight ? windowText(u.tight) : tr('한도 ?')].join('\t')
@@ -2087,7 +2107,8 @@ export function render(ui: Ui): Page {
       // the buttons say that, and a second tap says so when it is needed.
       head = header(tr('{0}  설정', name))
       const st = session ? sm : isGroup(ui) || !ownBot(ui) ? undefined : ui.settings
-      const left = usageLines(st)
+      // 1.0.7: a bot or session on another PC: its PC's own account, when the hub has it.
+      const left = usageLines(st ?? remoteUsage(ui, session ? ui.session?.id : undefined))
       const about = !session && !ownBot(ui) ? wrap(tr('모델·노력과 끄기는 {0} 에서 해요.', clean(currentPc(ui)?.name ?? tr('그 PC'))), LEFT_TEXT_W)
         : !session && isGroup(ui) ? wrap(tr('봇 끄기: 이 서버에서 도는 세션을 멈춰요.'), LEFT_TEXT_W)
         : st && (!session || ui.session?.settings) ? [fit(tr('모델  {0}', settingsText(st)), LEFT_TEXT_W)] : []

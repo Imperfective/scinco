@@ -7,7 +7,7 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { BridgeClient, CLIENT_HEADER, denyAndTell, type BridgeEvent, type DeviceState, type Settings } from './bridge-client'
 import { Glasses, type Gesture } from './glasses'
-import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, usageLines, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
+import { backOf, ARMED_ACTIONS, NOT_HEARD, agentBot, pickSettings, type AgentSettings, askItems, readerLast, sessionOptions, currentEditor, folderName, botCardState, botItems, isGroup, limitKey, onOtherPc, botName, buttons, choiceText, deleteWarning, fullPages, groupBlocked, homeItems, liveSessions, pastSessions, relatedSession, render, sessionsLabel, settingsText, usageLines, shortTime, sortSessions, type BotCard, type Button, type DeviceInfo, type Intent, type Link, type ScreenId, type Session, type Ui } from './screens'
 import { isLocal, pickBridgeUrl } from './settings'
 import { META } from './view'
 import { diag, startDiag } from './diag'
@@ -499,7 +499,7 @@ async function useLink(id: string): Promise<boolean> {
   noEditors = false
   upgrading = false
   botSeen = null
-  Object.assign(ui, { reply: '', done: undefined, approval: undefined, active: false, lastTool: undefined, prompt: undefined, settings: undefined, sessionSettings: undefined, editors: undefined, armed: false, pc: hereKey(), host: l.url })
+  Object.assign(ui, { reply: '', done: undefined, approval: undefined, active: false, lastTool: undefined, prompt: undefined, settings: undefined, sessionSettings: undefined, remoteLimits: undefined, editors: undefined, armed: false, pc: hereKey(), host: l.url })
   diag('link', { link: id })
   return true
 }
@@ -623,12 +623,13 @@ let modelAt = 0
 function refreshModel(): void {
   if (ui.screen === 'model' || Date.now() - modelAt < 60_000) return
   modelAt = Date.now()
-  if (!isGroup(ui) && !ui.bot.remote) void loadSettings()
+  if (!isGroup(ui)) void loadSettings()
   if (ui.session && !ui.session.main && ['session', 'full', 'botset'].includes(ui.screen)) void loadSessionModel(ui.session)
 }
 
 /** The current bot's model (Level 1 header, phone settings line). */
 async function loadSettings(): Promise<void> {
+  if (onOtherPc(ui)) return isGroup(ui) ? undefined : loadRemoteLimit()
   const bot = ui.bot.id
   modelAt = Date.now()
   const st = await client.agentSettings().catch(() => null)
@@ -994,9 +995,22 @@ function open(s: Session): Promise<void> | void {
   void loadSessionModel(s)
 }
 
+/**
+ * 1.0.7: a bot or session on another PC: what is left of that PC's account, from the hub (GET /limit). A bridge from
+ * before answers 404: nothing is shown, as before.
+ */
+async function loadRemoteLimit(session?: string): Promise<void> {
+  const bot = ui.bot.id
+  modelAt = Date.now()
+  const r = await client.limit(session).catch(() => null)
+  if (!r || bot !== ui.bot.id) return
+  ui.remoteLimits = { ...ui.remoteLimits, [limitKey(bot, session)]: r.usage ?? null }
+  draw()
+}
+
 /** 0.8.5: the session's model for its header (and the picker), when it has one that can change. */
 async function loadSessionModel(s: Session): Promise<void> {
-  if (!s.settings) return
+  if (!s.settings) return void (onOtherPc(ui) && !s.main && loadRemoteLimit(s.id))
   const st = await client.sessionSettings(s.id).catch(() => null)
   if (st && ui.session?.id === s.id && ui.screen !== 'model') {
     ui.sessionSettings = { ...st, id: s.id }
