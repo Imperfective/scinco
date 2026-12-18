@@ -256,9 +256,9 @@ exit 0
 '@, $utf8)
     [IO.File]::WriteAllText($limitsLoop, @'
 // Scinco (written by add-pc.ps1): runs hub-limits.ps1 without a window, every few minutes.
-var shell = new ActiveXObject('WScript.Shell'), a = WScript.Arguments;
+var sh = new ActiveXObject('WScript.Shell'), a = WScript.Arguments;
 for (;;) {
-  shell.Run('"' + a(1) + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + a(2) + '"', 0, true);
+  sh.Run('"' + a(1) + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + a(2) + '"', 0, true);
   WScript.Sleep(1000 * a(0));
 }
 '@, $utf8)
