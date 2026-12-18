@@ -543,6 +543,12 @@ export const EN: Record<string, string> = {
   '먼저 위 칸에 쓰세요': 'Type in the box above first',
   '멈추는 중…': 'Stopping…',
   '모델': 'Model',
+  // 테마 (settings)
+  '테마': 'Theme',
+  '기본 (시스템)': 'Default (system)',
+  '기본 (시스템 설정 따름)': 'Default (follows the phone)',
+  '밝게': 'Light',
+  '검정': 'Black',
   '모델 고르기': 'Pick a model',
   '모델 정보를 못 읽었어요: {0}': 'Could not read the model: {0}',
   '모델·노력': 'Model · effort',

@@ -11,6 +11,8 @@ const edition = publicEdition ? JSON.parse(readFileSync(new URL('../edition.json
 export default defineConfig({
   base: './',
   build: { target: 'es2022' },
+  // index.html reads the saved theme before the first paint under the edition's key (main.ts KEY, theme.ts THEME_KEY).
+  plugins: [{ name: 'theme-key', transformIndexHtml: (html: string) => html.replaceAll('__THEME_KEY__', `${publicEdition ? 'pub_' : ''}phone_theme`) }],
   // Shown on the phone page and the glasses at start, and sent to the bridge (x-glass-client).
   define: {
     __APP_VERSION__: JSON.stringify(app.version),

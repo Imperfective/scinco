@@ -5,9 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
     <title>Orca Glass</title>
+    <script>
+      // The saved theme before the first paint (theme.ts does the same later, also from the Even app's storage).
+      // The key is the edition's (vite.config.ts fills it in).
+      (function () {
+        var c = ''
+        try { c = localStorage.getItem('__THEME_KEY__') || '' } catch (e) {}
+        if (c !== 'light' && c !== 'dark') c = 'system'
+        var dark = c === 'dark' || (c === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        var t = dark ? 'dark' : 'light'
+        document.documentElement.setAttribute('data-theme', t)
+        document.documentElement.setAttribute('data-theme-choice', c)
+        var m = document.querySelector('meta[name="color-scheme"]')
+        if (m) m.setAttribute('content', t)
+      })()
+    </script>
     <style>
       /*
-       * A messenger page: flat white (dark on a dark phone), near-black text, one deep teal, hairline dividers and bold
+       * A messenger page: flat white (black on a dark phone or with the 검정 theme), near-black text, one deep teal, hairline dividers and bold
        * names. Every message is a row on the left: a round avatar, the sender's name and time, then the text. Buttons are
        * badges (a soft teal tint with a bold teal label); the one main action of a place is solid teal.
        * Pretendard (SIL OFL 1.1, public/fonts/Pretendard-LICENSE.txt) ships with the app: no font is fetched from the web.
@@ -40,23 +55,26 @@
         --ease-out: cubic-bezier(.1, .9, .2, 1); --ease: cubic-bezier(.33, 0, .67, 1);
         --col: 760px;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          color-scheme: dark;
-          --base: #111315; --raised: #1b1e21; --fill: #1f2327; --fill-2: #2a2f34; --line: #25292d; --line-strong: #363c42;
-          --press: #ffffff0f; --hover: #ffffff08;
-          --text: #eef0f2; --soft: #b7bec6; --faint: #959da6;
-          --accent: #146b77; --accent-hover: #187885; --accent-press: #115c66; --accent-ink: #ffffff; --accent-text: #8fd8e0; --link: #7fd0d9;
-          --tint: #1a3238; --tint-hover: #1f3b42; --tint-on: #26464e;
-          --send-off: #23282d; --send-off-ink: #7c868f;
-          --band: #0f4049; --band-ink: #ffffff; --band-top: #000000;
-          --warn: #e0a53a; --warn-text: #f2c66d; --warn-tint: #3a2e15; --warn-tint-on: #4a3a19; --warn-line: #5c4a20;
-          --bad: #ff8a80; --danger-text: #ff9e96; --danger-tint: #3b1f1f; --danger-tint-hover: #4a2727;
-          --code-bg: #16191c; --code-head: #1f2327; --code-ink: #e8eaed; --inline: #262b30;
-          --me-av: #2a2f34; --me-av-ink: #b7bec6;
-          --smoke: #00000099;
-          --sh-float: 0 2px 10px #00000080, 0 0 0 1px #ffffff14; --sh-sheet: 0 -2px 20px #00000066;
-        }
+      /*
+       * The dark theme is black: a black page, sheets and menus a step lighter, grey fills a step above them. It is in use
+       * when <html data-theme="dark">: the 테마 setting is 검정, or 기본 on a dark phone (theme.ts and the script above).
+       */
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --base: #000000; --raised: #141618; --fill: #1a1c1f; --fill-2: #26292d; --line: #222427; --line-strong: #34373b;
+        --press: #ffffff14; --hover: #ffffff0a;
+        --text: #eef0f2; --soft: #b7bec6; --faint: #959da6;
+        --accent: #146b77; --accent-hover: #187885; --accent-press: #115c66; --accent-ink: #ffffff; --accent-text: #8fd8e0; --link: #7fd0d9;
+        --tint: #0f2b30; --tint-hover: #143439; --tint-on: #1b3f46;
+        --send-off: #1c1f22; --send-off-ink: #7c868f;
+        --band: #0f4049; --band-ink: #ffffff; --band-top: #000000;
+        --warn: #e0a53a; --warn-text: #f2c66d; --warn-tint: #2e2410; --warn-tint-on: #3d3015; --warn-line: #4f3f1b;
+        --bad: #ff8a80; --danger-text: #ff9e96; --danger-tint: #321818; --danger-tint-hover: #422222;
+        --code-bg: #0c0d0e; --code-head: #1a1c1f; --code-ink: #e8eaed; --inline: #1f2225;
+        --me-av: #26292d; --me-av-ink: #b7bec6;
+        --smoke: #000000a6;
+        /* No shadow shows on black: a faint light edge marks what floats. */
+        --sh-float: 0 2px 10px #000000, 0 0 0 1px #ffffff1f; --sh-sheet: 0 0 0 1px #ffffff14, 0 -2px 20px #00000080;
       }
 
       * { box-sizing: border-box; }
@@ -582,6 +600,7 @@
       <section id="settings" class="page" hidden>
         <div id="setinfo" class="infotop"></div>
         <section id="chatset" class="rows" hidden></section>
+        <section id="themebox" class="rows"></section>
         <section id="wakebox" class="box" hidden>
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg>헤이 신코</h2>
           <label class="check"><input type="checkbox" id="wake-on" /> <span id="wake-desc"></span></label>
