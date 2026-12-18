@@ -42,6 +42,8 @@
         /* One deep teal: solid for the main action, a pale tint with a bold teal label for every other button */
         --accent: #0b4f5a; --accent-hover: #0a4750; --accent-press: #083c44; --accent-ink: #ffffff; --accent-text: #0b4f5a; --link: #0e6f7c;
         --tint: #e4eef0; --tint-hover: #d8e7ea; --tint-on: #c9dee2;
+        /* The label of a soft badge that is selected (the mode in use), and the 작업 중 tag: the teal of the other badges here */
+        --sel-text: #0b4f5a; --work-tint: #e4eef0;
         --send-off: #e4e9ed; --send-off-ink: #6c7782;
         --switch-off: #cdd2d7; --knob: #ffffff;
         /* The info pages' band */
@@ -59,19 +61,22 @@
       /*
        * The dark theme is black: a black page, sheets and menus a step lighter, grey fills a step above them. It is in use
        * when <html data-theme="dark">: the 테마 setting is 검정, or 기본 on a dark phone (theme.ts and the script above).
+       * Quiet graphite: soft badges, chips and secondary buttons are dark grey with near-white labels; teal (a calmer one) is
+       * only what is selected, the main action, a switch that is on, and links. Amber and red are muted to sit on black.
        */
       :root[data-theme='dark'] {
         color-scheme: dark;
         --base: #000000; --raised: #141618; --fill: #1a1c1f; --fill-2: #26292d; --line: #222427; --line-strong: #34373b;
         --press: #ffffff14; --hover: #ffffff0a;
         --text: #eef0f2; --soft: #b7bec6; --faint: #959da6;
-        --accent: #146b77; --accent-hover: #187885; --accent-press: #115c66; --accent-ink: #ffffff; --accent-text: #8fd8e0; --link: #7fd0d9;
-        --tint: #0f2b30; --tint-hover: #143439; --tint-on: #1b3f46;
+        --accent: #33686f; --accent-hover: #3a6e75; --accent-press: #2c6067; --accent-ink: #ffffff; --accent-text: #e3e6e9; --link: #8ccad1;
+        --tint: #1f2226; --tint-hover: #272a2e; --tint-on: #2f3337;
+        --sel-text: #8ccad1; --work-tint: #17272a;
         --send-off: #1c1f22; --send-off-ink: #7c868f;
         --switch-off: #3d4146; --knob: #ffffff;
-        --band: #0f4049; --band-ink: #ffffff; --band-top: #000000;
-        --warn: #e0a53a; --warn-text: #f2c66d; --warn-tint: #2e2410; --warn-tint-on: #3d3015; --warn-line: #4f3f1b;
-        --bad: #ff8a80; --danger-text: #ff9e96; --danger-tint: #321818; --danger-tint-hover: #422222;
+        --band: #1a1d20; --band-ink: #ffffff; --band-top: #000000;
+        --warn: #d2a24e; --warn-text: #e6c88c; --warn-tint: #262119; --warn-tint-on: #312a1f; --warn-line: #3f3626;
+        --bad: #f08c84; --danger-text: #efa59e; --danger-tint: #2a1c1c; --danger-tint-hover: #352323;
         --code-bg: #0c0d0e; --code-head: #1a1c1f; --code-ink: #e8eaed; --inline: #1f2225;
         --me-av: #26292d; --me-av-ink: #b7bec6;
         --smoke: #000000a6;
@@ -184,7 +189,7 @@
       .nnote { color: var(--soft); }
       .ntag { flex: none; display: grid; place-items: center; width: 26px; height: 22px; font-size: 11px; line-height: 1; border-radius: 6px; background: var(--fill-2); color: var(--soft); }
       .ntag.answer { background: var(--warn-tint); color: var(--warn-text); }
-      .ntag.working { background: var(--tint); color: var(--accent-text); }
+      .ntag.working { background: var(--work-tint); color: var(--sel-text); }
       .ntag.answer { color: var(--warn); }
       .nfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 12px 8px; border-top: 1px solid var(--line); }
       .nfoot small { font-size: 12.5px; }
@@ -344,7 +349,7 @@
       #crow { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-height: 46px; }
       #modes { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; }
       #modes button { min-height: 44px; border: solid transparent; border-width: 6px 0; padding: 4px 10px; font-size: 13.5px; line-height: 1.4; background-color: transparent; color: var(--soft); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-      #modes button.on { background-color: var(--tint); color: var(--accent-text); font-weight: 700; }
+      #modes button.on { background-color: var(--tint); color: var(--sel-text); font-weight: 700; }
       #modes button:active { background-color: var(--press); }
       #modes button.on:active { background-color: var(--tint-on); }
       @media (hover: hover) { #modes button:hover { background-color: var(--hover); } #modes button.on:hover { background-color: var(--tint-hover); } }
