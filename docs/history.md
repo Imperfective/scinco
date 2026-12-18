@@ -22,3 +22,6 @@ passed on. In a session, only a plain "yes" or "allow" by itself does.
 
 **0.9.1**: the phone app looks and reads like a messenger with your own bot: message rows with a name and time, questions
 with reply buttons in the chat, a bot list like a chat list, and the Pretendard typeface. The glasses screens are unchanged.
+
+**0.9.2**: on the phone, the bot's work status is a notice pinned above the chat: one line folded, a list unfolded, and it can
+be closed and turned back on.
