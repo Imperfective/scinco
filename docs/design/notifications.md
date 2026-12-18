@@ -90,7 +90,10 @@ expanded 576×288; both views share one response, and a container name may appea
   the PC's, shared by every agent of its provider there, so it counts when any of them (an Orca bot, a worker, one of
   the bridge's bots; `orca agent list`) is working or waits for the owner, or changed in the last 5 hours (the short
   limit's window). A hub's idle account does not stand in for the one that is used; none in use, no line. A model's
-  own window (Fable's weekly) counts only when a bridge bot in use runs that model. A PC the hub reaches (`pcs.ts`, no bridge
+  own window (Fable's weekly) counts only when a bridge bot in use runs that model. Not seen, so not shown: use of an
+  account outside Orca (a terminal of its own, claude.ai, the desktop app) does not make it "in use", and a model's own
+  window never counts for Orca agents or paired PCs, where the line shows the account's window, which has more left
+  (multi-pc.md "Limits of a paired PC", "Not shown"). A PC the hub reaches (`pcs.ts`, no bridge
   of its own) counts through what it sends itself (1.0.7, docs/design/multi-pc.md "Limits of a paired PC"): the
   hub's view carries `limits`, one entry per such PC with its own accounts in use, named; the relay folds them in
   with the hub's `limit`, by the same rules (the lowest; the PC named in the expanded view when they differ). Only

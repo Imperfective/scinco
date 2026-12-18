@@ -84,34 +84,73 @@ on the PC. To cut off a PC you no longer hold, run `orca environment rm` on the 
 Orca does not give another PC's account limits (`orca account list` refuses `--environment`), so the PC sends them
 (1.0.7). What the owner sees is the 1.0.6 form: on the header of a bot or session that runs on that PC, the tightest
 window of that PC's account for that bot's tool (claude for Claude Code, codex for Codex), every window in 설정 and on
-the phone's settings page, and "한도 ?" when the reading is more than 30 minutes old. Nothing when that PC is off, when
-it sent nothing, or when the bot's tool has no reading.
+the phone's settings page, and "한도 ?" when the reading is more than 30 minutes old by the hub's clock (below). Nothing
+when that PC is off, when it sent nothing, or when the bot's tool has no reading.
 
 - **The sender** is a job that add-pc installs on the PC beside the tunnel: launchd, systemd or `nohup` on macOS and
   Linux (`hub-limits.sh`, Node.js reads the JSON: the system's, or the one Orca brings), a sign-in task "Scinco hub
   limits" on Windows (`hub-limits.ps1` in PowerShell 5.1, started without a window by `hub-limits.js`). Every 5 minutes
   it reads `orca account list --json` there and keeps only, per provider, when Orca read it and each window's percent
-  left, length and reset time: `{"v":1,"limits":{"claude":{"at":…,"windows":[{"kind":"weekly","left":87,"minutes":10080,"resetsAt":…}]}}}`.
+  left, length and reset time, and when it was sent, all by the PC's clock:
+  `{"v":1,"sent":…,"limits":{"claude":{"at":…,"windows":[{"kind":"weekly","left":87,"minutes":10080,"resetsAt":…}]}}}`.
   Emails, account names and ids never leave the PC. A model's own window (Fable) is left out: the hub cannot know which
-  model a paired PC's bot runs, so it shows the account's 5-hour, weekly or monthly window instead. Without Node.js
-  (macOS, Linux) add-pc says the limits will not show and adds no job; the PC is still added.
+  model a paired PC's bot runs, so it shows the account's 5-hour, weekly or monthly window instead (see "Not shown").
+  Without Node.js (macOS, Linux) add-pc says the limits will not show and adds no job; the PC is still added. With
+  systemd, add-pc turns on linger for the user (`loginctl enable-linger`, where allowed), with `--limits-only` too, so
+  the job keeps running after logout. With `nohup` (no launchd or systemd, e.g. WSL) the job and the tunnel run until
+  the PC restarts; `--remove` and running add-pc again end the process in the pid file only if its command line is still
+  the job's or the tunnel's (after a restart that number may belong to anything else), and the job's loop ends by
+  itself once its script is replaced or gone.
+- **The clock** of a paired PC may be wrong; the hub does not use it to decide whether a reading is fresh. A report
+  without `sent`, or whose `sent` is more than a day from the hub's clock, shows nothing. Otherwise the hub takes the
+  time it got the file (the file's modification time on the hub, written by the hub's own `mv`) as "now" for that PC:
+  a reading Orca made 2 minutes before the PC sent it counts as 2 minutes older than that arrival, and reset times move
+  by the same offset. So a PC hours ahead or behind shows its limit like any other PC, and when its job stops the
+  reading turns "한도 ?" after 30 minutes of hub time and drops out of the Widget. A reading the hub still finds dated
+  more than 5 minutes ahead of its own clock is not shown.
 - **The transport** is the add-pc SSH login, with a key of its own (`~/.ssh/scinco_limits`). On the hub its line in
-  `authorized_keys` is `restrict,command="…"`: whatever the PC asks, it runs one fixed command that writes at most
-  4097 bytes to `~/.config/scinco/pc-limits/<pc id>.json` (the id from the PC's name, as `pcId`), and nothing else: no
-  shell, no forwarding. Someone who steals that key can only overwrite that one PC's report, which the hub reads as
-  numbers only. No port and no secret is added.
+  `authorized_keys` is `restrict,command="exec sh -c '…'"`: whatever the PC asks, sshd runs that one fixed command
+  instead, in sh whatever the hub user's login shell is (fish, csh), as the tunnel's. It writes at most 4097 bytes to
+  `~/.config/scinco/pc-limits/<pc id>.json` (the id from the PC's name, as `pcId`), and nothing else. `restrict` takes
+  away forwarding, a pty and `~/.ssh/rc`. Someone who steals that key can only overwrite that one PC's report, which the
+  hub reads as numbers only. No port and no secret is added. When the check after saving fails, add-pc says why it may
+  be: an sshd older than OpenSSH 7.2 (no `restrict`), or one that reads keys from another file than
+  `~/.ssh/authorized_keys` (`AuthorizedKeysFile`).
+- **The hub's `authorized_keys`** is changed by one script that both add-pc scripts send (`KEYS_SH` in add-pc.sh,
+  the same text in add-pc.ps1; it also serves the 1.0.6 Windows sign-in key's removal). It takes out only lines that end
+  with add-pc's own key comment and adds its line; it never leaves fewer of the other lines. Under a lock
+  (`~/.ssh/.scinco-lock`, taken over when older than 2 minutes) it works from a snapshot, writes a copy whose line count
+  it checks, keeps the file's mode, and puts the copy in place only if the file is still that snapshot or that with lines
+  appended after it (ssh-copy-id): those are added back after. With nothing to take out it only appends (on a line of
+  its own when the file has no newline at the end; a missing file is made, readable by the user only). A link, a file
+  of someone else's, a failed step or a lock held over a minute: the file is left as it was, the hub says so and add-pc
+  stops with an error, keeping the PC's key and settings to try again.
 - **The hub** (`bridge/src/pc-limits.ts`) treats a report as untrusted: at most 4096 bytes, 8 providers, 6 windows each,
   integers in range, a known window kind; anything else and that PC shows nothing. `GET /limit?bot=pc-…[&session=…]`
   answers a bot or session on another PC (the app asks; an old bridge answers 404 and the app shows nothing). The
   Widget's view carries `limits` (notifications.md).
 - **In use**, for the Widget: a provider counts on a PC when any Orca agent of it there is working or changed in the last
-  5 hours. For a paired PC the hub sees that in the agent list it already reads from that PC's Orca; nothing more is sent.
-- `--remove` on the PC takes out the job, the key, its line on the hub and the report. Running add-pc again leaves one
-  job and one line.
+  5 hours (`updatedAt` of `orca agent list --json`, milliseconds; seconds or a date also read). For a paired PC the hub
+  sees that in the agent list it already reads from that PC's Orca; nothing more is sent.
+- `--remove` on the PC takes out the job, the job's key, its line on the hub and the report. On Windows, a sign-in key
+  that add-pc made for `--limits-only` (no tunnel of its own) goes too, with its line on the hub. Moving the job to
+  another hub with `--limits-only` keeps that sign-in key, and its line on the old hub stays (add-pc says so). Running
+  add-pc again leaves one job and one line, also when several PCs run it at once.
+- **The PC's name** gives its id on both sides. On Windows, PowerShell lowers letters differently from the hub's Node.js
+  for some names (a dotted capital I, a sigma, ẞ, cased letters outside Latin-1, Latin Extended-A, basic Greek and
+  Cyrillic): add-pc.ps1 then stops with a line that says so instead of sending under an id the hub never reads. Korean,
+  Japanese, Chinese, Arabic, Hebrew, Thai, Devanagari, emoji and accented Latin names are taken.
+- **Not shown** (by design, for now):
+  - Use outside Orca: a provider counts only through Orca agents and the bridge's bots. The same account used in a
+    terminal outside Orca, on claude.ai or in the desktop app does not make it "in use": with only that use, the Widget
+    shows no limit line while the account is being used up.
+  - A model's own window (Fable's weekly) for Orca agents and for paired PCs: it counts only for a bridge bot in use that
+    runs that model. When that window is the one running out, the Widget and a paired PC's bot show the account's window
+    instead, which has more left. The screen does not say so.
 - **Not covered:** PCs that only reach the hub by mail (the PC registered the hub, no add-pc). Their bots show no limit.
   PCs reached as SSH hosts of the hub's Orca neither.
 - The hub's bridge reads `~/.config/scinco/pc-limits` (`BRIDGE_PC_LIMITS_DIR`): the SSH login used by add-pc must be the
-  user the bridge runs as.
+  user the bridge runs as. The job and the hub must both be 1.0.7: the report needs `sent`.
 
 ## What works when something is off
 

@@ -173,7 +173,8 @@ powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https
 같은 줄이 그 PC 의 AI 계정 남은 한도를 5분마다 허브로 보내는 작업도 켭니다(퍼센트·창 길이·리셋 시각만, 이메일·계정 이름은
 안 보냄). 그래서 그 PC 의 봇 머리줄에도 한도가 나옵니다. macOS·Linux 는 Node.js 가 필요하고(Orca 에 들어 있음), 없으면 그렇다고
 알려 줍니다. 허브가 이미 다른 방법으로 아는 PC(Orca 에서 직접 연결)는 같은 줄 끝에 `--limits-only` 를 붙여 한도만 보내세요.
-메일로만 허브에 닿는 PC 는 한도가 나오지 않습니다.
+메일로만 허브에 닿는 PC 는 한도가 나오지 않습니다. Orca 밖(따로 연 터미널, claude.ai, 데스크톱 앱)에서 쓴 계정은 "사용 중"으로 잡히지 않고,
+모델 전용 한도(Fable 주간)는 브리지 봇에만 나옵니다.
 
 ### Windows (베타)
 
@@ -411,7 +412,9 @@ asked once. To undo it, put `--remove` in place of `<user>@<hub> 'Home PC'`.
 The same line starts a job that sends the hub what is left of that PC's AI accounts every 5 minutes (percentages, window
 lengths and reset times only; no email or account name), so its bots show their limit too. On macOS and Linux it needs
 Node.js (Orca brings one) and says so when there is none. For a PC the hub already reaches another way (paired by hand in
-Orca), add `--limits-only` at the end to send only the limits. PCs that reach the hub only by mail show no limit.
+Orca), add `--limits-only` at the end to send only the limits. PCs that reach the hub only by mail show no limit. An
+account used only outside Orca (a terminal of its own, claude.ai, the desktop app) does not count as in use, and a model's
+own limit (Fable's weekly) shows only for the bridge's bots.
 
 ### Windows (beta)
 
