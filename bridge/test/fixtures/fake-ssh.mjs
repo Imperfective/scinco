@@ -1,4 +1,5 @@
-// A stand-in for `ssh me@hub …` in the add-pc tests: the "hub" is the folder $FAKE_HUB on this machine.
+// A stand-in for `ssh me@hub …` in the add-pc tests: the "hub" is the folder $FAKE_HUB on this machine (and a second
+// hub, me@hub2.test, the folder $FAKE_HUB-2 when it exists).
 // Signing in works with a key that is in its authorized_keys, when $FAKE_HUB/open exists, or by "typing the
 // password" (any call without BatchMode). Commands run in its sh; -R really forwards. As on a real hub, the forwarded
 // port belongs to a session process of the hub, not to this client: if the client ends while $FAKE_HUB/cut exists
@@ -9,7 +10,7 @@ import { connect, createServer } from 'node:net'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const home = process.env.FAKE_HUB
+let home = process.env.FAKE_HUB
 const WIN = process.platform === 'win32'
 
 /** The hub's side of one connection: holds the port, runs the command, ends when the client is gone. */
@@ -60,12 +61,13 @@ function client() {
     else if (a !== '-T' && a !== '-n') host = a
   }
   const command = args.join(' ')
+  if (host === 'me@hub2.test' && existsSync(`${home}-2`)) home = `${home}-2`
   writeFileSync(join(home, 'ssh.log'), JSON.stringify({ pid: process.pid, host, opts, key, forward, command }) + '\n', { flag: 'a' })
   const die = (text) => {
     process.stderr.write(text + '\n')
     process.exit(255)
   }
-  if (host !== 'me@hub.test') die(`ssh: Could not resolve hostname ${host}: not known`)
+  if (host !== 'me@hub.test' && home === process.env.FAKE_HUB) die(`ssh: Could not resolve hostname ${host}: not known`)
   const keys = join(home, '.ssh', 'authorized_keys')
   const pub = key && existsSync(`${key}.pub`) ? readFileSync(`${key}.pub`, 'utf8').trim() : ''
   const line = pub && existsSync(keys) ? readFileSync(keys, 'utf8').split('\n').find((l) => l.includes(pub)) : undefined
@@ -74,7 +76,7 @@ function client() {
   const forced = line && /^(?:[^ ]*,)?command="([^"]*)"/.exec(line)?.[1]
   if (line && /^restrict[, ]/.test(line) && forward) die('remote port forwarding failed: administratively prohibited')
   const p = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
-    detached: true, stdio: 'inherit', windowsHide: true, env: { ...process.env, FAKE_SESSION: JSON.stringify({ forward, command: forced ?? command, client: process.pid }) },
+    detached: true, stdio: 'inherit', windowsHide: true, env: { ...process.env, FAKE_HUB: home, FAKE_SESSION: JSON.stringify({ forward, command: forced ?? command, client: process.pid }) },
   })
   p.on('exit', (code) => process.exit(code ?? 255))
   // Windows: the launcher that started this may be ended without a word.

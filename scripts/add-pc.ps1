@@ -107,29 +107,108 @@ function Add-ScincoPc {
   # A task runs hub-limits.ps1 every 5 minutes: it reads `orca account list --json` here and sends the hub only
   # percentages, window lengths, reset times and when Orca read them, per provider. It signs in with a key of its own
   # (scinco_limits): on the hub that key runs one fixed command, which writes this PC's report file and nothing else
-  # (no shell, no forwarding). add-pc.sh has the same line (a test compares them).
+  # (no shell, no forwarding), run as `exec sh -c '...'` whatever the hub user's login shell is. add-pc.sh has the same
+  # line (a test compares them).
   $forced = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && head -c 4097 > $d/PCID.$$ && mv -f $d/PCID.$$ $d/PCID.json'
   # The PC's id on the hub, from its name (bridge/src/pcs.ts pcId): JavaScript's \s, then trimmed and lower case.
+  # .NET lower-cases a few letters unlike JavaScript on the hub (a dotted I, a final sigma, letters newer than its
+  # tables), so a name gets an id here only when every letter that has a case is one of A-Z, Latin-1, Latin
+  # Extended-A without the dotted I, Greek without sigma, or Cyrillic A-YA; no unassigned characters; characters
+  # beyond 16 bits only from the emoji and CJK planes. Else '' (never a wrong id): add-pc then says so.
   function Get-PcId([string]$Name) {
-    $n = ($Name.Normalize([Text.NormalizationForm]::FormC) -replace '[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ').Trim(' ').ToLowerInvariant()
-    $h = [Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($n))
+    $n = ($Name.Normalize([Text.NormalizationForm]::FormC) -replace '[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ').Trim(' ')
+    for ($i = 0; $i -lt $n.Length; $i++) {
+      $c = $n[$i]; $u = [int]$c
+      if ([char]::IsSurrogate($c)) {
+        if (-not ($i + 1 -lt $n.Length -and [char]::IsSurrogatePair($c, $n[$i + 1]))) { return '' }
+        $cp = [char]::ConvertToUtf32($c, $n[$i + 1]); $i++
+        if (-not (($cp -ge 0x1F000 -and $cp -le 0x1FBFF) -or ($cp -ge 0x20000 -and $cp -le 0x3FFFF))) { return '' }
+        continue
+      }
+      $cat = [string][Globalization.CharUnicodeInfo]::GetUnicodeCategory($c)
+      if ($cat -eq 'OtherNotAssigned' -or $cat -eq 'LetterNumber' -or ($u -ge 0x24B6 -and $u -le 0x24E9)) { return '' }
+      $cased = ([char]::ToLowerInvariant($c) -cne $c) -or ([char]::ToUpperInvariant($c) -cne $c) -or $cat -eq 'UppercaseLetter' -or $cat -eq 'TitlecaseLetter'
+      $sure = ($u -lt 0x80) -or ($u -ge 0xC0 -and $u -le 0xFF -and $u -ne 0xD7 -and $u -ne 0xF7) -or ($u -ge 0x100 -and $u -le 0x17F -and $u -ne 0x130) -or
+        ($u -ge 0x386 -and $u -le 0x3CE -and $u -ne 0x3A3 -and $u -ne 0x3C2) -or ($u -ge 0x410 -and $u -le 0x44F)
+      if ($cased -and -not $sure) { return '' }
+    }
+    $h = [Security.Cryptography.SHA256]::Create().ComputeHash($utf8.GetBytes($n.ToLowerInvariant()))
     'pc-' + (-join ($h[0..3] | ForEach-Object { $_.ToString('x2') }))
   }
+  function Get-NameTrouble([string]$Name) {
+    "'$Name': Windows cannot work out the hub's id for some letters in this name (a dotted I, a sigma, or letters outside Latin, Greek and Cyrillic that have a case)"
+  }
   # Whether the hub's Orca already reaches a PC (a paired environment) of this name.
-  function Test-HubHas([string]$Id) {
+  function Test-HubHas([string]$Name) {
+    $id = Get-PcId $Name
     $r = Invoke-Hub $hub $o 'orca host list --json'
     try { $j = ConvertFrom-Json $r.Out } catch { return $false }
     $res = if ($null -ne $j.result) { $j.result } else { $j }
-    foreach ($x in @($res.hosts)) { if ($x -and $x.kind -eq 'environment' -and (Get-PcId ([string]$x.name)) -eq $Id) { return $true } }
+    foreach ($x in @($res.hosts)) {
+      if ($x -and $x.kind -eq 'environment' -and $(if ($id) { (Get-PcId ([string]$x.name)) -eq $id } else { [string]$x.name -ceq $Name })) { return $true }
+    }
     $false
   }
-  # For the hub's sh: takes out the lines of two keys and two report files, then adds $Line.
+  # The one way add-pc changes the hub's ~/.ssh/authorized_keys, the same text as KEYS_SH in add-pc.sh (a test compares
+  # them): the lines that end with " $M1" or " $M2" out, $LINE in, never one line of anyone else's less. Exits 3 or 4
+  # having changed nothing when it cannot be done safely.
+  $keysSh = @'
+cd || exit 4
+umask 077
+say() { echo "scinco: $*" >&2; }
+case "$M1$M2" in *[!a-z0-9-]*) say "not a key of add-pc"; exit 4 ;; esac
+case "$M1" in scinco-?*) ;; *) say "not a key of add-pc"; exit 4 ;; esac
+case "$M2" in scinco-?*) ;; *) say "not a key of add-pc"; exit 4 ;; esac
+mkdir -p .ssh || exit 4
+f=.ssh/authorized_keys l=.ssh/.scinco-lock t=.ssh/.scinco-new.$$ o=.ssh/.scinco-old.$$ w=.ssh/.scinco-was.$$
+n=0
+until mkdir "$l" 2>/dev/null; do
+  find "$l" -prune -mmin +2 -exec rmdir {} \; 2>/dev/null
+  n=$((n + 1))
+  if [ "$n" -gt 60 ]; then say "another add-pc is changing ~/.ssh/authorized_keys: it was left as it was"; exit 3; fi
+  sleep 1
+done
+trap 'rm -f "$t" "$o" "$w"; rmdir "$l" 2>/dev/null' EXIT
+mine() { m=$1; shift; grep "$@" -e " $M1\$" -e " $M2\$" "$m"; }
+if [ -f "$f" ] && mine "$f" -q; then
+  if [ -L "$f" ] || [ ! -O "$f" ]; then say "~/.ssh/authorized_keys is a link or not yours: it was left as it was"; exit 4; fi
+  ok=
+  for try in 1 2 3 4 5; do
+    # All is worked out from one snapshot; the file is replaced only if it is that snapshot, or that and more after it.
+    rm -f "$t" "$o" "$w"
+    cp -p "$f" "$w" || break
+    size=$(wc -c <"$w" | tr -d ' ')
+    keep=$(mine "$w" -c -v)
+    case "$keep$size" in ''|*[!0-9]*) break ;; esac
+    cp -p "$w" "$t" || break
+    mine "$w" -v >"$t"
+    [ $? -le 1 ] || break
+    if [ -n "$LINE" ]; then printf '%s\n' "$LINE" >>"$t" || break; keep=$((keep + 1)); fi
+    [ "$(wc -l <"$t" | tr -d ' ')" = "$keep" ] || break
+    ln "$f" "$o" 2>/dev/null || o=
+    if [ -n "$o" ]; then
+      [ "$(head -c "$size" "$o" | cksum)" = "$(cksum <"$w")" ] || continue
+    else
+      [ "$(cksum <"$f")" = "$(cksum <"$w")" ] || continue
+    fi
+    mv -f "$t" "$f" && ok=1
+    # Lines someone else appended meanwhile (ssh-copy-id) are in the old file: they go on the end of the new one.
+    if [ -n "$ok" ] && [ -n "$o" ] && [ "$(wc -c <"$o" | tr -d ' ')" -gt "$size" ]; then tail -c +$((size + 1)) "$o" >>"$f"; fi
+    break
+  done
+  if [ -z "$ok" ]; then say "could not change ~/.ssh/authorized_keys safely: it was left as it was"; exit 4; fi
+elif [ -n "$LINE" ]; then
+  if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then printf '\n' >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }; fi
+  printf '%s\n' "$LINE" >>"$f" || { say "could not add to ~/.ssh/authorized_keys"; exit 4; }
+fi
+'@
+  function Get-KeysScript([string]$M1, [string]$M2, [string]$Line = '') {
+    if ("$M1$M2" -cnotmatch '\A[a-z0-9-]+\z' -or $Line.Contains("`n")) { return "echo 'scinco: not a key of add-pc' >&2; exit 4`n" }
+    "M1=$M1`nM2=$M2`nLINE=`$(cat <<'SCINCO_LINE'`n$Line`nSCINCO_LINE`n)`n" + $keysSh.Replace("`r", '') + "`n"
+  }
+  # For the hub's sh: the job key's line ($Mark, and an earlier one) out, $Line in, and the report files away.
   function Get-LimitsHubScript([string]$Mark, [string]$OldMark, [string]$Id, [string]$OldId, [string]$Line = '') {
-    $s = "cd || exit 1`numask 077`nmkdir -p .ssh .config/scinco/pc-limits || exit 1`nf=.ssh/authorized_keys`n[ -f `"`$f`" ] || : > `"`$f`"`n" +
-      "grep -v -e ' $Mark`$' -e ' $OldMark`$' `"`$f`" > `"`$f.scinco`"; cat `"`$f.scinco`" > `"`$f`"; rm -f `"`$f.scinco`"`n" +
-      "rm -f .config/scinco/pc-limits/$Id.json .config/scinco/pc-limits/$OldId.json`n"
-    if ($Line) { $s += "echo '$Line' >> .ssh/authorized_keys`n" }
-    $s
+    (Get-KeysScript $Mark $OldMark $Line) + "mkdir -p .config/scinco/pc-limits && rm -f .config/scinco/pc-limits/$Id.json .config/scinco/pc-limits/$OldId.json`n"
   }
   function Stop-Limits {
     if (Get-ScheduledTask -TaskName $limitsTask -ErrorAction SilentlyContinue) {
@@ -140,42 +219,60 @@ function Add-ScincoPc {
     }
     Remove-Item -LiteralPath $limitsLoop, $limitsJob -Force -ErrorAction SilentlyContinue
   }
-  function Remove-Limits {
+  # 'ok', 'refused' (the hub would not change its authorized_keys: the key and the conf stay here, to try again) or
+  # 'unreachable'. -Moving: to another hub; the sign-in key is in use for that one, so it stays (and its line too).
+  function Remove-Limits([switch]$Moving) {
     $h = Read-Conf 'hub' $limitsConf; $mark = Read-Conf 'keymark' $limitsConf; $id = Read-Conf 'pcid' $limitsConf
     $login = Read-Conf 'login' $limitsConf; $loginMark = Read-Conf 'loginmark' $limitsConf
     Stop-Limits
     # A sign-in key made only for --limits-only goes too; the last sign-in with it takes its own line out.
-    $drop = $loginMark -and $loginMark -ne (Read-Conf 'keymark')
+    $drop = $loginMark -and $loginMark -ne (Read-Conf 'keymark') -and -not $Moving
     $other = if ($drop) { $loginMark } else { $mark }
-    if ($mark -and (Invoke-Hub $h (Get-SshOptions $login (Read-Conf 'sshport' $limitsConf)) (Get-LimitsHubScript $mark $other $id $id)).Code -eq 0) {
-      Say "+ limits job removed, here and on $h"
+    $r = if ($mark) { Invoke-Hub $h (Get-SshOptions $login (Read-Conf 'sshport' $limitsConf)) (Get-LimitsHubScript $mark $other $id $id) }
+    $code = if ($r) { $r.Code } else { 255 }
+    if ($code -eq 0) { Say "+ limits job removed, here and on $h" }
+    elseif ($code -eq 3 -or $code -eq 4) {
+      Say "! $h did not change its ~/.ssh/authorized_keys ($($r.Err.Trim())): nothing was changed there. Run this again later."
+      return 'refused'
     } else {
       Say "! could not reach ${h}: there, delete the lines that end with $mark$(if ($drop) { " or $loginMark" }) from ~/.ssh/authorized_keys, and ~/.config/scinco/pc-limits/$id.json"
     }
+    if ($Moving -and $loginMark) { Say "! the line of the sign-in key ($loginMark) stays on $h; delete it there if this computer no longer signs in to it" }
     Remove-Item -LiteralPath $limitsKey, "$limitsKey.pub", $limitsConf -Force -ErrorAction SilentlyContinue
     if ($drop) { Remove-Item -LiteralPath $login, "$login.pub" -Force -ErrorAction SilentlyContinue }
+    if ($code -eq 0) { 'ok' } else { 'unreachable' }
   }
-  # Starts (again) the task that sends this computer's limits to $hub as $Name. Says what went wrong, then returns $false.
+  # Starts (again) the task that sends this computer's limits to $hub as $Name. Says what went wrong, then returns
+  # 'failed', or 'refused' when the hub would not change its authorized_keys (nothing was changed there); 'ok'.
   function Install-Limits([string]$Name, [string]$Login, [string]$LoginMark) {
     $id = Get-PcId $Name
+    if (-not $id) { Say "! $(Get-NameTrouble $Name): the glasses will not show its limits. Give it a name without them to have them."; return 'failed' }
     $oldMark = Read-Conf 'keymark' $limitsConf; $oldId = Read-Conf 'pcid' $limitsConf
     # Running it again: one task, one line on the hub. Another hub: the old one's line goes first.
-    if ((Test-Path -LiteralPath $limitsConf) -and (Read-Conf 'hub' $limitsConf) -ne $hub) { Remove-Limits *> $null; $oldMark = ''; $oldId = '' }
+    if ((Test-Path -LiteralPath $limitsConf) -and (Read-Conf 'hub' $limitsConf) -ne $hub) {
+      if ((Remove-Limits -Moving) -eq 'refused') { Say "! the old hub kept this computer's line: run --remove, then this again."; return 'refused' }
+      $oldMark = ''; $oldId = ''
+    }
     Stop-Limits
     $keygen = Join-Path (Split-Path $ssh) 'ssh-keygen.exe'
     if (-not (Test-Path -LiteralPath $keygen)) { $keygen = "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe" }
     if (-not (Test-Path -LiteralPath $limitsKey)) {
       New-Item -ItemType Directory -Force -Path (Split-Path $limitsKey) | Out-Null
       $made = Invoke-Program $keygen @('-q', '-t', 'ed25519', '-N', '', '-C', ('scinco-limits-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)), '-f', $limitsKey)
-      if ($made.Code -ne 0) { Say "! ssh-keygen failed: the glasses will not show the limits of this computer's AI accounts"; return $false }
+      if ($made.Code -ne 0) { Say "! ssh-keygen failed: the glasses will not show the limits of this computer's AI accounts"; return 'failed' }
     }
     $public = [IO.File]::ReadAllText("$limitsKey.pub").Trim()
-    if ($public -notmatch '\Assh-ed25519 [A-Za-z0-9+/=]+ scinco-limits-[0-9a-f]{12}\z') { Say "! $limitsKey.pub was not made by add-pc. Move it away, then run this again."; return $false }
+    if ($public -notmatch '\Assh-ed25519 [A-Za-z0-9+/=]+ scinco-limits-[0-9a-f]{12}\z') { Say "! $limitsKey.pub was not made by add-pc. Move it away, then run this again."; return 'failed' }
     $mark = ($public -split ' ')[-1]
-    $line = 'restrict,command="' + $forced.Replace('PCID', $id) + '" ' + $public
+    $line = 'restrict,command="exec sh -c ''' + $forced.Replace('PCID', $id) + '''" ' + $public
     $old = if ($oldMark) { $oldMark } else { $mark }
     $was = if ($oldId) { $oldId } else { $id }
-    if ((Invoke-Hub $hub $o (Get-LimitsHubScript $mark $old $id $was $line)).Code -ne 0) { Say "! could not save the limits key on $hub"; return $false }
+    $saved = Invoke-Hub $hub $o (Get-LimitsHubScript $mark $old $id $was $line)
+    if ($saved.Code -eq 3 -or $saved.Code -eq 4) {
+      Say "! $hub did not change its ~/.ssh/authorized_keys ($($saved.Err.Trim())): nothing was changed there, and the limits task was not added."
+      return 'refused'
+    }
+    if ($saved.Code -ne 0) { Say "! could not save the limits key on $hub"; return 'failed' }
     $c = "hub=$hub`nsshport=$sshPort`npcid=$id`nkeymark=$mark`nkey=$limitsKey`nssh=$ssh`norca=$orca`nlogin=$Login`nloginmark=$LoginMark`n"
     [IO.File]::WriteAllText($limitsConf, $c, $utf8)
     [IO.File]::WriteAllText($limitsJob, @'
@@ -235,7 +332,8 @@ function ConvertTo-LimitReport([string]$Text) {
       if ($w.Count) { $out += '"' + $prop.Name + '":{"at":' + (Get-Round $x.updatedAt) + ',"windows":[' + ($w -join ',') + ']}' }
     }
   }
-  '{"v":1,"limits":{' + ($out -join ',') + '}}'
+  # sent: this computer's clock now (the hub measures the reading's age as sent - at, see add-pc.sh).
+  '{"v":1,"sent":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ',"limits":{' + ($out -join ',') + '}}'
 }
 $conf = @{}
 try {
@@ -268,7 +366,7 @@ for (;;) {
     $mins = [Math]::Max(1, [int]([int]$every / 60))
     if ($first -eq 0) {
       if ((Invoke-Hub $hub $o "head -c 7 .config/scinco/pc-limits/$id.json").Out -eq '{"v":1,') { Say "+ limits: sent to $hub, then every $mins minutes" }
-      else { Say "! $hub did not keep this computer's limits (its sshd may be older than OpenSSH 7.2). The task keeps trying." }
+      else { Say "! $hub did not keep this computer's limits: its sshd may be older than OpenSSH 7.2 (no `"restrict`"), or read keys from another file than ~/.ssh/authorized_keys (AuthorizedKeysFile). The task keeps trying." }
     } elseif ($first -eq 2) { Say "! could not read this computer's limits now (is Orca running?). The task tries again every $mins minutes." }
     else { Say "! could not send this computer's limits to $hub now. The task tries again every $mins minutes." }
     $line = (@('//B', '//Nologo', '//E:JScript', $limitsLoop, $every, $ps, $limitsJob) | ForEach-Object { "`"$_`"" }) -join ' '
@@ -285,7 +383,7 @@ for (;;) {
       Start-Process -FilePath $wscript -ArgumentList $line -WindowStyle Hidden
       if (-not $env:SCINCO_NO_SERVICE) { Say "! no sign-in task ($($_.Exception.Message.Trim())): the limits are sent until this computer restarts" }
     }
-    $true
+    'ok'
   }
 
   # After a network drop the hub keeps the dead SSH session for many minutes, and with it the tunnel's port, so every
@@ -314,7 +412,7 @@ for (;;) {
 
   if ($words -contains '--remove') {
     if (-not (Test-Path -LiteralPath $confFile) -and -not (Test-Path -LiteralPath $limitsConf)) { Stop-Here "this computer is not on a hub (no $confFile)" }
-    if (Test-Path -LiteralPath $limitsConf) { Remove-Limits }
+    if ((Test-Path -LiteralPath $limitsConf) -and (Remove-Limits) -eq 'refused') { Stop-Here 'the limits job stays until the hub lets its line go' }
     if (-not (Test-Path -LiteralPath $confFile)) { return }
     $hub = Read-Conf 'hub'; $envId = Read-Conf 'env'; $device = Read-Conf 'device'; $key = Read-Conf 'key'; $mark = Read-Conf 'keymark'
     $o = Get-SshOptions $key (Read-Conf 'sshport')
@@ -323,10 +421,14 @@ for (;;) {
     $clean = if ($envId) { "rc=0; orca environment rm --environment '$envId' >/dev/null || rc=1" } else { 'rc=0' }
     if ($mark) {
       # The last sign-in with this key takes the key's own line out of the hub's list.
-      $clean += "`nf=`"`$HOME/.ssh/authorized_keys`"; if [ -f `"`$f`" ]; then grep -v ' $mark`$' `"`$f`" > `"`$f.scinco`"; cat `"`$f.scinco`" > `"`$f`"; rm -f `"`$f.scinco`"; fi"
+      $clean += "`n" + (Get-KeysScript $mark $mark)
     }
     $done = (Invoke-Hub $hub $o "$clean`nexit `$rc").Code
-    if ($done -eq 0) { Say "+ removed from $hub" } else {
+    # 3, 4: the hub would not change its authorized_keys; said, and not a silent success at the end.
+    $keysKept = $done -eq 3 -or $done -eq 4
+    if ($done -eq 0) { Say "+ removed from $hub" } elseif ($keysKept) {
+      Say "! $hub did not change its ~/.ssh/authorized_keys: delete the line that ends with $mark there by hand"
+    } else {
       Say "! $(if ($done -eq 1) { "$hub did not remove it" } else { "could not reach $hub" }): run there: orca environment rm --environment '$(Read-Conf 'name')'"
       if ($mark -and $done -ne 1) { Say "! and delete the line that ends with $mark from ~/.ssh/authorized_keys there" }
     }
@@ -336,6 +438,7 @@ for (;;) {
     if ($mark) { Remove-Item -LiteralPath $key, "$key.pub" -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $confFile -Force
     Say '+ tunnel removed'
+    if ($keysKept) { Stop-Here "the line of this computer's key stays in ~/.ssh/authorized_keys on $hub (above)" }
     return
   }
 
@@ -409,14 +512,15 @@ for (;;) {
   # A PC the hub already reaches some other way (paired by hand, or an earlier add-pc whose conf is gone): no second
   # entry for it. --limits-only adds only the limits task, and leaves the connection to the hub as it is.
   if ($only) {
-    if (-not (Test-HubHas (Get-PcId $name))) { Stop-Here "$hub has no PC named '$name'. Give the name exactly as the glasses show it under PC." }
+    if (-not (Get-PcId $name)) { Stop-Here "$(Get-NameTrouble $name). Rename it in Orca on the hub and give that name here." }
+    if (-not (Test-HubHas $name)) { Stop-Here "$hub has no PC named '$name'. Give the name exactly as the glasses show it under PC." }
     # A sign-in key made by add-pc without a tunnel of its own is this task's: --remove takes it away too.
     $loginMark = if ($key -and -not (Test-Path -LiteralPath $confFile)) { $mark } else { '' }
-    if (-not (Install-Limits $name $key $loginMark)) { Stop-Here 'the limits task was not added' }
+    if ((Install-Limits $name $key $loginMark) -ne 'ok') { Stop-Here 'the limits task was not added' }
     Say "+ ${name}: its limits show on the glasses within a few minutes. The connection to the hub was left as it was."
     return
   }
-  if (-not (Test-Path -LiteralPath $confFile) -and (Test-HubHas (Get-PcId $name))) {
+  if (-not (Test-Path -LiteralPath $confFile) -and (Test-HubHas $name)) {
     Stop-Here "$hub already has a PC named '$name', added some other way. To send it only this computer's limits, run the same line with --limits-only. (A leftover of an earlier add-pc? Remove it on the hub first: orca environment rm --environment '$name')"
   }
 
@@ -498,8 +602,9 @@ for (;;) {
   if ((Invoke-Hub $hub $o "orca bot list --environment '$envId' --json").Out -notmatch '"ok":\s*true') {
     Stop-Here "the hub saved it but cannot reach the Orca here yet. Check that port $port is Orca's, then run this again."
   }
-  [void](Install-Limits $name $key '')
+  $limits = Install-Limits $name $key ''
   Say "+ $name is on the hub. It shows up on the glasses under PC within half a minute."
+  if ($limits -eq 'refused') { Stop-Here "$hub did not take the limits key (above): the PC is on the hub, its limits are not" }
 }
 try { Add-ScincoPc @args } catch {
   # The reason is already on the screen: no PowerShell error block after it, but a failing exit code.

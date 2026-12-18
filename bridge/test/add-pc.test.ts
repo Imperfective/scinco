@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer as createWeb } from 'node:http'
 import { connect, createServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -245,15 +245,16 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.doesNotMatch(pc.report()!, /@|example|acc-|email|account/i)
       const limitLines = () => pc.keys().split('\n').filter((l) => l.startsWith('restrict,command='))
       assert.equal(limitLines().length, 1)
-      assert.match(limitLines()[0], new RegExp(`\\$d/${pcId('집 PC')}\\.json" ssh-ed25519 \\S+ scinco-limits-[0-9a-f]{12}$`))
-      // The job's key does nothing else: no shell, no forwarding.
+      assert.match(limitLines()[0], new RegExp(`\\$d/${pcId('집 PC')}\\.json'" ssh-ed25519 \\S+ scinco-limits-[0-9a-f]{12}$`))
+      // The line keeps the job's key to its one command and takes forwarding away. What is checked here is the line as
+      // fixtures/fake-ssh.mjs reads it (a forced command, `restrict`), not a real sshd.
       const job = join(pc.dirs.home, '.ssh', 'scinco_limits')
       const tried = spawnSync(process.execPath, [FAKE_SSH, '-o', 'BatchMode=yes', '-i', job, 'me@hub.test', 'echo', 'pwned', '>', 'pwned.txt'], { env: { ...process.env, FAKE_HUB: pc.dirs.hub, FAKE_HUB_SH: shell('sh') ?? '' }, input: 'not json', encoding: 'utf8' })
       assert.equal(tried.status, 0)
-      assert.ok(!existsSync(join(pc.dirs.hub, 'pwned.txt')), 'the command asked for did not run')
+      assert.ok(!existsSync(join(pc.dirs.hub, 'pwned.txt')), 'the fake ssh ran the line\'s command, not the one asked for')
       assert.equal(parseReport(pc.report()!), undefined, 'what it wrote instead shows nothing')
       const forward = spawnSync(process.execPath, [FAKE_SSH, '-o', 'BatchMode=yes', '-i', job, '-R', '127.0.0.1:47999:127.0.0.1:1', 'me@hub.test', 'true'], { env: { ...process.env, FAKE_HUB: pc.dirs.hub }, encoding: 'utf8' })
-      assert.notEqual(forward.status, 0)
+      assert.notEqual(forward.status, 0, 'the fake ssh refuses forwarding to a restrict line')
       // The job keeps sending (every 2 s here).
       for (let i = 0; i < 40 && !parseReport(pc.report() ?? ''); i++) await sleep(250)
       assert.ok(parseReport(pc.report()!), 'sent again by the job')
@@ -322,11 +323,43 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.equal(pc.keys().split('\n').filter((l) => l.startsWith('restrict,command=')).length, 1)
       assert.equal(pc.jobs(), 1)
 
+      // The same PC, now to another hub: the job moves there and the first hub keeps none of it. (On Windows the sign-in
+      // key made for --limits-only was deleted half way through this, and the second hub got nothing.)
+      const hub2 = `${pc.dirs.hub}-2`
+      mkdirSync(join(hub2, 'bin'), { recursive: true })
+      writeFileSync(join(hub2, 'bin', 'orca'), readFileSync(join(pc.dirs.hub, 'bin', 'orca')))
+      chmodSync(join(hub2, 'bin', 'orca'), 0o755)
+      writeFileSync(join(hub2, 'state.json'), readFileSync(join(pc.dirs.hub, 'state.json')))
+      if (kind === 'sh') writeFileSync(join(hub2, 'open'), '')
+      const keysOf = (hub: string) => (existsSync(join(hub, '.ssh', 'authorized_keys')) ? readFileSync(join(hub, '.ssh', 'authorized_keys'), 'utf8') : '')
+      const reportOn2 = () => existsSync(join(hub2, '.config', 'scinco', 'pc-limits', `${pcId('집 PC')}.json`))
+      const moved = await pc.paste((l) => {
+        const m = l.replace('me@hub.test', 'me@hub2.test')
+        return kind === 'sh' ? `${m} --limits-only` : m.replace(/"$/, ' --limits-only"')
+      })
+      assert.equal(moved.code, 0, moved.out)
+      assert.match(moved.out, /limits: sent to me@hub2\.test/)
+      assert.ok(reportOn2(), 'the second hub has the report')
+      assert.equal(pc.report(), undefined, 'the first hub has it no more')
+      assert.doesNotMatch(pc.keys(), /scinco-limits/, 'nor the job\'s line')
+      assert.equal(keysOf(hub2).split('\n').filter((l) => l.startsWith('restrict,command=')).length, 1)
+      assert.equal(pc.jobs(), 1)
+      if (kind === 'ps1') {
+        assert.ok(existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')), 'the sign-in key is still here')
+        assert.match(moved.out, /the line of the sign-in key \(scinco-[0-9a-f]{12}\) stays on me@hub\.test/)
+      }
+      rmSync(join(hub2, '.config', 'scinco', 'pc-limits', `${pcId('집 PC')}.json`))
+      for (let i = 0; i < 40 && !reportOn2(); i++) await sleep(250)
+      assert.ok(reportOn2(), 'the job sends to the second hub')
+      assert.equal(pc.report(), undefined, 'and not to the first')
+
       const gone = await pc.remove()
       assert.equal(gone.code, 0, gone.out)
       assert.doesNotMatch(gone.out, /tunnel removed/)
-      assert.equal(pc.report(), undefined)
-      assert.doesNotMatch(pc.keys(), /scinco-/, kind === 'ps1' ? 'the sign-in key made for it goes too' : 'its key')
+      assert.match(gone.out, /limits job removed, here and on me@hub2\.test/)
+      assert.ok(!reportOn2())
+      assert.doesNotMatch(keysOf(hub2), /scinco-/, kind === 'ps1' ? 'the sign-in key made for it goes too' : 'its key')
+      if (kind === 'ps1') assert.ok(!existsSync(join(pc.dirs.home, '.ssh', 'scinco_hub')))
       assert.deepEqual(Object.keys(pc.hubState().envs), ['e-1'], 'the hand-made pairing stays')
       assert.deepEqual(readdirSync(join(pc.t, 'conf')), [])
     } finally {
@@ -355,6 +388,37 @@ test('add-pc.sh without Node.js: the PC is added and it says the limits will not
   }
 })
 
+test('a pid file from before a restart: the process that has that number now is left alone', { skip: !shell('bash') && 'no bash' }, async () => {
+  const sh = read('add-pc.sh')
+  const fn = sh.slice(sh.indexOf('kill_pidfile() {'), sh.indexOf('\n}\n', sh.indexOf('kill_pidfile() {')) + 3)
+  const t = mkdtempSync(join(tmpdir(), 'scinco-pid-'))
+  try {
+    writeFileSync(join(t, 'lib.sh'), fn)
+    writeFileSync(join(t, 'hub-limits.sh'), 'sleep 30\n')
+    // Two processes that run on: one is the job (its script in its command line), the other just has its number.
+    const start = (what: string) => spawnSync(shell('bash')!, ['-c', `cd "$0" && { nohup ${what} </dev/null >/dev/null 2>&1 & echo $!; }`, t.replaceAll('\\', '/')], { encoding: 'utf8' }).stdout.trim()
+    const job = start('bash hub-limits.sh'), other = start('sleep 30')
+    const alive = (p: string) => spawnSync(shell('bash')!, ['-c', `kill -0 ${p}`]).status === 0
+    assert.ok(alive(job) && alive(other))
+    const stop = (pid: string, ...patterns: string[]) => {
+      writeFileSync(join(t, 'x.pid'), `${pid}\n`)
+      const r = spawnSync(shell('bash')!, ['-c', '. "$0"; kill_pidfile "$@"', join(t, 'lib.sh').replaceAll('\\', '/'), join(t, 'x.pid').replaceAll('\\', '/'), ...patterns], { encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      assert.ok(!existsSync(join(t, 'x.pid')), 'the pid file goes either way')
+    }
+    stop(other, 'hub-limits.sh', '127.0.0.1:47001:127.0.0.1:')
+    await sleep(300)
+    assert.ok(alive(other), 'not the job: left running')
+    stop(job, '127.0.0.1:47001:127.0.0.1:', 'hub-limits.sh')
+    for (let i = 0; i < 20 && alive(job); i++) await sleep(100)
+    assert.ok(!alive(job), 'the job: ended')
+    for (const bad of ['', 'abc', '1 2']) stop(bad, 'x')
+    spawnSync(shell('bash')!, ['-c', `kill ${other}`])
+  } finally {
+    rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  }
+})
+
 // ---------- the limits job: the same report and the same PC id from both scripts and the hub ----------
 
 const read = (f: string) => readFileSync(file(`../../scripts/${f}`), 'utf8').replaceAll('\r\n', '\n')
@@ -365,27 +429,46 @@ test('both scripts give the job\'s key the same single command', () => {
   assert.equal(a, b)
   assert.doesNotMatch(a, /["'`\\]/, 'nothing to escape in authorized_keys')
   assert.match(a, /head -c 4097 > \$d\/PCID\.\$\$ && mv -f \$d\/PCID\.\$\$ \$d\/PCID\.json$/)
+  // Run by sh whatever the login shell of the hub is (fish or csh would not take `$$` or `&&` the same way).
+  assert.match(read('add-pc.sh'), /^  line="restrict,command=\\"exec sh -c '\$\{forced\/\/PCID\/\$id\}'\\" \$pub"$/m)
+  assert.match(read('add-pc.ps1'), /^    \$line = 'restrict,command="exec sh -c ''' \+ \$forced\.Replace\('PCID', \$id\) \+ '''" ' \+ \$public$/m)
 })
 
-test('the PC id: add-pc.sh, add-pc.ps1 and the hub agree', { skip: !WIN && 'Windows only (PowerShell 5.1)' }, () => {
-  const names = ['집 PC', '  Home   PC ', 'HOME\u00a0pc', 'Cafe\u0301 Desk', 'Café\u3000Desk', 'Ünïcode Box', 'a'.repeat(60)]
+/** PowerShell, where there is one: 5.1 on Windows, pwsh (7) elsewhere. add-pc.ps1 runs on 5.1 only. */
+const POWERSHELL = WIN ? 'powershell.exe' : spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0 ? 'pwsh' : null
+const runPs = (script: string, ...args: string[]) => spawnSync(POWERSHELL!, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { encoding: 'utf8', windowsHide: true })
+
+test('the PC id: add-pc.sh, add-pc.ps1 and the hub agree, or add-pc.ps1 refuses the name', () => {
+  // Names PowerShell must take: the scripts people name their PCs in.
+  const common = ['집 PC', '  Home   PC ', 'HOME\u00a0pc', 'Cafe\u0301 Desk', 'Café\u3000Desk', 'Ünïcode Box', 'a'.repeat(60), 'Œuvre ÿ Ÿ ı ſ',
+    'Москва ПК', 'Ελλάδα', '東京 PC', '北京办公室', 'とうきょう', 'مكتب', 'משרד', 'สำนักงาน', 'कार्यालय', '🍎 Mac', '𠀀 desk', 'x\u2003y\u2028z\ufeff']
+  // Names whose letters .NET and JavaScript may lower differently: the same id, or refused.
+  const hard = ['İstanbul PC', 'ΣΣ', 'Straẞe', 'ΌΣΟΣ', 'Ἀθῆναι', 'Ǆ desk', 'ǅ', 'K\u212a', 'µ', 'Հայաստան', 'ᏣᎳᎩ', 'ꭰ', 'ᲒᲔᲝ', 'ⴂ',
+    '𐐔𐐯', 'Ⓐ box', 'ＡＢＣ ｄｅｆ', 'Ⅻ PC', 'ⅻ', 'ǰ', 'ﬀ', 'ŉ', 'Ꞵ', 'ꙋ', 'Ⱥ', 'ɐ', 'ᾈ', 'ᵹ', '\u0378', '\ud801\udc00 X', 'e\u0301\u0302 mark']
+  const names = [...common, ...hard]
+  // add-pc.sh works the id out with Node.js, as the hub does: the same id for every name, on every system.
+  const js = /^PCID_JS='(.*)'$/m.exec(read('add-pc.sh'))![1]
+  const fromSh = names.map((n) => spawnSync(process.execPath, ['-e', `${js}; process.stdout.write(id(process.argv[1]))`, n], { encoding: 'utf8' }).stdout)
+  assert.deepEqual(fromSh, names.map(pcId))
+  if (!POWERSHELL) return
   const t = mkdtempSync(join(tmpdir(), 'scinco-id-'))
   try {
-    const js = /^PCID_JS='(.*)'$/m.exec(read('add-pc.sh'))![1]
     const ps = /^  function Get-PcId[^]*?\n  \}\n/m.exec(read('add-pc.ps1'))![0]
     writeFileSync(join(t, 'names.json'), JSON.stringify(names))
-    writeFileSync(join(t, 'id.ps1'), `$utf8 = New-Object Text.UTF8Encoding($false)\n${ps}\n(ConvertFrom-Json ([IO.File]::ReadAllText($args[0], $utf8))) | ForEach-Object { Get-PcId $_ }\n`)
-    const fromPs = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(t, 'id.ps1'), join(t, 'names.json')], { encoding: 'utf8', windowsHide: true })
-    assert.equal(fromPs.status, 0, fromPs.stderr)
-    const fromSh = names.map((n) => spawnSync(process.execPath, ['-e', `${js}; process.stdout.write(id(process.argv[1]))`, n], { encoding: 'utf8' }).stdout)
-    assert.deepEqual(fromSh, names.map(pcId))
-    assert.deepEqual(fromPs.stdout.trim().split(/\r?\n/), names.map(pcId))
+    writeFileSync(join(t, 'id.ps1'), `$utf8 = New-Object Text.UTF8Encoding($false)\n${ps}\n(ConvertFrom-Json ([IO.File]::ReadAllText($args[0], $utf8))) | ForEach-Object { '<' + (Get-PcId $_) + '>' }\n`)
+    const r = runPs(join(t, 'id.ps1'), join(t, 'names.json'))
+    assert.equal(r.status, 0, r.stderr)
+    const fromPs = r.stdout.trim().split(/\r?\n/).map((l) => l.slice(1, -1))
+    assert.equal(fromPs.length, names.length)
+    names.forEach((n, i) => assert.ok(fromPs[i] === pcId(n) || fromPs[i] === '', `${JSON.stringify(n)}: ${fromPs[i]} on Windows, ${pcId(n)} on the hub`))
+    assert.deepEqual(fromPs.slice(0, common.length), common.map(pcId), 'every common name is taken')
+    for (const n of ['İstanbul PC', 'ΣΣ', 'Straẞe']) assert.equal(fromPs[names.indexOf(n)], '', `${n}: refused, with a line that says why`)
   } finally {
     rmSync(t, { recursive: true, force: true })
   }
 })
 
-test('the report: both scripts send the same bytes, numbers only, that the hub reads', { skip: !WIN && 'Windows only (PowerShell 5.1)' }, () => {
+test('the report: both scripts send the same bytes, numbers only, that the hub reads', () => {
   const sh = read('add-pc.sh')
   const js = sh.slice(sh.indexOf(`cat >"$LJS" <<'JS'\n`) + `cat >"$LJS" <<'JS'\n`.length, sh.indexOf('\nJS\n'))
   const ps1 = read('add-pc.ps1')
@@ -415,10 +498,16 @@ test('the report: both scripts send the same bytes, numbers only, that the hub r
     for (const [k, v] of Object.entries(cases)) {
       writeFileSync(join(t, `${k}.json`), JSON.stringify(v))
       const a = spawnSync(process.execPath, [join(t, 'read.cjs')], { input: JSON.stringify(v), encoding: 'utf8' })
-      const b = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(t, 'job.ps1'), '-From', join(t, `${k}.json`)], { encoding: 'utf8', windowsHide: true })
       assert.equal(a.status, 0, `${k}: ${a.stderr}`)
-      assert.equal(b.status, 0, `${k}: ${b.stderr}`)
-      assert.equal(b.stdout.replace(/\r?\n$/, ''), a.stdout.replace(/\n$/, ''), k)
+      // When it was sent, by this PC's clock (the hub goes by when it got it): the one field the two may tell apart.
+      const sent = /^\{"v":1,"sent":(\d+),/.exec(a.stdout)
+      assert.ok(sent && Math.abs(Number(sent[1]) - Date.now()) < 60_000, a.stdout)
+      if (POWERSHELL) {
+        const b = runPs(join(t, 'job.ps1'), '-From', join(t, `${k}.json`))
+        assert.equal(b.status, 0, `${k}: ${b.stderr}`)
+        const same = (x: string) => x.replace(/\r?\n$/, '').replace(/"sent":\d+/, '"sent":0')
+        assert.equal(same(b.stdout), same(a.stdout), k)
+      }
       assert.ok(parseReport(a.stdout), `${k}: ${a.stdout}`)
       assert.doesNotMatch(a.stdout, /@|example|acc-|email/)
       out[k] = a.stdout
@@ -429,13 +518,254 @@ test('the report: both scripts send the same bytes, numbers only, that the hub r
     assert.deepEqual(edges.get('acp-x')!.windows.map((x) => [x.left, x.minutes]), [[100, 10080]])
     assert.ok(!edges.has('Gemini') && !edges.has('old') && !edges.has('none'))
     assert.equal(edges.size, 8, 'at most 8 providers')
-    assert.equal(out.empty, '{"v":1,"limits":{}}\n', 'nothing read: an empty report, the hub shows nothing')
+    assert.match(out.empty, /^\{"v":1,"sent":\d+,"limits":\{\}\}\n$/, 'nothing read: an empty report, the hub shows nothing')
     for (const bad of ['', 'not json', '{"ok":false,"error":{"message":"x"}}']) {
       writeFileSync(join(t, 'bad.json'), bad)
       assert.notEqual(spawnSync(process.execPath, [join(t, 'read.cjs')], { input: bad }).status, 0, bad)
-      assert.notEqual(spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(t, 'job.ps1'), '-From', join(t, 'bad.json')], { windowsHide: true }).status, 0, bad)
+      if (POWERSHELL) assert.notEqual(runPs(join(t, 'job.ps1'), '-From', join(t, 'bad.json')).status, 0, bad)
     }
   } finally {
     rmSync(t, { recursive: true, force: true })
+  }
+})
+
+// ---------- the hub's ~/.ssh/authorized_keys: add-pc takes out only its own lines ----------
+
+/** The hub script both add-pc scripts send to change authorized_keys (keys_script in add-pc.sh), run in a fake home. */
+function keysHub() {
+  const t = mkdtempSync(join(tmpdir(), 'scinco-keys-'))
+  const sh = read('add-pc.sh')
+  const lib = join(t, 'keys.sh')
+  writeFileSync(lib, sh.slice(sh.indexOf("NL='\n'\nKEYS_SH="), sh.indexOf('\n}\n', sh.indexOf('keys_script() {')) + 3))
+  const home = join(t, 'home')
+  mkdirSync(join(home, '.ssh'), { recursive: true })
+  const f = join(home, '.ssh', 'authorized_keys')
+  const fake = join(t, 'fake')
+  mkdirSync(fake)
+  const slash = (s: string) => s.replaceAll('\\', '/')
+  const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+    const e: NodeJS.ProcessEnv = { ...process.env, HOME: slash(home), ...extra }
+    for (const k of Object.keys(e)) if (/^path$/i.test(k)) delete e[k]
+    e.PATH = [fake, join(shell('sh')!, '..'), process.env.PATH].join(delimiter)
+    return e
+  }
+  /** The script for: lines ending with m1 or m2 out, `line` in. */
+  const script = (m1: string, m2: string, line = '') => spawnSync(shell('bash')!, ['-c', '. "$0"; keys_script "$@"', slash(lib), m1, m2, line], { encoding: 'utf8' }).stdout
+  const run = (m1: string, m2: string, line = '', extra?: NodeJS.ProcessEnv) => spawnSync(shell('sh')!, ['-s'], { input: script(m1, m2, line), cwd: home, env: env(extra), encoding: 'utf8' })
+  const runAsync = (m1: string, m2: string, line = '') => new Promise<number | null>((done) => {
+    const p = spawn(shell('sh')!, ['-s'], { cwd: home, env: env(), stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+    p.on('exit', done)
+    p.stdin.end(script(m1, m2, line))
+  })
+  /** A tool of the hub that fails (or does what `body` says), first on its PATH. */
+  const breakTool = (name: string, body = 'exit 1') => {
+    writeFileSync(join(fake, name), `#!/bin/sh\n${body}\n`)
+    chmodSync(join(fake, name), 0o755)
+  }
+  return {
+    t, f, script, run, runAsync, breakTool,
+    put: (s: string) => writeFileSync(f, s),
+    get: () => (existsSync(f) ? readFileSync(f, 'utf8') : undefined),
+    left: () => readdirSync(join(home, '.ssh')).filter((n) => n !== 'authorized_keys'),
+    close: () => rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }),
+  }
+}
+const noSh = !shell('sh') || !shell('bash') ? 'no sh and bash' : false
+const K = (n: string) => `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${n} `
+const OWN = `${K('own')}owner@laptop`, BACKUP = `${K('backup')}backup-key`
+const OURS = `restrict,command="exec sh -c 'true'" ${K('job')}scinco-limits-0123456789ab`
+const NEW = `restrict,command="exec sh -c 'true'" ${K('job2')}scinco-limits-ba9876543210`
+
+test('both scripts send the hub the same authorized_keys script', { skip: noSh }, () => {
+  const ps1 = read('add-pc.ps1')
+  const ps = /^  \$keysSh = @'\n[^]*?\n'@\n  function Get-KeysScript[^]*?\n  \}\n/m.exec(ps1)![0]
+  const hub = keysHub()
+  try {
+    const cases: Array<[string, string, string]> = [['scinco-limits-0123456789ab', 'scinco-limits-ba9876543210', NEW], ['scinco-0123456789ab', 'scinco-0123456789ab', ''], ['scinco-0123456789ab', 'x$(touch y)', '']]
+    if (POWERSHELL) {
+      writeFileSync(join(hub.t, 'k.ps1'), `${ps}\n$a = $args; [Console]::Out.Write((Get-KeysScript $a[0] $a[1] $a[2]))\n`)
+      for (const c of cases) {
+        // An empty argument does not reach a script through -File in 5.1: none is the same as empty.
+        const r = runPs(join(hub.t, 'k.ps1'), ...c.filter(Boolean))
+        assert.equal(r.status, 0, r.stderr)
+        assert.equal(r.stdout, hub.script(...c), c.join(' '))
+      }
+    }
+    assert.match(hub.script(...cases[0]), /^M1=scinco-limits-0123456789ab\nM2=scinco-limits-ba9876543210\nLINE=\$\(cat <<'SCINCO_LINE'\nrestrict,command="exec sh -c 'true'" ssh-ed25519 \S+ scinco-limits-ba9876543210\nSCINCO_LINE\n\)\ncd \|\| exit 4\n/)
+  } finally {
+    hub.close()
+  }
+})
+
+test('the hub\'s authorized_keys: our lines out, ours in, every other line kept', { skip: noSh }, () => {
+  const hub = keysHub()
+  const m1 = 'scinco-limits-0123456789ab', m2 = 'scinco-limits-ba9876543210'
+  try {
+    const ok = (r: ReturnType<typeof hub.run>) => assert.equal(r.status, 0, r.stderr)
+    // Others before and after ours: ours replaced, at the end.
+    hub.put(`${OWN}\n${OURS}\n# a comment\n\n${BACKUP}\n`)
+    ok(hub.run(m1, m2, NEW))
+    assert.equal(hub.get(), `${OWN}\n# a comment\n\n${BACKUP}\n${NEW}\n`)
+    // Again: still one.
+    ok(hub.run(m1, m2, NEW))
+    assert.equal(hub.get(), `${OWN}\n# a comment\n\n${BACKUP}\n${NEW}\n`)
+    // No newline at the end, nothing of ours: added on a line of its own.
+    hub.put(`${OWN}\n${BACKUP}`)
+    ok(hub.run(m1, m2, NEW))
+    assert.equal(hub.get(), `${OWN}\n${BACKUP}\n${NEW}\n`)
+    // No newline at the end, ours last.
+    hub.put(`${OWN}\n${OURS}`)
+    ok(hub.run(m1, m2, NEW))
+    assert.equal(hub.get(), `${OWN}\n${NEW}\n`)
+    // A line that only has our mark inside it, or one like ours with more after it, is not ours.
+    const near = `${K('x')}${m1} more`, inside = `${K('y')}a-${m1}`
+    hub.put(`${near}\n${inside}\n${OURS}\n`)
+    ok(hub.run(m1, m2))
+    assert.equal(hub.get(), `${near}\n${inside}\n`)
+    // No file: made, with our line only (and no one else can read it).
+    rmSync(hub.f)
+    ok(hub.run(m1, m2, NEW))
+    assert.equal(hub.get(), `${NEW}\n`)
+    if (!WIN) assert.equal(statSync(hub.f).mode & 0o777, 0o600)
+    // A file with only our line: removing it leaves an empty file.
+    ok(hub.run(m1, m2))
+    assert.equal(hub.get(), '')
+    // Removing when nothing is ours, or there is no file: nothing changes.
+    hub.put(`${OWN}\n`)
+    ok(hub.run(m1, m2))
+    assert.equal(hub.get(), `${OWN}\n`)
+    rmSync(hub.f)
+    ok(hub.run(m1, m2))
+    assert.equal(hub.get(), undefined)
+    // Its mode stays as it was.
+    if (!WIN) {
+      hub.put(`${OWN}\n${OURS}\n`)
+      chmodSync(hub.f, 0o640)
+      ok(hub.run(m1, m2, NEW))
+      assert.equal(statSync(hub.f).mode & 0o777, 0o640)
+    }
+    // Someone appends a key just before the new file takes the old one's place: it is added back after.
+    const late = `${K('late')}late@desk`
+    hub.put(`${OWN}\n${OURS}\n`)
+    hub.breakTool('mv', `printf '%s\\n' '${late}' >>.ssh/authorized_keys; PATH="\${PATH#*:}" exec mv "$@"`)
+    ok(hub.run(m1, m2, NEW))
+    rmSync(join(hub.t, 'fake', 'mv'))
+    assert.equal(hub.get(), `${OWN}\n${NEW}\n${late}\n`)
+    // Someone rewrites the file meanwhile (not only appends): worked out again from what they wrote.
+    hub.put(`${OWN}\n${OURS}\n${BACKUP}\n`)
+    hub.breakTool('ln', `printf '%s\\n' '${BACKUP}' >.ssh/authorized_keys; PATH="\${PATH#*:}" exec ln "$@"`)
+    ok(hub.run(m1, m2, NEW))
+    rmSync(join(hub.t, 'fake', 'ln'))
+    assert.equal(hub.get(), `${BACKUP}\n${NEW}\n`)
+    // A lock left by a run that died over 2 minutes ago is taken over.
+    mkdirSync(join(hub.f, '..', '.scinco-lock'))
+    utimesSync(join(hub.f, '..', '.scinco-lock'), new Date(Date.now() - 5 * 60_000), new Date(Date.now() - 5 * 60_000))
+    hub.put(`${OWN}\n${OURS}\n`)
+    ok(hub.run(m1, m2, NEW))
+    assert.equal(hub.get(), `${OWN}\n${NEW}\n`)
+    assert.deepEqual(hub.left(), [], 'no lock and no copy left behind')
+    // Marks that are not add-pc's are refused before anything is read.
+    hub.put(`${OWN}\n`)
+    for (const [a, b, l] of [['', m2], ['scinco-', m2], ['owner@laptop', m2], [m1, 'x$(touch y)'], [m1, m2, `${NEW}\nSCINCO_LINE\ntouch y`]]) {
+      const r = hub.run(a, b, l)
+      assert.equal(r.status, 4, `${a} ${b}`)
+      assert.match(r.stderr, /scinco: /)
+    }
+    assert.equal(hub.get(), `${OWN}\n`)
+    assert.ok(!existsSync(join(hub.f, '..', '..', 'y')), 'nothing ran')
+  } finally {
+    hub.close()
+  }
+})
+
+test('the hub\'s authorized_keys: when a step fails, the file is left as it was and add-pc is told', { skip: noSh }, () => {
+  const hub = keysHub()
+  const m1 = 'scinco-limits-0123456789ab', m2 = 'scinco-limits-ba9876543210'
+  const before = `${OWN}\n${OURS}\n${BACKUP}`
+  try {
+    // The copy cannot be made or written (a full disk, no room in ~/.ssh), the filter stops short, the rename fails.
+    const broken: Array<[string, string]> = [
+      ['cp', 'exit 1'],
+      // grep cannot write the copy (exit 2), or stops short and says nothing.
+      ['grep', `case "$*" in *-v*) case "$*" in *-c*) ;; *) echo '${OWN}'; exit 2 ;; esac ;; esac; PATH="\${PATH#*:}" exec grep "$@"`],
+      ['grep', `case "$*" in *-v*) case "$*" in *-c*) ;; *) echo '${OWN}'; exit 0 ;; esac ;; esac; PATH="\${PATH#*:}" exec grep "$@"`],
+      ['mv', 'exit 1'],
+      // The file keeps changing under it.
+      ['cksum', 'echo $$'],
+    ]
+    for (const [tool, body] of broken) {
+      hub.put(before)
+      hub.breakTool(tool, body)
+      const r = hub.run(m1, m2, NEW)
+      rmSync(join(hub.t, 'fake', tool))
+      assert.equal(r.status, 4, `${tool}: ${body}: ${r.stderr}`)
+      assert.match(r.stderr, /scinco: could not change ~\/\.ssh\/authorized_keys safely: it was left as it was/)
+      assert.equal(hub.get(), before, `${tool}: ${body}`)
+      assert.deepEqual(hub.left(), [], `${tool}: nothing left behind`)
+    }
+    // Appending fails (a file it cannot write to stands in for a full disk): said, not hidden.
+    hub.put(`${OWN}\n`)
+    if (!WIN && process.getuid?.() !== 0) {
+      chmodSync(hub.f, 0o400)
+      const r = hub.run(m1, m2, NEW)
+      assert.equal(r.status, 4, r.stderr)
+      assert.match(r.stderr, /could not add to ~\/\.ssh\/authorized_keys/)
+      chmodSync(hub.f, 0o600)
+      assert.equal(hub.get(), `${OWN}\n`)
+      // A link, or a file of someone else's: left alone.
+      writeFileSync(join(hub.t, 'elsewhere'), `${OWN}\n${OURS}\n`)
+      rmSync(hub.f)
+      symlinkSync(join(hub.t, 'elsewhere'), hub.f)
+      assert.equal(hub.run(m1, m2, NEW).status, 4)
+      assert.equal(readFileSync(join(hub.t, 'elsewhere'), 'utf8'), `${OWN}\n${OURS}\n`)
+    }
+  } finally {
+    hub.close()
+  }
+})
+
+test('the hub\'s authorized_keys: many add-pc at once, and someone appending meanwhile, lose no line', { skip: noSh, timeout: 600_000 }, async () => {
+  // SCINCO_KEYS_ROUNDS=… for a longer run.
+  const rounds = Number(process.env.SCINCO_KEYS_ROUNDS) || 4, runs = 6
+  const hub = keysHub()
+  const others = [OWN, BACKUP, `${K('ci')}ci@build`]
+  const mark = (i: number) => `scinco-limits-${String(i).padStart(12, '0')}`
+  const line = (i: number, r: number) => `restrict,command="exec sh -c 'true'" ${K(`r${r}`)}${mark(i)}`
+  let lost = 0, extra = 0, failed = 0, appended = 0
+  try {
+    hub.put(others.join('\n') + '\n')
+    for (let r = 0; r < rounds; r++) {
+      // Every PC's line in (or replaced), while another program appends keys the way ssh-copy-id does.
+      const mine = Array.from({ length: runs }, (_, i) => i)
+      let appending = true
+      const appender = (async () => {
+        for (let k = 0; appending; k++) {
+          // Windows refuses the open while the file is being renamed: that key was not written, the next one is tried.
+          try { appendFileSync(hub.f, `${K(`copy${r}x${k}`)}copied-${r}-${k}\n`) } catch (e: any) { if (e.code === 'EBUSY' || e.code === 'EPERM') continue; throw e }
+          others.push(`${K(`copy${r}x${k}`)}copied-${r}-${k}`)
+          appended++
+          await sleep(15)
+        }
+      })()
+      const codes = await Promise.all(mine.map((i) => hub.runAsync(mark(i), mark(i), line(i, r))))
+      appending = false
+      await appender
+      failed += codes.filter((c) => c !== 0).length
+      let now = hub.get()!.split('\n')
+      lost += others.filter((o) => !now.includes(o)).length
+      extra += mine.filter((i) => now.filter((l) => l.endsWith(` ${mark(i)}`)).length !== 1).length
+      // Then half of them out again.
+      const out = mine.filter((i) => i % 2 === r % 2)
+      const codes2 = await Promise.all(out.map((i) => hub.runAsync(mark(i), mark(i))))
+      failed += codes2.filter((c) => c !== 0).length
+      now = hub.get()!.split('\n')
+      lost += others.filter((o) => !now.includes(o)).length
+      extra += out.filter((i) => now.some((l) => l.endsWith(` ${mark(i)}`))).length
+    }
+    process.stdout.write(`# authorized_keys: ${rounds} rounds of ${runs} add-pc at once (+${runs / 2} removals), ${appended} keys appended meanwhile: ${lost} lines lost, ${extra} wrong, ${failed} runs failed\n`)
+    assert.deepEqual({ lost, extra, failed }, { lost: 0, extra: 0, failed: 0 })
+    assert.deepEqual(hub.left(), [])
+  } finally {
+    hub.close()
   }
 })
