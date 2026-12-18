@@ -6,9 +6,8 @@
 # package_id; no build code, no signing of ours): every build must carry a new, higher version, and
 # plugin/app.json, plugin/package.json and bridge/package.json must agree. The SDK floor
 # (min_app_version) is pinned to the installed SDK, not npm `latest`.
-# The store icon lives in the listing, not in the .ehpk. The package carries two 24x24 icons from
-# scripts/evenhub-icon.mjs (in public/: the Widget's status icon widget/icon.png, and icon.png at the root);
-# the pack stops if either is missing from the build.
+# The store icon lives in the listing, not in the .ehpk. The package carries the Widget's 24x24 status icon
+# (public/widget/icon.png, from scripts/evenhub-icon.mjs); the pack stops if it is missing from the build.
 #   scripts/pack.sh [out.ehpk]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,9 +48,8 @@ const w = JSON.parse(fs.readFileSync(wf, "utf8"))
 w.data.endpoint = w.data.request.url = e.relayOrigin + "/even/widget"
 w.notify.endpoint = e.relayOrigin + "/even/notify"
 fs.writeFileSync(wf, JSON.stringify(w, null, 2) + "\n")
-// The icons ride in the package as Vite copied them from public/.
-for (const f of ["dist-public/widget/" + w.icon, "dist-public/icon.png"])
-  if (!w.icon || !fs.existsSync(f)) { console.error("pack: " + f + " is missing (node ../scripts/evenhub-icon.mjs)"); process.exit(1) }
+// The Widget icon rides in the package as Vite copied it from public/.
+if (!w.icon || !fs.existsSync("dist-public/widget/" + w.icon)) { console.error("pack: dist-public/widget/" + w.icon + " is missing (node ../scripts/evenhub-icon.mjs)"); process.exit(1) }
 ' "$root/edition.json"
 npx evenhub pack dist-public/app.json dist-public -o "$out" --sdk-ver "$sdk" >/dev/null
 echo "$out ($(node -p 'const a=require("./dist-public/app.json"); a.package_id+" "+a.version'), SDK $sdk)"

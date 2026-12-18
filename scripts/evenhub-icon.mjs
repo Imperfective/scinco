@@ -4,11 +4,9 @@
 // - plugin/public/widget/icon.png: the Widget's status icon, named by "icon" in widget/manifest.json
 //   (hub.evenrealities.com/docs/build/widgets: "For a status icon, add "icon": "icon.png" to the manifest and
 //   bundle the file under widget/. Design it at 24 × 24 px.").
-// - plugin/public/icon.png: the package-root app icon of the quickstart's project layout
-//   (docs/get-started/quickstart/first-app: "public/icon.png ← greyscale app icon (24×24)").
-//   Mirrored (the tail on the right) on purpose, so the glasses tell which of the two files a place shows.
-// The two package icons are a test of where the glasses menu takes Scinco's icon from; no field in app.json
-// names an icon. All three follow the store icon rules, the strictest the docs give (evenhub-cli 0.3.1 README
+// The glasses menu (Even app 2.5) shows its four-squares placeholder for Scinco whatever the package or the
+// listing carries: tested with 1.0.5, which had the listing mascot, this Widget icon and a root icon.png.
+// Both follow the store icon rules, the strictest the docs give (evenhub-cli 0.3.1 README
 // "Icon rules", docs/build/design-guidelines "The store icon"):
 //   PNG <= 1 MB, exactly 24x24, every pixel fully transparent or opaque #F4F4F4, lit pixels in
 //   raster-aligned 2x2 blocks. A white (#FFFFFF) or black-background PNG is refused.
@@ -38,13 +36,8 @@ export const GRID = [
   '..##...##...',
   '..##...##...',
 ]
-// The same mascot facing the other way: the tail curls up on the right.
-export const MIRRORED = GRID.map((r) => [...r].reverse().join(''))
-// Where each icon goes in the plugin project (Vite copies public/ into the build as is).
-export const PACKAGE_ICONS = [
-  { file: 'public/widget/icon.png', grid: GRID },
-  { file: 'public/icon.png', grid: MIRRORED },
-]
+// Where the Widget icon goes in the plugin project (Vite copies public/ into the build as is).
+export const WIDGET_ICON = 'public/widget/icon.png'
 const S = 24
 const LIT = [0xf4, 0xf4, 0xf4, 0xff]
 const litOf = (grid) => Array.from({ length: S }, (_, y) => Array.from({ length: S }, (_, x) => grid[y >> 1][x >> 1] === '#'))
@@ -86,13 +79,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   writeFileSync(join(out, 'scinco-icon-24.png'), iconPng(GRID))
   // A 10x preview on the Even app's dark tile, for eyes only (not for upload).
   writeFileSync(join(out, 'scinco-icon-preview-240.png'), png(S * 10, S * 10, rgba(litOf(GRID), 10, [0x1c, 0x18, 0x30, 0xff])))
-  // The icons inside the package.
-  for (const { file, grid } of PACKAGE_ICONS) {
-    const p = join(root, 'plugin', file)
-    mkdirSync(dirname(p), { recursive: true })
-    writeFileSync(p, iconPng(grid))
-    console.log(`ok: ${p}`)
-  }
+  // The Widget's status icon, inside the package.
+  const p = join(root, 'plugin', WIDGET_ICON)
+  mkdirSync(dirname(p), { recursive: true })
+  writeFileSync(p, iconPng(GRID))
+  console.log(`ok: ${p}`)
   console.log(GRID.map((r) => r.replace(/#/g, '██').replace(/\./g, '  ')).join('\n'))
   console.log(`ok: ${join(out, 'scinco-icon-24.png')} (24x24, #F4F4F4 on transparent, 2x2 blocks)`)
 }

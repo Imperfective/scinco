@@ -2,16 +2,15 @@
 // 24x24, every pixel transparent or opaque #F4F4F4, lit pixels in 2x2 blocks (same checks as evenhub-cli 0.3.1).
 // - images/evenhub/scinco-icon-24.png: the store listing icon, or the Even app keeps the placeholder (four squares).
 // - plugin/public/widget/icon.png: the Widget's status icon ("icon" in widget/manifest.json, docs/build/widgets).
-// - plugin/public/icon.png: the quickstart's root app icon, the mascot mirrored so the glasses tell the two apart.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
 // @ts-ignore: plain .mjs script
-import { GRID, MIRRORED, PACKAGE_ICONS, checkIcon, iconPng } from '../../scripts/evenhub-icon.mjs'
+import { GRID, WIDGET_ICON, checkIcon, iconPng } from '../../scripts/evenhub-icon.mjs'
 
 const plugin = fileURLToPath(new URL('..', import.meta.url))
 
@@ -56,17 +55,13 @@ test('Even Hub icon: 24x24, opaque #F4F4F4 or transparent, 2x2 blocks, the masco
   assert.throws(() => checkIcon(lit.map((r, y) => r.map((v, x) => v || (x === 0 && y === 0)))), /2x2 block/)
 })
 
-test('package icons: what the generator writes, the mascot and its mirror image', () => {
-  assert.deepEqual(PACKAGE_ICONS.map((i: { file: string }) => i.file), ['public/widget/icon.png', 'public/icon.png'])
-  for (const { file, grid } of PACKAGE_ICONS) {
-    const buf = readFileSync(join(plugin, file))
-    assert.ok(buf.equals(iconPng(grid)), `${file}: run node scripts/evenhub-icon.mjs`)
-    assert.ok(drawn(rules(buf, file), grid), file)
-  }
-  assert.equal(PACKAGE_ICONS[0].grid, GRID)
-  assert.equal(PACKAGE_ICONS[1].grid, MIRRORED)
-  assert.notDeepEqual(MIRRORED, GRID, 'the two places can be told apart')
-  assert.deepEqual(MIRRORED.map((r: string) => [...r].reverse().join('')), GRID)
+test('Widget icon: what the generator writes, the mascot', () => {
+  assert.equal(WIDGET_ICON, 'public/widget/icon.png')
+  const buf = readFileSync(join(plugin, WIDGET_ICON))
+  assert.ok(buf.equals(iconPng(GRID)), `${WIDGET_ICON}: run node scripts/evenhub-icon.mjs`)
+  assert.ok(drawn(rules(buf, WIDGET_ICON), GRID))
+  // Only the Widget icon: the root icon.png of 1.0.5 is gone (nothing reads it).
+  assert.ok(!existsSync(join(plugin, 'public/icon.png')))
 })
 
 test('Widget status icon: declared in the manifest, and in the build next to it', async () => {
@@ -83,7 +78,7 @@ test('Widget status icon: declared in the manifest, and in the build next to it'
     const built = JSON.parse(readFileSync(join(out, 'widget/manifest.json'), 'utf8'))
     assert.equal(built.icon, m.icon)
     assert.ok(drawn(rules(readFileSync(join(out, 'widget', built.icon)), 'build widget/' + built.icon), GRID))
-    assert.ok(drawn(rules(readFileSync(join(out, 'icon.png')), 'build icon.png'), MIRRORED))
+    assert.ok(!existsSync(join(out, 'icon.png')))
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
