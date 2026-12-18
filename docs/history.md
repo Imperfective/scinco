@@ -49,3 +49,7 @@ kept as `bridge.env.bak`.
 **1.0.4**: on the Widget's board the mark, the name and the time each have their own column, so the times start on one
 line down the right side. 1.0.3 lined them up with spaces, which the glasses draw at another width. Apps 1.0.2 and 1.0.3
 show the time right after the name instead.
+
+**1.0.5**: a test build for the icon in the glasses menu, which shows a generic icon although the store listing has
+Scinco's. The package carries the 24×24 icon as the Widget's status icon and as `icon.png` at its root (mirrored in this
+build, to tell which one the menu uses).
