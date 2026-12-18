@@ -1,5 +1,6 @@
 {
   "layout": "layout.json",
+  "icon": "icon.png",
   "config": {
     "code": { "type": "string", "source": { "localStorage": "pub_notify_code" }, "required": true },
     "lang": { "type": "string", "source": { "localStorage": "pub_notify_lang" }, "required": true, "enum": ["ko", "en"] }
