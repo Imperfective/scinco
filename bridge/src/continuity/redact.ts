@@ -82,7 +82,7 @@ function looksRandom(s: string): boolean {
 /** Files that never leave the PC, whatever their content. */
 const DENY = [
   /(^|\/)\.env(\..*)?$/, /\.pem$/, /\.key$/, /\.p12$/, /\.pfx$/, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/,
-  /(^|\/)bridge\.env$/, /(^|\/)github\.json$/, /(^|\/)devices\.json$/, /(^|\/)tunnel\.json$/, /(^|\/)\.git(\/|$)/,
+  /(^|\/)bridge\.env(\.bak)?$/, /(^|\/)github\.json$/, /(^|\/)devices\.json$/, /(^|\/)tunnel\.json$/, /(^|\/)\.git(\/|$)/,
   /(^|\/)(credentials|secrets?)(\.[a-z]+)?$/i, /(^|\/)\.netrc$/, /(^|\/)\.npmrc$/, /(^|\/)node_modules\//,
 ]
 export const deniedPath = (rel: string) => DENY.some((re) => re.test(rel))

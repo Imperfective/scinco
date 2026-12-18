@@ -69,7 +69,7 @@ test('redact + scan: secrets are rewritten, leftovers are found, normal text pas
   const normal = '커밋 3f2a9c1d 를 main 에 머지했어요. 파일 bridge/src/continuity/writer.ts, 테스트 63/63. uuid 1b4e28ba-2fa1-11d2-883f-0016d3cca427'
   assert.deepEqual(scan(normal), [])
   assert.equal(redact(normal), normal)
-  assert.ok(deniedPath('.env') && deniedPath('a/.env.local') && deniedPath('bridge.env') && deniedPath('x/id_ed25519'))
+  assert.ok(deniedPath('.env') && deniedPath('a/.env.local') && deniedPath('bridge.env') && deniedPath('bridge.env.bak') && deniedPath('x/id_ed25519'))
   assert.ok(homeFileAllowed('MEMORY.md') && homeFileAllowed('memory/journal/2026-12-16.md') && !homeFileAllowed('secret.txt') && !homeFileAllowed('memory/.env'))
 })
 

@@ -137,11 +137,16 @@ test('install.ps1 from cmd.exe and PowerShell: installs, `scinco` works, an upda
     assert.equal(help.code, 0, help.out)
     assert.match(help.out, /a new 6-digit pairing code/)
 
+    // Continuity turned on, a key setup never writes: both survive the install line pasted again.
+    writeFileSync(join(t, 'conf', 'bridge.env'), `${settings}BRIDGE_CONTINUITY='1'\nBRIDGE_APPROVAL_TIMEOUT_S='900'\n`)
     const again = await install()
     assert.equal(again.code, 0, again.out)
     const token = (s: string) => /BRIDGE_TOKEN='?([^'\n]+)/.exec(s)?.[1]
     assert.ok(token(settings))
-    assert.equal(token(readFileSync(join(t, 'conf', 'bridge.env'), 'utf8')), token(settings), 'an update keeps the settings')
+    const updated = readFileSync(join(t, 'conf', 'bridge.env'), 'utf8')
+    assert.equal(token(updated), token(settings), 'an update keeps the settings')
+    assert.match(updated, /^BRIDGE_CONTINUITY='1'$/m)
+    assert.match(updated, /^BRIDGE_APPROVAL_TIMEOUT_S='900'$/m)
 
     const noOrca = await install({ ORCA_BIN: join(t, 'none.exe'), LOCALAPPDATA: t })
     assert.equal(noOrca.code, 1, noOrca.out)

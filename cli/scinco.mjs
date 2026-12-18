@@ -41,8 +41,9 @@ const OS = platform()
 const IS_MAC = OS === 'darwin'
 const IS_WIN = OS === 'win32'
 const win = IS_WIN ? await import('./windows.mjs') : null
-const PORT = Number(process.env.SCINCO_PORT ?? 8790)
-const METRICS = `127.0.0.1:${process.env.SCINCO_METRICS_PORT ?? 20249}`
+// Set on a setup run, these choose the ports; otherwise setup keeps the ones in bridge.env.
+const PORT = process.env.SCINCO_PORT ? Number(process.env.SCINCO_PORT) : null
+const METRICS = process.env.SCINCO_METRICS_PORT ? `127.0.0.1:${process.env.SCINCO_METRICS_PORT}` : null
 const LABEL = 'app.scinco'
 
 const LANG = process.env.SCINCO_LANG ?? (/^ko/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '') || macKorean() || win?.korean() ? 'ko' : 'en')
@@ -77,12 +78,25 @@ function readEnv() {
   return env
 }
 
-function writeEnv(env) {
+const ENV_BACKUP = `${ENV_FILE}.bak`
+
+function writePrivate(file, text) {
+  writeFileSync(file, text, { mode: 0o600 })
+  chmodSync(file, 0o600)
+}
+
+/** Writes the settings; with `backup`, a file that is about to change is first copied to bridge.env.bak (one copy,
+ * replaced by the next change). Returns the backup's path when one was made. */
+function writeEnv(env, { backup = false } = {}) {
   const lines = ['# Scinco bridge settings (scinco setup). Secret: keep this file private.']
   // Sourced by /bin/sh (run-bridge.sh): single-quote every value.
   for (const [k, v] of Object.entries(env)) lines.push(`${k}='${String(v).replaceAll("'", "'\\''")}'`)
-  writeFileSync(ENV_FILE, lines.join('\n') + '\n', { mode: 0o600 })
-  chmodSync(ENV_FILE, 0o600)
+  const text = lines.join('\n') + '\n'
+  const before = backup && existsSync(ENV_FILE) ? readFileSync(ENV_FILE, 'utf8') : null
+  const saved = before !== null && before !== text
+  if (saved) writePrivate(ENV_BACKUP, before)
+  writePrivate(ENV_FILE, text)
+  return saved ? ENV_BACKUP : null
 }
 
 // ---------- Orca ----------
@@ -207,16 +221,19 @@ function renderRules(template, bot, tag = '') {
   return template.replaceAll('{{BOT_NAME}}', bot.name).replaceAll('{{BOT_ID}}', bot.id).replaceAll('{{PURPOSE}}', bot.purpose).replaceAll('{{RUN_RULE}}', runRule(tag, bot.name))
 }
 
-function ensureDefaultBot(orca, name, purpose, tag = '') {
-  const home = join(BOTS_ROOT, name.replace(/[^\w.-]+/g, '-'))
+const botHome = (name) => join(BOTS_ROOT, name.replace(/[^\w.-]+/g, '-'))
+
+/** The default bot's folder, made if missing, and known to Orca. Run again over the same folder, it changes nothing. */
+function ensureDefaultBot(orca, { home, name, purpose, lang, tag = '' }) {
   mkdirSync(home, { recursive: true })
   const rules = join(home, 'CLAUDE.md')
   if (!existsSync(rules)) {
-    const tpl = readFileSync(join(APP, 'templates', `rules.${LANG}.md`), 'utf8')
+    const tpl = readFileSync(join(APP, 'templates', `rules.${lang}.md`), 'utf8')
     writeFileSync(rules, renderRules(tpl, { id: 'glass', name, purpose }, tag))
   }
   const notes = join(home, 'NOTES.md')
-  if (!existsSync(notes)) writeFileSync(notes, T(`# ${name} 메모\n\n- ${new Date().toISOString().slice(0, 10)}: scinco setup 으로 만듦.\n`, `# ${name} notes\n\n- ${new Date().toISOString().slice(0, 10)}: made by scinco setup.\n`))
+  const day = new Date().toISOString().slice(0, 10)
+  if (!existsSync(notes)) writeFileSync(notes, lang === 'ko' ? `# ${name} 메모\n\n- ${day}: scinco setup 으로 만듦.\n` : `# ${name} notes\n\n- ${day}: made by scinco setup.\n`)
   const r = runOrca(orca, ['repo', 'add', '--path', home, '--kind', 'folder'], 60_000)
   if (r.status !== 0 && !/already|exists|duplicate/i.test(r.stdout + r.stderr)) warn(`orca repo add: ${(r.stdout + r.stderr).slice(0, 200)}`)
   ok(T(`기본 봇 "${name}": ${home}`, `default bot "${name}": ${home}`))
@@ -225,7 +242,7 @@ function ensureDefaultBot(orca, name, purpose, tag = '') {
 
 // ---------- services ----------
 
-function wrappers(node, cloudflared) {
+function wrappers(node, cloudflared, { port, metrics }) {
   mkdirSync(DATA, { recursive: true })
   if (IS_WIN) return null // windows.mjs starts the programs itself, with the settings in bridge.env
   const bridge = join(DATA, 'run-bridge.sh')
@@ -241,7 +258,7 @@ exec "${node}" "${join(APP, 'bridge', 'src', 'main.ts')}"
 # Scinco tunnel: a free Cloudflare quick tunnel to the bridge (no account). Set BRIDGE_PUBLIC_URL in
 # ${ENV_FILE} to use your own named tunnel or LAN address instead (then this service is not needed).
 : > "${join(CONF, 'cloudflared.log')}"
-exec "${cloudflared}" tunnel --no-autoupdate --url http://127.0.0.1:${PORT} --metrics ${METRICS} --logfile "${join(CONF, 'cloudflared.log')}"
+exec "${cloudflared}" tunnel --no-autoupdate --url http://127.0.0.1:${port} --metrics ${metrics} --logfile "${join(CONF, 'cloudflared.log')}"
 `, { mode: 0o755 })
   return { bridge, tunnel }
 }
@@ -272,11 +289,11 @@ function service(name) {
   win.serve(CONF, name, { start: (out) => windowsService(name, readEnv() ?? env, [out, out]), restartMs: WIN_RESTART_MS[name], log: join(CONF, `${name}.log`) })
 }
 
-async function installWindowsServices(withTunnel) {
+async function installWindowsServices(withTunnel, lang) {
   for (const name of win.SERVICES) await win.stopService(CONF, name)
   if (!withTunnel) win.removeTask(CONF, 'tunnel')
   rmSync(join(CONF, 'tunnel.json'), { force: true }) // the address of the tunnel that just ended
-  const env = { SCINCO_CONFIG: CONF, SCINCO_DATA: DATA, SCINCO_LANG: LANG }
+  const env = { SCINCO_CONFIG: CONF, SCINCO_DATA: DATA, SCINCO_LANG: lang }
   for (const name of withTunnel ? win.SERVICES : ['bridge']) {
     const err = win.installTask(CONF, name, { node: process.execPath, cli: join(APP, 'cli', 'scinco.mjs'), env })
     if (err) return warn(T(`작업 스케줄러에 등록하지 못했어요 (${err}). \`scinco run\` 으로 직접 실행하세요.`, `Task Scheduler refused (${err}). Run \`scinco run\` yourself.`)), false
@@ -290,8 +307,8 @@ async function installWindowsServices(withTunnel) {
   return true
 }
 
-function installServices(w, withTunnel) {
-  if (IS_WIN) return installWindowsServices(withTunnel)
+function installServices(w, withTunnel, lang) {
+  if (IS_WIN) return installWindowsServices(withTunnel, lang)
   if (IS_MAC) {
     const dir = join(HOME, 'Library', 'LaunchAgents')
     mkdirSync(dir, { recursive: true })
@@ -480,6 +497,80 @@ async function pair() {
   printQr(`${a.base}/chat`)
 }
 
+// ---------- the settings setup writes ----------
+
+const PURPOSE = { ko: '기본 봇 · 코딩 요청과 워커 세션 관리', en: 'Default bot · coding requests and worker sessions' }
+const LANGS = Object.keys(PURPOSE)
+const ownTemplate = (file) => /[\\/]templates[\\/]rules\.[a-z]+\.md$/.test(file)
+
+/**
+ * bridge.env for this run. Setup runs again over its own file on every update, so it keeps what it finds:
+ *   1. what this run asked for (an option, or SCINCO_LANG / SCINCO_PORT / SCINCO_METRICS_PORT set)
+ *   2. over what has to point at this install (config folder, app, Orca, cloudflared, voice)
+ *   3. over what the file already holds (every key, also ones setup never writes)
+ *   4. over the defaults of a first setup.
+ * `chosen`: lang, url, botName, relay (undefined: not given on this run), shared (true: --shared);
+ * orca, cloudflared and py: what this run found.
+ */
+function settings(old, chosen) {
+  old ??= {}
+  const lang = chosen.lang && LANGS.includes(chosen.lang) ? chosen.lang : LANGS.includes(old.BRIDGE_LANG) ? old.BRIDGE_LANG : LANG
+  const botName = chosen.botName || undefined
+  const shared = chosen.shared || old.BRIDGE_SHARED_ORCA === '1'
+  const defaults = {
+    BRIDGE_PUBLIC: '1',
+    BRIDGE_ADAPTER: 'orca',
+    BRIDGE_HOST: '127.0.0.1',
+    BRIDGE_PORT: '8790',
+    BRIDGE_CORS_ORIGIN: '*',
+    ORCA_TARGET: `home:${botHome(EDITION.defaultBotName ?? 'Orca')}`,
+    ORCA_SESSION_FILE: join(CONF, 'session-glass'),
+    ORCA_BOTS_DIR: join(BOTS_ROOT, 'bots'),
+    BOT_NAME: EDITION.defaultBotName ?? 'Orca',
+    TUNNEL_METRICS: '127.0.0.1:20249',
+    BRIDGE_PUBLIC_URL: '',
+    RELAY_URL: EDITION.relayOrigin ?? '',
+    ...(shared ? { BOT_RUN_TAG: 'scinco-main' } : {}),
+    ...(chosen.py ? { STT_LANGUAGE: lang } : {}),
+  }
+  const install = {
+    BRIDGE_TOKEN: old.BRIDGE_TOKEN || randomBytes(32).toString('hex'),
+    // Windows: a pipe whose name only this (private) file knows.
+    BRIDGE_ADMIN_SOCKET: win ? old.BRIDGE_ADMIN_SOCKET || `\\\\.\\pipe\\scinco-admin-${randomBytes(16).toString('hex')}` : join(CONF, 'admin.sock'),
+    BRIDGE_STATE_DIR: CONF,
+    BRIDGE_STATE_FILE: join(CONF, 'turns.json'),
+    BRIDGE_LANG: lang,
+    BRIDGE_APP_NAME: EDITION.appName,
+    BRIDGE_TRASH_DIR: join(DATA, 'trash'),
+    ORCA_BIN: chosen.orca,
+    // The built-in texts follow the language; one written by hand stays.
+    BOT_PURPOSE: !old.BOT_PURPOSE || Object.values(PURPOSE).includes(old.BOT_PURPOSE) ? PURPOSE[lang] : old.BOT_PURPOSE,
+    BOT_RULES_TEMPLATE: !old.BOT_RULES_TEMPLATE || ownTemplate(old.BOT_RULES_TEMPLATE) ? join(APP, 'templates', `rules.${lang}.md`) : old.BOT_RULES_TEMPLATE,
+    TUNNEL_LOG: join(CONF, 'cloudflared.log'),
+    ...(win && chosen.cloudflared ? { CLOUDFLARED_BIN: chosen.cloudflared } : {}),
+    ...(chosen.py ? { BRIDGE_STT_PYTHON: chosen.py, BRIDGE_STT_MODEL: old.BRIDGE_STT_MODEL || 'small', BRIDGE_STT_MODEL_DIR: join(DATA, 'models') } : {}),
+  }
+  const asked = {
+    ...(chosen.lang && chosen.py ? { STT_LANGUAGE: lang } : {}),
+    ...(PORT ? { BRIDGE_PORT: String(PORT) } : {}),
+    ...(METRICS ? { TUNNEL_METRICS: METRICS } : {}),
+    // Another name is another bot folder; the same name again changes nothing.
+    ...(botName && botName !== old.BOT_NAME ? { BOT_NAME: botName, ORCA_TARGET: `home:${botHome(botName)}` } : {}),
+    ...(chosen.url !== undefined ? { BRIDGE_PUBLIC_URL: chosen.url } : {}),
+    ...(chosen.relay !== undefined ? { RELAY_URL: chosen.relay } : {}),
+    ...(chosen.shared ? { BRIDGE_SHARED_ORCA: '1' } : {}),
+  }
+  const env = { ...defaults, ...old, ...install, ...asked }
+  // Voice off on this run (--no-voice, or no Python): the bridge must not start a python that is not there.
+  if (!chosen.py) delete env.BRIDGE_STT_PYTHON
+  // Setup's keys in their usual order, then the others as they were.
+  return Object.fromEntries([...ORDER.filter((k) => k in env).map((k) => [k, env[k]]), ...Object.entries(env).filter(([k]) => !ORDER.includes(k))])
+}
+const ORDER = ['BRIDGE_PUBLIC', 'BRIDGE_TOKEN', 'BRIDGE_ADAPTER', 'BRIDGE_HOST', 'BRIDGE_PORT', 'BRIDGE_ADMIN_SOCKET', 'BRIDGE_STATE_DIR', 'BRIDGE_STATE_FILE',
+  'BRIDGE_CORS_ORIGIN', 'BRIDGE_LANG', 'BRIDGE_APP_NAME', 'BRIDGE_TRASH_DIR', 'ORCA_BIN', 'ORCA_TARGET', 'ORCA_SESSION_FILE', 'ORCA_BOTS_DIR', 'BOT_NAME',
+  'BOT_PURPOSE', 'BOT_RULES_TEMPLATE', 'TUNNEL_METRICS', 'TUNNEL_LOG', 'BRIDGE_PUBLIC_URL', 'RELAY_URL', 'CLOUDFLARED_BIN', 'BRIDGE_SHARED_ORCA', 'BOT_RUN_TAG',
+  'BRIDGE_STT_PYTHON', 'BRIDGE_STT_MODEL', 'BRIDGE_STT_MODEL_DIR', 'STT_LANGUAGE']
+
 // ---------- commands ----------
 
 async function setup(args) {
@@ -493,47 +584,22 @@ async function setup(args) {
   chmodSync(CONF, 0o700)
   if (win && !win.privateFolder(CONF)) warn(T(`${CONF} 의 접근 권한을 좁히지 못했어요.`, `could not restrict access to ${CONF}.`))
   mkdirSync(DATA, { recursive: true })
-  const ownUrl = args.find((a) => a.startsWith('--url='))?.slice(6) ?? old?.BRIDGE_PUBLIC_URL ?? ''
+  const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
+  const ownUrl = opt('url') ?? old?.BRIDGE_PUBLIC_URL ?? ''
   const cloudflared = ownUrl ? null : await ensureCloudflared()
   const py = ensureVoice(args.includes('--no-voice'))
-  const name = args.find((a) => a.startsWith('--bot-name='))?.slice(11) ?? EDITION.defaultBotName ?? 'Orca'
-  const purpose = T('기본 봇 · 코딩 요청과 워커 세션 관리', 'Default bot · coding requests and worker sessions')
-  const shared = args.includes('--shared') || old?.BRIDGE_SHARED_ORCA === '1'
-  const home = ensureDefaultBot(orca, name, purpose, shared ? 'scinco-main' : '')
-  const relay = args.includes('--no-relay') ? '' : (args.find((a) => a.startsWith('--relay='))?.slice(8) ?? old?.RELAY_URL ?? EDITION.relayOrigin ?? '')
-  const env = {
-    BRIDGE_PUBLIC: '1',
-    BRIDGE_TOKEN: old?.BRIDGE_TOKEN || randomBytes(32).toString('hex'),
-    BRIDGE_ADAPTER: 'orca',
-    BRIDGE_HOST: '127.0.0.1',
-    BRIDGE_PORT: String(PORT),
-    // Windows: a pipe whose name only this (private) file knows.
-    BRIDGE_ADMIN_SOCKET: win ? old?.BRIDGE_ADMIN_SOCKET || `\\\\.\\pipe\\scinco-admin-${randomBytes(16).toString('hex')}` : join(CONF, 'admin.sock'),
-    BRIDGE_STATE_DIR: CONF,
-    BRIDGE_STATE_FILE: join(CONF, 'turns.json'),
-    BRIDGE_CORS_ORIGIN: '*',
-    BRIDGE_LANG: LANG,
-    BRIDGE_APP_NAME: EDITION.appName,
-    BRIDGE_TRASH_DIR: join(DATA, 'trash'),
-    ORCA_BIN: orca,
-    ORCA_TARGET: `home:${home}`,
-    ORCA_SESSION_FILE: join(CONF, 'session-glass'),
-    ORCA_BOTS_DIR: join(BOTS_ROOT, 'bots'),
-    BOT_NAME: name,
-    BOT_PURPOSE: purpose,
-    BOT_RULES_TEMPLATE: join(APP, 'templates', `rules.${LANG}.md`),
-    TUNNEL_METRICS: METRICS,
-    TUNNEL_LOG: join(CONF, 'cloudflared.log'),
-    BRIDGE_PUBLIC_URL: ownUrl,
-    RELAY_URL: relay,
-    ...(win && cloudflared ? { CLOUDFLARED_BIN: cloudflared } : {}),
-    ...(shared ? { BRIDGE_SHARED_ORCA: '1', BOT_RUN_TAG: 'scinco-main' } : {}),
-    ...(py ? { BRIDGE_STT_PYTHON: py, BRIDGE_STT_MODEL: old?.BRIDGE_STT_MODEL || 'small', BRIDGE_STT_MODEL_DIR: join(DATA, 'models'), STT_LANGUAGE: LANG } : {}),
-  }
-  writeEnv(env)
+  const env = settings(old, {
+    lang: process.env.SCINCO_LANG ?? null, url: opt('url'), botName: opt('bot-name'), shared: args.includes('--shared'),
+    relay: args.includes('--no-relay') ? '' : opt('relay'), orca, cloudflared, py,
+  })
+  // The default bot: its folder, made if missing. A kept bot is the same folder again, so an update makes no new bot.
+  const home = /^home:(.+)$/.exec(env.ORCA_TARGET)?.[1]
+  if (home) ensureDefaultBot(orca, { home, name: env.BOT_NAME, purpose: env.BOT_PURPOSE, lang: env.BRIDGE_LANG, tag: env.BRIDGE_SHARED_ORCA === '1' ? env.BOT_RUN_TAG : '' })
+  const backup = writeEnv(env, { backup: true })
   ok(T(`설정: ${ENV_FILE}${IS_WIN ? '' : ' (600)'}`, `settings: ${ENV_FILE}${IS_WIN ? '' : ' (600)'}`))
-  const w = wrappers(node, cloudflared ?? 'cloudflared')
-  const services = !args.includes('--no-service') && (await installServices(w, !ownUrl))
+  if (backup) ok(T(`이전 설정: ${backup} (되돌리려면 이 파일을 bridge.env 로 복사한 뒤 scinco restart)`, `previous settings: ${backup} (to undo, copy it over bridge.env, then scinco restart)`))
+  const w = wrappers(node, cloudflared ?? 'cloudflared', { port: env.BRIDGE_PORT, metrics: env.TUNNEL_METRICS })
+  const services = !args.includes('--no-service') && (await installServices(w, !ownUrl, env.BRIDGE_LANG))
   if (!services) {
     console.log(T('\n서비스 없이 끝났어요. 실행: scinco run  (그다음 다른 터미널에서 scinco pair)', '\nDone without services. Run: scinco run  (then, in another terminal: scinco pair)'))
     return
@@ -544,6 +610,7 @@ async function setup(args) {
   const t = await waitTunnel(60)
   if (!t?.url) die(T('터널 주소를 아직 못 받았어요: scinco logs', 'No tunnel address yet: scinco logs'))
   ok(T(`터널: ${t.url}`, `tunnel: ${t.url}`))
+  const relay = env.RELAY_URL
   if (relay) {
     for (let i = 0; i < 10 && !tunnelState()?.relay?.registered; i++) await new Promise((r) => setTimeout(r, 1000))
     const rs = tunnelState()?.relay
