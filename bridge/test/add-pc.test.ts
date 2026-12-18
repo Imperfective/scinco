@@ -261,10 +261,17 @@ for (const kind of ['sh', 'ps1'] as const) {
       // The line keeps the job's key to its one command and takes forwarding away. What is checked here is the line as
       // fixtures/fake-ssh.mjs reads it (a forced command, `restrict`), not a real sshd.
       const job = join(pc.dirs.home, '.ssh', 'scinco_limits')
-      const tried = spawnSync(process.execPath, [FAKE_SSH, '-o', 'BatchMode=yes', '-i', job, 'me@hub.test', 'echo', 'pwned', '>', 'pwned.txt'], { env: { ...process.env, FAKE_HUB: pc.dirs.hub, FAKE_HUB_SH: shell('sh') ?? '' }, input: 'not json', encoding: 'utf8' })
-      assert.equal(tried.status, 0)
+      // The job sends every 2 s here and may write its own report right after this one: tried until the file is seen
+      // holding what was sent (at most 10 times).
+      let wrote = ''
+      for (let i = 0; i < 10 && wrote !== 'not json'; i++) {
+        const tried = spawnSync(process.execPath, [FAKE_SSH, '-o', 'BatchMode=yes', '-i', job, 'me@hub.test', 'echo', 'pwned', '>', 'pwned.txt'], { env: { ...process.env, FAKE_HUB: pc.dirs.hub, FAKE_HUB_SH: shell('sh') ?? '' }, input: 'not json', encoding: 'utf8' })
+        assert.equal(tried.status, 0)
+        wrote = pc.report() ?? ''
+      }
       assert.ok(!existsSync(join(pc.dirs.hub, 'pwned.txt')), 'the fake ssh ran the line\'s command, not the one asked for')
-      assert.equal(parseReport(pc.report()!), undefined, 'what it wrote instead shows nothing')
+      assert.equal(wrote, 'not json', 'it wrote what it was sent, to that PC\'s report only')
+      assert.equal(parseReport(wrote), undefined, 'which shows nothing')
       const forward = spawnSync(process.execPath, [FAKE_SSH, '-o', 'BatchMode=yes', '-i', job, '-R', '127.0.0.1:47999:127.0.0.1:1', 'me@hub.test', 'true'], { env: { ...process.env, FAKE_HUB: pc.dirs.hub }, encoding: 'utf8' })
       assert.notEqual(forward.status, 0, 'the fake ssh refuses forwarding to a restrict line')
       // The job keeps sending (every 2 s here).
