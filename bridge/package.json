@@ -1,6 +1,6 @@
 {
   "name": "scinco-bridge",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
   "description": "Bridge between the Scinco glasses app and Orca on your PC",

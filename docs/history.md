@@ -53,3 +53,10 @@ show the time right after the name instead.
 **1.0.5**: a test build for the icon in the glasses menu, which shows a generic icon although the store listing has
 Scinco's. The package carries the 24×24 icon as the Widget's status icon and as `icon.png` at its root (mirrored in this
 build, to tell which one the menu uses).
+
+**1.0.6**: the glasses screens are easier to read at a glance. One mark has one meaning everywhere (● needs you, ○ working,
+■ done); the bot screen shows the first sentence of the answer and one line per session; the bot list shows three bots;
+Read turns pages that end at paragraphs; a question comes first on its screen; approvals use the same button column and
+plain verbs. What is left of the AI account's limit is always at the right end of the header, and on the last line of the
+Widget's board ("!" at 25% or less). The mirrored `icon.png` of the 1.0.5 test is gone: the glasses menu shows the same
+generic icon for every Even Hub app.
