@@ -104,10 +104,14 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
 - **The clock** of a paired PC may be wrong; the hub does not use it to decide whether a reading is fresh. A report
   without `sent`, or whose `sent` is more than a day from the hub's clock, shows nothing. Otherwise the hub takes the
   time it got the file (the file's modification time on the hub, written by the hub's own `mv`) as "now" for that PC:
-  a reading Orca made 2 minutes before the PC sent it counts as 2 minutes older than that arrival, and reset times move
-  by the same offset. So a PC hours ahead or behind shows its limit like any other PC, and when its job stops the
-  reading turns "한도 ?" after 30 minutes of hub time and drops out of the Widget. A reading the hub still finds dated
-  more than 5 minutes ahead of its own clock is not shown.
+  a reading Orca made 2 minutes before the PC sent it counts as 2 minutes older than that arrival. So a PC hours ahead
+  or behind shows its limit like any other PC, and when its job stops the reading turns "한도 ?" after 30 minutes of hub
+  time and drops out of the Widget. A reading the hub still finds dated more than 5 minutes ahead of its own clock is
+  not shown. Reset times are not moved: Orca has them from the provider, an instant in true time (checked against a
+  real Orca: claude's on whole minutes, codex's on whole seconds, the same instant across reads minutes apart), and the
+  hub's clock decides whether a window has reset. A copy or restore of `~/.config/scinco/pc-limits` that does not keep
+  file times (`cp` without `-p`, some backup tools) makes the last reports look newly arrived, so old numbers show as
+  fresh for up to 30 minutes.
 - **The transport** is the add-pc SSH login, with a key of its own (`~/.ssh/scinco_limits`). On the hub its line in
   `authorized_keys` is `restrict,command="exec sh -c '…'"`: whatever the PC asks, sshd runs that one fixed command
   instead, in sh whatever the hub user's login shell is (fish, csh), as the tunnel's. It writes at most 4097 bytes to
@@ -118,13 +122,22 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
   `~/.ssh/authorized_keys` (`AuthorizedKeysFile`).
 - **The hub's `authorized_keys`** is changed by one script that both add-pc scripts send (`KEYS_SH` in add-pc.sh,
   the same text in add-pc.ps1; it also serves the 1.0.6 Windows sign-in key's removal). It takes out only lines that end
-  with add-pc's own key comment and adds its line; it never leaves fewer of the other lines. Under a lock
-  (`~/.ssh/.scinco-lock`, taken over when older than 2 minutes) it works from a snapshot, writes a copy whose line count
-  it checks, keeps the file's mode, and puts the copy in place only if the file is still that snapshot or that with lines
-  appended after it (ssh-copy-id): those are added back after. With nothing to take out it only appends (on a line of
-  its own when the file has no newline at the end; a missing file is made, readable by the user only). A link, a file
-  of someone else's, a failed step or a lock held over a minute: the file is left as it was, the hub says so and add-pc
-  stops with an error, keeping the PC's key and settings to try again.
+  with add-pc's own key comment (also with a CR before the newline) and adds its line; every byte of every other line
+  comes out as it went in, or nothing is changed. It reads bytes, not characters (`LC_ALL=C`, `grep -a`: GNU grep 3.4
+  and older in a UTF-8 locale took a line with a byte that is not UTF-8 for "binary" and printed "Binary file …
+  matches" in its place); a grep without `-a` (BusyBox may be one) is refused before anything is read. Under a lock
+  (`~/.ssh/.scinco-lock`, taken over when older than 2 minutes) it works from a snapshot and writes a copy whose lines
+  and bytes it accounts for (the lines kept and ours make up the snapshot exactly, so a tool that drops, adds or
+  replaces bytes is refused), keeps the file's mode, keeps a last line without a newline as it is, and puts the copy in
+  place only if the file is still that snapshot or that with lines appended after it (ssh-copy-id): those are added
+  back after. Another tool that rewrites the file by renaming a new one into place in the few milliseconds between
+  that check and the swap loses its change; tools that only append do not. With nothing to take out it only appends (on
+  a line of its own when the file has no newline at the end; a missing file is made, readable by the user only). Temp
+  files a killed run left in `~/.ssh` (`.scinco-new|was|old|cut.<pid>`: plain files of the user, over 2 minutes old, of
+  a process that is gone) are removed by the next run; nothing else is. Exit 3: another add-pc holds the lock (a minute
+  later works). Exit 4: refused until something on the hub changes, the reason said (a link, a file of someone else's,
+  `~/.ssh` that cannot be written, the lock's name taken by something else, no `grep -a`, a step that failed or bytes
+  that did not add up); the file is left as it was, on the first run as on any other.
 - **The hub** (`bridge/src/pc-limits.ts`) treats a report as untrusted: at most 4096 bytes, 8 providers, 6 windows each,
   integers in range, a known window kind; anything else and that PC shows nothing. `GET /limit?bot=pc-…[&session=…]`
   answers a bot or session on another PC (the app asks; an old bridge answers 404 and the app shows nothing). The
@@ -133,7 +146,11 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
   5 hours (`updatedAt` of `orca agent list --json`, milliseconds; seconds or a date also read). For a paired PC the hub
   sees that in the agent list it already reads from that PC's Orca; nothing more is sent.
 - `--remove` on the PC takes out the job, the job's key, its line on the hub and the report. On Windows, a sign-in key
-  that add-pc made for `--limits-only` (no tunnel of its own) goes too, with its line on the hub. Moving the job to
+  that add-pc made for `--limits-only` (no tunnel of its own) goes too, with its line on the hub. When the hub refuses
+  to change `authorized_keys` (exit 4), the rest still goes (the job, the tunnel, the pairing, the report) and add-pc
+  prints each line to delete there by hand, exactly as it is in the file, then ends with an error. When another add-pc
+  holds the lock (exit 3), the job stops, its key and settings stay, and add-pc says to run `--remove` again in a minute.
+  A plain run or `--limits-only` that the hub refuses adds no job and ends with an error. Moving the job to
   another hub with `--limits-only` keeps that sign-in key, and its line on the old hub stays (add-pc says so). Running
   add-pc again leaves one job and one line, also when several PCs run it at once.
 - **The PC's name** gives its id on both sides. On Windows, PowerShell lowers letters differently from the hub's Node.js
