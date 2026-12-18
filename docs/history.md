@@ -28,3 +28,7 @@ be closed and turned back on.
 
 **0.9.6**: on the glasses, a bot screen without "Read" numbers its buttons from 1 (1 Needs you … 5 Settings) instead of
 starting at 2. 0.9.3 to 0.9.5 were test builds in the Even Hub Beta channel only and are not in this repository.
+
+**1.0.0**: the phone app has a theme choice (follow the phone, light, or black), a microphone button in the message box that
+starts voice input the way "Hey Scinco" does (enabled once the wake word is on and recorded), and switches instead of
+checkboxes in the settings. The black theme uses quiet graphite badges and buttons.
