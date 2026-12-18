@@ -37,6 +37,18 @@ export interface WakeHost {
   changed(): void
 }
 
+/** The wake word can start voice input: switched on, and its three recordings exist. */
+export function wakeActive(v: WakeView | undefined): boolean {
+  return !!v && v.on && v.takes >= TAKES
+}
+
+/** The phone's microphone button: grey while the wake word is off, accent while the voice input it started listens. */
+export type MicState = 'off' | 'ready' | 'listening'
+export function micState(v: WakeView, listening: boolean): MicState {
+  if (!wakeActive(v)) return 'off'
+  return listening ? 'listening' : 'ready'
+}
+
 export interface WakeTiming { ready: number; listen: number; got: number }
 /** `ready` also lets the sound of the tap on the glasses pass. */
 const TIMING: WakeTiming = { ready: 500, listen: 5000, got: 1400 }
@@ -134,9 +146,24 @@ export class WakeControl {
     await this.save()
   }
 
+  /** The phrase could be heard now: on, recorded, no recording running, the app in front and idle. */
+  private could(hidden = false): boolean {
+    return this.enabled && !!this.detector && !this.rec && !hidden && !this.gone && this.host.idle()
+  }
+
+  /**
+   * The phone's microphone button: what hearing the phrase does (`host.wake`), whenever the phrase could be heard now.
+   * When it could not (off, a recording, a voice input already open, not connected), nothing happens, as with the phrase.
+   */
+  tap(): boolean {
+    if (!this.could()) return false
+    this.host.wake()
+    return true
+  }
+
   /** Once a second: the microphone follows whether the app may listen for the phrase. */
   async tick(hidden = false): Promise<void> {
-    const want = this.enabled && !!this.detector && !this.rec && !hidden && !this.gone && this.host.idle()
+    const want = this.could(hidden)
     if (want && !this.listening) {
       this.listening = true
       const on = await this.host.microphone(true).catch(() => false)

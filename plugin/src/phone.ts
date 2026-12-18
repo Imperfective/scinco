@@ -10,6 +10,7 @@ import { ChatLog, PAGE, SessionLog, blocksOf, choicesOf, clockOf, dayLabel, grou
 import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
 import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
+import type { MicState } from './wake-control.ts'
 import { THEMES, THEME_KEY, parseTheme, setTheme, themeChoice, type ThemeChoice } from './theme.ts'
 import type { MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
@@ -55,6 +56,10 @@ export interface PhoneHost {
   retry(): void
   /** The setup card, to type another address or code. */
   repair(): void
+  /** The microphone by the message box: the wake word's state, or undefined where there is no wake word (private edition). */
+  mic(): MicState | undefined
+  /** The microphone was tapped: what hearing "헤이 신코" does, or (listening) cancels that voice input. */
+  micTap(): void
 }
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T
@@ -920,6 +925,23 @@ function paintChat(s?: Session): void {
   }
   paintItems(items, s || group ? 0 : log.more)
   paintComposer(s)
+  paintMic()
+}
+
+/** 헤이 신코 by tapping: hidden without the wake word; disabled (and saying why) while it is off or not connected. */
+export function paintMic(): void {
+  if (!host) return
+  const state = host.mic()
+  const connected = host.ui.connected
+  if (!changed('mic', [state, connected])) return
+  const b = $<HTMLButtonElement>('mic')
+  b.hidden = !state
+  if (!state) return
+  const off = state === 'off'
+  b.disabled = off || (!connected && state !== 'listening')
+  b.setAttribute('aria-pressed', String(state === 'listening'))
+  b.setAttribute('aria-label', off ? tr('설정에서 헤이 신코를 켜면 쓸 수 있어요') : state === 'listening' ? tr('듣는 중 · 누르면 취소') : tr('헤이 신코: 말로 입력'))
+  b.title = b.getAttribute('aria-label')!
 }
 
 /** A session: its latest words, what I sent it from here, and its question's options. */
@@ -1676,6 +1698,7 @@ export function setupPhone(h: PhoneHost): void {
   $('botmake').onclick = makeBot
   $('devload').onclick = () => void phoneDevices()
   $('send').onclick = submit
+  $('mic').onclick = () => host.micTap()
   // The keyboard stays open after sending.
   $('send').addEventListener('pointerdown', (e) => e.preventDefault())
   $('stop').onclick = () => second('stop', () => void host.stop().then(() => phoneNote(tr('멈추는 중…')), (err) => phoneNote(errText(err))))

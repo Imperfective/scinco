@@ -395,6 +395,9 @@ export const EN: Record<string, string> = {
   '못 들었어요. 다시 등록해 주세요': 'Nothing heard. Record again',
   '먼저 목소리를 3번 등록하세요': 'Record your voice 3 times first',
   '헤이 신코 듣는 중': 'listening for Hey Scinco',
+  '설정에서 헤이 신코를 켜면 쓸 수 있어요': 'Turn on Hey Scinco in Settings to use this',
+  '헤이 신코: 말로 입력': 'Hey Scinco: speak instead of typing',
+  '듣는 중 · 누르면 취소': 'Listening · tap to cancel',
   '등록 지우기': 'Clear recordings',
   '헤이 신코는 이 폰에서만 처리돼요: 안경 마이크 소리를 폰에서 등록한 목소리와 비교하고, "{0}" 를 들은 뒤에만 말한 내용이 PC 로 가요. 앱이 열려 있는 동안만 동작하고, 폰이 앱을 백그라운드로 보내면 멈출 수 있어요. 마이크가 계속 켜져 있어 안경과 폰 배터리를 더 써요.': 'Hey Scinco is handled on this phone only: the glasses microphone is compared with your recorded voice here, and only what you say after "{0}" goes to your PC. It works only while the app is open and may stop when the phone puts the app in the background. The microphone stays on, which uses more glasses and phone battery.',
 

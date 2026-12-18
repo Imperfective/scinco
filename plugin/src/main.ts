@@ -17,6 +17,7 @@ import { RELAY, checkBridge, setupPublic, showSetup, wake, wakeAudio, wakeUi, wi
 import { chatLog, loadChat, phoneBotChanged, phoneDevices, phoneGo, phoneNote, phoneNoticeMode, phoneGlasses, phonePaint, phoneSettings, phoneSetup, phoneShow, phoneTick, setupPhone } from './phone.ts'
 import { mergePcs, ownPc, parseLinks, pcKey, pcNews, type LinkReport, type MergedPc, type PcLink } from './pcs.ts'
 import { loadMemory, saveMemory } from './memory.ts'
+import { micState } from './wake-control.ts'
 import { itemAnswer, itemQuestion, itemStep, itemText, workItems } from './screens'
 import { PC_ICON, currentPc, historyBot, historyPages, pcCardLine, pcCardState, remoteBlocked, severalPcs, takesDirect } from './screens'
 
@@ -1655,6 +1656,30 @@ function runDemoVoice(v: Voice): void {
   }, 150)
 }
 
+// ── The wake word: heard, or its microphone on the phone tapped (wake-control.ts `tap`) ─────────
+/** The voice input "헤이 신코" starts is on its way (until `voice.wake` is set on it). */
+let wakeStarting = false
+
+/** "헤이 신코" was heard, or the phone's microphone tapped: the hands-free voice input (ends after the speaker goes quiet). */
+function wakeSpeak(): void {
+  diag('wake', {})
+  wakeStarting = true
+  draw()
+  void startSpeak().then(() => voice && (voice.wake = true)).finally(() => {
+    wakeStarting = false
+    draw()
+  })
+}
+
+/** The voice input the wake word started is open and listening. */
+const wakeListening = () => ui.screen === 'speak' && !!voice && !voice.closed && (!!voice.wake || wakeStarting)
+
+/** The phone's microphone: a second tap cancels like 취소 on the glasses; otherwise what the phrase does, when it could. */
+function micTap(): void {
+  if (wakeListening()) return void act('cancel')
+  wake?.tap()
+}
+
 // ── The wake word's settings on the glasses (wake-control.ts holds the state) ─────────────────
 /** A recording was started on the glasses: it ends with its screen. */
 let wakeHere = false
@@ -2383,6 +2408,8 @@ function wirePhone(): void {
       void connect()
     },
     repair: () => (PUBLIC ? showSetup(true) : phoneSettings()),
+    mic: () => (wake ? micState(wake.view, wakeListening()) : undefined),
+    micTap,
   })
 }
 
@@ -2461,10 +2488,7 @@ async function main(): Promise<void> {
         draw()
       },
       setup: phoneSetup,
-      wake: () => {
-        diag('wake', {})
-        void startSpeak().then(() => voice && (voice.wake = true))
-      },
+      wake: wakeSpeak,
     })
   }
   glasses.onGesture((g) => void onGesture(g))
