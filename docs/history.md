@@ -25,3 +25,6 @@ with reply buttons in the chat, a bot list like a chat list, and the Pretendard 
 
 **0.9.2**: on the phone, the bot's work status is a notice pinned above the chat: one line folded, a list unfolded, and it can
 be closed and turned back on.
+
+**0.9.6**: on the glasses, a bot screen without "Read" numbers its buttons from 1 (1 Needs you … 5 Settings) instead of
+starting at 2. 0.9.3 to 0.9.5 were test builds in the Even Hub Beta channel only and are not in this repository.
