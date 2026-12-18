@@ -20,7 +20,7 @@
 // hub cannot know which model a paired PC's bot runs), so a paired PC's bot shows its account's session, weekly
 // or monthly windows only.
 
-import { readFileSync, statSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { providerOf, type Usage, type UsageWindow } from './usage.ts'
 
@@ -104,10 +104,24 @@ export class PcLimits {
     let stamp = ''
     let report: PcReport | undefined
     try {
-      const st = statSync(file)
-      stamp = `${st.size}:${st.mtimeMs}`
-      if (was?.stamp === stamp) report = was.report
-      else if (st.isFile() && st.size <= MAX_REPORT_BYTES) report = parseReport(readFileSync(file, 'utf8'), st.mtimeMs)
+      // Parsed again unless both of what parseReport reads are the same: the bytes and the file's time. Size and time
+      // alone are not enough: file times step in milliseconds to whole seconds, and two reports may be the same size.
+      // Every new report differs in its bytes (`sent`), so a newer one is never taken for the one already read.
+      if (statSync(file).isFile()) {
+        const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+        try {
+          const st = fstatSync(fd)
+          if (st.isFile() && st.size <= MAX_REPORT_BYTES) {
+            const buf = Buffer.alloc(MAX_REPORT_BYTES + 1)
+            let n = 0
+            for (let k; n < buf.length && (k = readSync(fd, buf, n, buf.length - n, null)) > 0; ) n += k
+            stamp = `${st.mtimeMs}:${buf.toString('latin1', 0, n)}`
+            report = was?.stamp === stamp ? was.report : parseReport(buf.toString('utf8', 0, n), st.mtimeMs)
+          }
+        } finally {
+          closeSync(fd)
+        }
+      }
     } catch {
       // No report from that PC (it has not run the new add-pc, or it was removed).
     }

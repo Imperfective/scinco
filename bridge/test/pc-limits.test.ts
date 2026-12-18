@@ -1,7 +1,7 @@
 // A paired PC's limits on the hub (pc-limits.ts): what the PC's job sent is untrusted; anything wrong shows nothing.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_REPORT_BYTES, MAX_SKEW_MS, PcLimits, parseReport as parse, usageOf } from '../src/pc-limits.ts'
@@ -52,9 +52,28 @@ test('the folder: one file per PC, read again only when it changed; a missing, o
     const l = new PcLimits(dir, 0)
     assert.equal(l.read('pc-1a2b3c4d'), undefined, 'that PC sent nothing yet')
     const now = (x: typeof good) => ({ ...x, sent: Date.now(), limits: { claude: { ...x.limits.claude, at: Date.now() } } })
-    writeFileSync(join(dir, 'pc-1a2b3c4d.json'), text(now(good)))
-    assert.equal(l.read('pc-1a2b3c4d')!.get('claude')!.windows[0].left, 41)
-    writeFileSync(join(dir, 'pc-1a2b3c4d.json'), text({ v: 1, sent: Date.now(), limits: { claude: { at: Date.now() - 1, windows: [{ ...week, left: 40 }] } } }))
+    // As the hub's forced command writes it: a new file, renamed into place.
+    const file = join(dir, 'pc-1a2b3c4d.json')
+    let n = 0
+    const arrive = (body: string, time?: Date) => {
+      const tmp = join(dir, `pc-1a2b3c4d.${++n}`)
+      writeFileSync(tmp, body)
+      if (time) utimesSync(tmp, time, time)
+      renameSync(tmp, file)
+    }
+    // Both arrive within the same second, on a file system whose times step in whole seconds.
+    const second = new Date(Math.floor(Date.now() / 1000) * 1000)
+    const body = text(now(good))
+    arrive(body, second)
+    const first = l.read('pc-1a2b3c4d')!
+    assert.equal(first.get('claude')!.windows[0].left, 41)
+    assert.equal(l.read('pc-1a2b3c4d'), first, 'unchanged: not read again')
+    // The next report, the same size, with the very same file time: still the new one.
+    const before = statSync(file).mtimeMs
+    const next = body.replace(/"sent":(\d+)/, (_, d) => `"sent":${Number(d) + 1}`).replace('"left":41', '"left":40')
+    assert.equal(Buffer.byteLength(next), statSync(file).size, 'the same size')
+    arrive(next, second)
+    assert.equal(statSync(file).mtimeMs, before, 'the same file time')
     assert.equal(l.read('pc-1a2b3c4d')!.get('claude')!.windows[0].left, 40, 'a new report')
     writeFileSync(join(dir, 'pc-1a2b3c4d.json'), text(good) + ' '.repeat(MAX_REPORT_BYTES))
     assert.equal(l.read('pc-1a2b3c4d'), undefined, 'cut off at the hub: too long')
