@@ -11,6 +11,7 @@ import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
 import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
 import type { MicState } from './wake-control.ts'
+import { placePath, placeText, type PlaceLevel } from './place.ts'
 import { THEMES, THEME_KEY, parseTheme, setTheme, themeChoice, type ThemeChoice } from './theme.ts'
 import type { MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
@@ -333,7 +334,7 @@ function paintHeader(page: string, s?: Session): void {
     const sheet = !band && !setup
     $('chev').style.display = sheet ? '' : 'none'
     $('where').tabIndex = sheet ? 0 : -1
-    $('where').setAttribute('aria-label', sheet ? tr('{0}: 봇·PC 바꾸기', title) : title)
+    $('where').setAttribute('aria-label', sheet ? tr('{0}: PC·봇 바꾸기', title) : title)
     $('v-glasses').hidden = band
     $('v-glasses').setAttribute('aria-pressed', String(page === 'glassview'))
     $('v-info').hidden = band || setup
@@ -591,10 +592,19 @@ function paintSheet(page: string): void {
   const pcs = ui.pcs ?? []
   if (!changed('sheet', [ui.bot.id, ui.bots.map((b) => [b.id, b.name, b.state, b.live, b.group]), ui.pc, pcs.map((p) => [p.key, p.name, p.state, pcCardState(p)]), view, session])) return
   const box = $('sheet')
-  box.replaceChildren(el('div', 'grab'), el('h2', '', tr('봇·PC 바꾸기')))
-  box.setAttribute('aria-label', tr('봇·PC 바꾸기'))
+  box.replaceChildren(el('div', 'grab'), el('h2', '', tr('PC·봇 바꾸기')))
+  box.setAttribute('aria-label', tr('PC·봇 바꾸기'))
   const pc = currentPc(ui)
   const word = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
+  // PC › 봇, as on the settings page: the PCs first (only when there are several), then the bots of the one in use.
+  if (pcs.length > 1) {
+    box.append(el('h3', '', tr('PC')))
+    for (const p of pcs) box.append(opt('', mini('pcs', p.state), p.name, pcCardState(p), p.key === ui.pc, () => {
+      sheetOpen = false
+      if (p.key === ui.pc) return lists('bots')
+      void told(host.openPc(p.key))
+    }))
+  }
   box.append(el('h3', '', pc && severalPcs(ui) ? tr('{0} 의 봇', pc.name) : tr('봇')))
   for (const b of ui.bots) {
     const here = b.id === ui.bot.id && !session && view === 'chat'
@@ -605,14 +615,6 @@ function paintSheet(page: string): void {
     }))
   }
   if (!ui.bots.length) box.append(opt('', mini(initial(botName(ui))), botName(ui), '', !session, () => phoneGo('chat')))
-  if (pcs.length > 1) {
-    box.append(el('h3', '', tr('PC')))
-    for (const p of pcs) box.append(opt('', mini('pcs', p.state), p.name, pcCardState(p), p.key === ui.pc, () => {
-      sheetOpen = false
-      if (p.key === ui.pc) return lists('bots')
-      void told(host.openPc(p.key))
-    }))
-  }
   box.append(el('h3', '', tr('메뉴')))
   const go = (icon: IconName, name: string, tap: () => void) => box.append(opt('act', svgIcon(ICON[icon]), name, '', false, tap))
   if (!isGroup(ui)) go('sessions', tr('세션 전체'), () => phoneGo('sessions'))
@@ -1481,7 +1483,11 @@ async function readSettings(): Promise<void> {
   phonePaint()
 }
 
-/** The settings as an info page: the bot or session whose conversation is open, its model and effort, then the rest. */
+/**
+ * The settings as an info page: where this is (PC › 봇 › 세션, each opening its list), the settings of the bot or session
+ * whose conversation is open (모델, 노력), then this phone's own (테마, 헤이 신코, 안경 알림), the connection, and last
+ * what cannot be taken back.
+ */
 function paintSettings(s?: Session): void {
   const { ui } = host
   const group = isGroup(ui)
@@ -1490,21 +1496,46 @@ function paintSettings(s?: Session): void {
   const st = s ? (ui.sessionSettings?.id === s.id ? ui.sessionSettings : undefined) : group || !own ? undefined : ui.settings
   const live = s?.state !== 'done'
   const n = liveSessions(ui).filter((x) => x.canStop !== false).length
-  const pcName = currentPc(ui)?.name ?? ''
+  const pc = currentPc(ui)
+  const pcName = pc?.name ?? ''
+  const botState = ui.bots.find((b) => b.id === ui.bot.id)?.state ?? ''
   paintTheme()
-  if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usageLines(st), armed, offAsk, own, n, pickOpen, pcName, severalPcs(ui), host.singleBot()])) return
-  // The heading: whose settings, where it runs, its model.
-  const where = s ? `${tr(s.state === 'answer' ? '답변 필요' : s.state === 'working' ? '작업 중' : '지난 세션')} · ${botName(ui)}` : [severalPcs(ui) ? pcName : '', st ? settingsText(st) : ''].filter(Boolean).join(' · ')
-  const tiles: Tile[] = []
-  if (!group) tiles.push(tile.sessions())
-  if (!host.singleBot()) tiles.push(tile.bots())
-  tiles.push(tile.pcs(), tile.glasses())
-  const usage = usageLines(st)
-  infoTop($('setinfo'), s ? mini('sessions', s.state === 'done' ? '' : s.state, true) : mini(initial(name), '', true), name, where, tiles, usage.length ? [el('div', 'usage', usage.join('\n'))] : [])
-  // 모델 and 노력: a row with the current one; tapped, its choices open under it.
+  if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usageLines(st), armed, offAsk, own, n, pickOpen, pcName, pc?.state, botState, botName(ui), severalPcs(ui), host.singleBot(), group])) return
+  // Where this is: PC › 봇 › 세션.
+  const path = placePath({ pc: pcName, severalPcs: severalPcs(ui), bot: botName(ui), singleBot: host.singleBot(), group, session: s?.name })
+  const marks: Record<PlaceLevel, HTMLElement> = {
+    pc: mini('pcs', pc?.state ?? ''),
+    bot: mini(initial(botName(ui)), group ? 'group' : botState),
+    session: mini('sessions', s && s.state !== 'done' ? s.state : ''),
+  }
+  const nav = el('nav', 'place')
+  nav.setAttribute('aria-label', placeText(path))
+  nav.append(el('h3', 'group', tr('지금 위치')))
+  const list = el('ol')
+  path.forEach((p, i) => {
+    const li = el('li', `lv${p.quiet ? ' quiet' : ''}`)
+    const words = el('span', 'lt')
+    words.append(el('small', '', p.label), el('span', 'pv', p.value))
+    const row = p.to ? button('', '', () => (p.to === 'sessions' ? phoneGo('sessions') : lists(p.to as 'pcs' | 'bots'))) : el('div')
+    row.className = 'prow'
+    row.append(marks[p.level], words)
+    if (p.to) {
+      const c = svgIcon('M9 6l6 6-6 6')
+      c.setAttribute('class', 'chev')
+      row.append(c)
+      row.setAttribute('aria-label', tr('{0} {1}: {2} 열기', p.label, p.value, p.to === 'pcs' ? tr('PC 목록') : p.to === 'bots' ? tr('봇') : tr('세션 전체')))
+    }
+    if (i === path.length - 1 && !p.quiet) row.setAttribute('aria-current', 'location')
+    li.append(row)
+    list.append(li)
+  })
+  nav.append(list)
+  $('setinfo').replaceChildren(nav)
+  // 모델 and 노력 of the open session, or else of the bot: a row with the current one; tapped, its choices open under it.
   const box = $('chatset')
   box.hidden = !ui.connected || !!s?.item
-  box.replaceChildren()
+  box.replaceChildren(el('h3', 'group', s ? tr('이 세션의 설정') : tr('이 봇의 설정')))
+  const usage = usageLines(st)
   const pick = async (change: { model?: string; effort?: string }) => {
     pickOpen = ''
     phoneNote(tr('바꾸는 중…'), 15_000)
@@ -1541,8 +1572,11 @@ function paintSettings(s?: Session): void {
     row('model', 'model', tr('모델'), st.models, st.model)
     if (st.efforts.length) row('effort', 'effort', tr('노력'), st.efforts.map((e) => ({ id: e, label: e })), st.effort)
     else box.append(el('div', 'empty', tr('이 모델은 노력 단계가 없어요')))
+    if (usage.length) box.append(el('div', 'usage', usage.join('\n')))
   } else if (s ? s.settings : own && !group) box.append(el('div', 'empty', tr('불러오는 중…')))
   else if (!s && !own) box.append(el('div', 'empty', tr('모델·노력과 끄기는 {0} 에서 해요.', currentPc(ui)?.name ?? tr('그 PC'))))
+  // A session without its own model and effort: no heading over nothing.
+  if (box.childElementCount < 2) box.hidden = true
   // What cannot be taken back: red rows at the bottom.
   const danger = $('dangerbox')
   danger.replaceChildren()

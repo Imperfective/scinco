@@ -409,6 +409,27 @@
       .ihead b { font-size: 26px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; }
       .ihead small { font-size: 15px; color: var(--faint); margin-top: 2px; }
       .usage { color: var(--faint); font-size: 13.5px; white-space: pre-line; margin-top: 10px; }
+      /*
+       * The settings' "지금 위치": PC › 봇 › 세션 as three rows, each one step in from the one that holds it, joined by a thin
+       * line from the holder's circle. A label over the value; the value truncates on one line. The only PC and "no open
+       * session" are quiet (grey, not bold).
+       */
+      h3.group { margin: 8px 0 4px; padding: 16px 2px 0; border-top: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--faint); letter-spacing: 0; }
+      .place h3.group { margin-top: 0; padding-top: 6px; border-top: 0; }
+      .place ol { list-style: none; margin: 0; padding: 0; }
+      .place li { position: relative; }
+      .place li:nth-child(2) { margin-left: 26px; }
+      .place li:nth-child(3) { margin-left: 52px; }
+      .place li + li::before { content: ''; position: absolute; left: -10px; top: -13px; width: 11px; height: calc(50% + 13px); border: solid var(--line-strong); border-width: 0 0 2px 2px; border-bottom-left-radius: 8px; pointer-events: none; }
+      .prow { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 6px 2px; text-align: left; background: none; color: var(--text); font-weight: 400; border-radius: 6px; }
+      button.prow:active { background-color: var(--press); }
+      @media (hover: hover) { button.prow:hover { background-color: var(--hover); } }
+      .prow .lt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+      .prow .lt small { font-size: 12.5px; font-weight: 700; color: var(--faint); }
+      .prow .pv { font-size: 16.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .prow .chev { flex: none; width: 18px; height: 18px; stroke: var(--faint); stroke-width: 2; }
+      .place .quiet .pv { color: var(--soft); font-weight: 400; }
+      .place .quiet .mini { background: var(--fill); color: var(--soft); }
       .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
       .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 64px; padding: 10px 4px 8px; border-radius: 6px; background: var(--fill); color: var(--soft); font-size: 12.5px; font-weight: 700; line-height: 1.25; text-align: center; }
       .tile svg { width: 24px; height: 24px; stroke: var(--soft); stroke-width: 1.6; }
@@ -636,6 +657,7 @@
       <section id="settings" class="page" hidden>
         <div id="setinfo" class="infotop"></div>
         <section id="chatset" class="rows" hidden></section>
+        <h3 id="phonehead" class="group">이 폰의 설정</h3>
         <section id="themebox" class="rows"></section>
         <section id="wakebox" class="box" hidden>
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg>헤이 신코</h2>

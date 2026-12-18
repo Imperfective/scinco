@@ -66,8 +66,8 @@ export const EN: Record<string, string> = {
   '채팅': 'Chat',
   '안경': 'Glasses',
   '메뉴': 'Menu',
-  '봇·PC 바꾸기': 'Switch bot or PC',
-  '{0}: 봇·PC 바꾸기': '{0}: switch bot or PC',
+  'PC·봇 바꾸기': 'Switch PC or bot',
+  '{0}: PC·봇 바꾸기': '{0}: switch PC or bot',
   '{0} 의 봇': 'Bots on {0}',
   '봇 관리 · 새 봇': 'Manage bots · new bot',
   '안경 화면 보기': 'Show the glasses view',
@@ -384,6 +384,15 @@ export const EN: Record<string, string> = {
   // wake word
   '웨이크 워드': 'Wake word',
   '헤이 신코': 'Hey Scinco',
+  // The settings page: where this is (place.ts) and whose settings follow.
+  '지금 위치': 'You are here',
+  '지금 위치: {0}': 'You are here: {0}',
+  '이 PC': 'This PC',
+  '열린 세션 없음': 'No session open',
+  '{0} {1}: {2} 열기': '{0} {1}: open {2}',
+  '이 봇의 설정': 'This bot',
+  '이 세션의 설정': 'This session',
+  '이 폰의 설정': 'This phone',
   // Words in place of allow or deny: never an allow.
   '명령은 거부하고 말을 전했어요': 'Command denied, your words were sent',
   '명령은 거부했어요. 말은 못 전했으니 일이 끝난 뒤 다시 보내세요': 'Command denied. Your words were not sent: send them again when the work is done',
