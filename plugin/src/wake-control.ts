@@ -4,6 +4,7 @@
 // Privacy: the audio stays in this WebView. Of a recording only its MFCC frames are kept (wake.ts). The microphone is
 // on only while a take is heard, or while the app waits for the phrase (`tick`); every way out of either turns it off.
 
+import { t as tr } from './i18n.ts'
 import { WakeDetector, recordOnce, train, type WakeModel } from './wake.ts'
 
 /** Recordings needed (and kept: the newest ones). */
@@ -40,6 +41,12 @@ export interface WakeHost {
 /** The wake word can start voice input: switched on, and its three recordings exist. */
 export function wakeActive(v: WakeView | undefined): boolean {
   return !!v && v.on && v.takes >= TAKES
+}
+
+/** Under the switch: on or off, how many of the three recordings exist, and what is next when some are missing. */
+export function wakeState(on: boolean, takes: number): string {
+  if (takes >= TAKES) return on ? tr('켜짐 · 목소리 {0}/3 등록됨', takes) : tr('꺼짐 · 목소리 {0}/3 등록됨', takes)
+  return on ? tr('켜짐 · 목소리 {0}/3 · 녹음을 마치면 들어요', takes) : tr('꺼짐 · 목소리 {0}/3 · 켜면 남은 녹음부터 해요', takes)
 }
 
 /** The phone's microphone button: grey while the wake word is off, accent while the voice input it started listens. */

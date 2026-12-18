@@ -43,6 +43,7 @@
         --accent: #0b4f5a; --accent-hover: #0a4750; --accent-press: #083c44; --accent-ink: #ffffff; --accent-text: #0b4f5a; --link: #0e6f7c;
         --tint: #e4eef0; --tint-hover: #d8e7ea; --tint-on: #c9dee2;
         --send-off: #e4e9ed; --send-off-ink: #6c7782;
+        --switch-off: #cdd2d7; --knob: #ffffff;
         /* The info pages' band */
         --band: #0b4f5a; --band-ink: #ffffff; --band-btn: #ffffff33; --band-btn-on: #ffffff4d; --band-top: #d5d9dc;
         --warn: #b26b00; --warn-text: #865000; --warn-tint: #fdf1d8; --warn-tint-on: #f9e2b1; --warn-line: #efd296;
@@ -67,6 +68,7 @@
         --accent: #146b77; --accent-hover: #187885; --accent-press: #115c66; --accent-ink: #ffffff; --accent-text: #8fd8e0; --link: #7fd0d9;
         --tint: #0f2b30; --tint-hover: #143439; --tint-on: #1b3f46;
         --send-off: #1c1f22; --send-off-ink: #7c868f;
+        --switch-off: #3d4146; --knob: #ffffff;
         --band: #0f4049; --band-ink: #ffffff; --band-top: #000000;
         --warn: #e0a53a; --warn-text: #f2c66d; --warn-tint: #2e2410; --warn-tint-on: #3d3015; --warn-line: #4f3f1b;
         --bad: #ff8a80; --danger-text: #ff9e96; --danger-tint: #321818; --danger-tint-hover: #422222;
@@ -454,7 +456,22 @@
       #newbot > label:first-child, #addpc > label:first-child { margin-top: 0; color: var(--text); font-size: 16px; font-weight: 700; }
       #newbot textarea { margin: 8px 0; }
       #newbot button { width: 100%; }
-      .check { display: flex; gap: 14px; align-items: center; color: var(--text); font-size: 15.5px; min-height: 48px; margin: 0; }
+      /*
+       * On/off settings are switches: the words on the left, a pill on the right (teal with the knob right when on, light
+       * grey with the knob left when off). The whole row is the label, so all of it toggles; 48px tall.
+       */
+      .switchrow { display: flex; gap: 16px; align-items: center; justify-content: space-between; color: var(--text); font-size: 15.5px; line-height: 1.45; min-height: 48px; margin: 0; padding: 4px 0; cursor: pointer; }
+      .switchrow > span { flex: 1; min-width: 0; }
+      input.switch { -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 16px; cursor: pointer;
+        background: radial-gradient(circle closest-side, var(--knob) 92%, transparent 100%) no-repeat 3px 50% / 26px 26px, var(--switch-off);
+        box-shadow: none; transition: background-position 150ms var(--ease), background-color 150ms var(--ease); }
+      input.switch:checked { background-color: var(--accent); background-position: 23px 50%; }
+      input.switch:disabled { opacity: .45; cursor: default; }
+      .switchrow:has(input.switch:disabled) { cursor: default; color: var(--soft); }
+      input.switch:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+      @media (prefers-reduced-motion: reduce) { input.switch { transition: none; } }
+      .state { margin: 0 0 2px; color: var(--soft); font-size: 14px; }
+      .state:empty { display: none; }
       section.box > small, section.box details { display: block; margin-top: 8px; }
       summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--text); font-weight: 600; }
       section.box ol { padding-left: 20px; color: var(--soft); font-size: 14px; }
@@ -617,7 +634,8 @@
         <section id="themebox" class="rows"></section>
         <section id="wakebox" class="box" hidden>
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3" /></svg>헤이 신코</h2>
-          <label class="check"><input type="checkbox" id="wake-on" /> <span id="wake-desc"></span></label>
+          <label class="switchrow"><span id="wake-desc"></span><input type="checkbox" role="switch" class="switch" id="wake-on" aria-describedby="wake-state" /></label>
+          <p id="wake-state" class="state"></p>
           <div id="wake-msg" class="msg" role="status"></div>
           <div class="acts"><button id="wake-rec" class="alt"></button><button id="wake-stop" class="alt" hidden>그만하기</button><button id="wake-clear" class="kill" hidden></button></div>
           <small>안경의 설정 → 헤이 신코에서도 똑같이 할 수 있어요.</small>
@@ -625,10 +643,10 @@
         </section>
         <section id="notifybox" class="box" hidden>
           <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0" /></svg>안경 알림</h2>
-          <label class="check"><input type="checkbox" id="notify-answer" /> <span>확인이 필요할 때</span></label>
-          <label class="check"><input type="checkbox" id="notify-failed" /> <span>작업이 실패했을 때</span></label>
-          <label class="check"><input type="checkbox" id="notify-done" /> <span>작업이 끝났을 때</span></label>
-          <label class="check"><input type="checkbox" id="notify-report" /> <span>봇이 먼저 보고할 때</span></label>
+          <label class="switchrow"><span>확인이 필요할 때</span><input type="checkbox" role="switch" class="switch" id="notify-answer" /></label>
+          <label class="switchrow"><span>작업이 실패했을 때</span><input type="checkbox" role="switch" class="switch" id="notify-failed" /></label>
+          <label class="switchrow"><span>작업이 끝났을 때</span><input type="checkbox" role="switch" class="switch" id="notify-done" /></label>
+          <label class="switchrow"><span>봇이 먼저 보고할 때</span><input type="checkbox" role="switch" class="switch" id="notify-report" /></label>
           <div id="notify-msg" class="msg" role="status"></div>
           <details>
             <summary>알림이 안 뜨면</summary>
