@@ -139,7 +139,9 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
   `~/.ssh` that cannot be written, the lock's name taken by something else, no `grep -a`, a step that failed or bytes
   that did not add up); the file is left as it was, on the first run as on any other.
 - **The hub** (`bridge/src/pc-limits.ts`) treats a report as untrusted: at most 4096 bytes, 8 providers, 6 windows each,
-  integers in range, a known window kind; anything else and that PC shows nothing. `GET /limit?bot=pc-…[&session=…]`
+  integers in range, a known window kind; anything else and that PC shows nothing. A report is parsed again when its
+  bytes or its file time change, not its size and time alone: file times step in milliseconds to whole seconds, and two
+  reports may be the same size (every new one differs in its bytes: `sent`). `GET /limit?bot=pc-…[&session=…]`
   answers a bot or session on another PC (the app asks; an old bridge answers 404 and the app shows nothing). The
   Widget's view carries `limits` (notifications.md).
 - **In use**, for the Widget: a provider counts on a PC when any Orca agent of it there is working or changed in the last
@@ -149,7 +151,9 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
   that add-pc made for `--limits-only` (no tunnel of its own) goes too, with its line on the hub. When the hub refuses
   to change `authorized_keys` (exit 4), the rest still goes (the job, the tunnel, the pairing, the report) and add-pc
   prints each line to delete there by hand, exactly as it is in the file, then ends with an error. When another add-pc
-  holds the lock (exit 3), the job stops, its key and settings stay, and add-pc says to run `--remove` again in a minute.
+  holds the lock (exit 3), the job stops, its key and settings stay, and add-pc says to run `--remove` again in a minute;
+  on Windows nothing else is removed in that run (the sign-in key add-pc made may be the only way into the hub, and the
+  next run needs it).
   A plain run or `--limits-only` that the hub refuses adds no job and ends with an error. Moving the job to
   another hub with `--limits-only` keeps that sign-in key, and its line on the old hub stays (add-pc says so). Running
   add-pc again leaves one job and one line, also when several PCs run it at once.

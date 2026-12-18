@@ -466,8 +466,12 @@ for (;;) {
 
   if ($words -contains '--remove') {
     if (-not (Test-Path -LiteralPath $confFile) -and -not (Test-Path -LiteralPath $limitsConf)) { Stop-Here "this computer is not on a hub (no $confFile)" }
-    # The hub refusing the job key's line does not stop the rest: the line was said; the end is an error.
-    $limitsLeft = (Test-Path -LiteralPath $limitsConf) -and @('busy', 'refused') -contains (Remove-Limits)
+    # The hub refusing the job key's line does not stop the rest: the line was said; the end is an error. Another
+    # add-pc holding the hub's authorized_keys does: the sign-in key may be the only way in, and the run a minute later
+    # needs it to take the line out and to finish the rest.
+    $limitsDone = if (Test-Path -LiteralPath $limitsConf) { Remove-Limits } else { 'ok' }
+    if ($limitsDone -eq 'busy') { Stop-Here 'nothing else was removed yet: run --remove again in a minute' }
+    $limitsLeft = $limitsDone -eq 'refused'
     if (-not (Test-Path -LiteralPath $confFile)) {
       if ($limitsLeft) { Stop-Here "a line of this computer's stays in ~/.ssh/authorized_keys on the hub (above)" }
       return
