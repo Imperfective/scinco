@@ -35,3 +35,7 @@ checkboxes in the settings. The black theme uses quiet graphite badges and butto
 
 **1.0.1**: the phone settings show where you are as PC › bot › session, and group the rest by what it belongs to (this bot,
 this phone).
+
+**1.0.2**: the Widget on the glasses shows more of each text. Opened, it has eight lines in one flow, so a whole question
+can be read; the card has seven. Questions come first, and a text that still does not fit ends in "…" on a character.
+The relay measures the lines; apps up to 1.0.1 get the text as before.
