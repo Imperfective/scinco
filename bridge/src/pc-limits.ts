@@ -8,9 +8,12 @@
 //
 // The PC's clock is not trusted either. A report says when the PC sent it (`sent`) and when Orca read each provider
 // (`at`), both on the PC's clock; the hub keeps only their difference, the reading's age when it was sent, and counts
-// on from when the report arrived (the file's time, the hub's clock). Reset times move by the same offset. A clock
-// that is hours off still shows its limit, and goes to "한도 ?" 30 minutes after its job stops, like any other; one
-// that is more than a day off (MAX_SKEW_MS) shows nothing.
+// on from when the report arrived (the file's time, the hub's clock). A clock that is hours off still shows its limit,
+// and goes to "한도 ?" 30 minutes after its job stops, like any other; one that is more than a day off (MAX_SKEW_MS)
+// shows nothing. Reset times are left as they are: Orca has them from the provider, an instant in true time, not a
+// time on the PC's clock (checked 2026-12 against a real Orca: whole minutes for claude, whole seconds for codex, the
+// same instant across reads made minutes apart, while the reading time has milliseconds). The hub's own clock, which
+// decides whether a window has reset, is assumed right.
 //
 // What arrives is untrusted: a file that is too big, not JSON, or has anything unexpected in it shows nothing,
 // never an error. Bounded: 8 providers, 6 windows each, numbers in range. A model's own window is never taken (the
@@ -61,7 +64,6 @@ export function parseReport(text: string, received = Date.now()): PcReport | und
   }
   if (!json || typeof json !== 'object' || json.v !== 1 || !json.limits || typeof json.limits !== 'object' || Array.isArray(json.limits)) return undefined
   if (!time(json.sent) || !Number.isFinite(received) || Math.abs(received - json.sent) > MAX_SKEW_MS) return undefined
-  const shift = received - json.sent
   const entries = Object.entries<any>(json.limits)
   if (entries.length > MAX_PROVIDERS) return undefined
   const out: PcReport = new Map()
@@ -71,7 +73,7 @@ export function parseReport(text: string, received = Date.now()): PcReport | und
     if (windows.some((w: Window | null) => !w)) return undefined
     // Read before it was sent: its age then, on the PC's own clock, counted on from the arrival.
     const at = received - Math.max(0, json.sent - r.at)
-    out.set(provider, { at, windows: windows.map((w: Window) => ({ ...w, resetsAt: w.resetsAt === null ? null : w.resetsAt + shift })) })
+    out.set(provider, { at, windows })
   }
   return out
 }

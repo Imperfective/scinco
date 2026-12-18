@@ -76,13 +76,16 @@ test('the folder: one file per PC, read again only when it changed; a missing, o
 test('the PC\'s clock does not decide: the reading\'s age as the PC sent it, counted on from its arrival on the hub', () => {
   const H = 3600_000
   const M = 60_000
-  // Read a minute before it was sent; the PC's clock 3 hours ahead of the hub's, or 3 hours behind.
-  const report = (off: number) => text({ v: 1, sent: at + off, limits: { codex: { at: at + off - M, windows: [{ ...five, resetsAt: at + off + H }] } } })
+  // Read a minute before it was sent; the PC's clock 3 hours ahead of the hub's, or 3 hours behind. Its reset times
+  // are the provider's (true time, as the hub's clock): the 5-hour window resets in an hour, the weekly one in 3 days.
+  const weekly = { kind: 'weekly', left: 60, minutes: 10080, resetsAt: at + 72 * H }
+  const report = (off: number) => text({ v: 1, sent: at + off, limits: { codex: { at: at + off - M, windows: [{ ...five, resetsAt: at + H }, weekly] } } })
   for (const off of [3 * H, -3 * H, 0]) {
     const u = usageOf(parse(report(off), at), 'codex')!
     assert.equal(u.at, at - M, `${off}: a minute old when it arrived, on the hub's clock`)
-    assert.equal(u.windows[0].resetsAt, at + H, `${off}: the reset time moves with it`)
-    assert.equal(tightest(u, at + 29 * M)?.left, 12, `${off}: a wrong clock still gets its limit shown`)
+    assert.deepEqual(u.windows.map((w) => w.resetsAt), [at + H, at + 72 * H], `${off}: reset times are instants, left as they are`)
+    assert.equal(tightest(u, at + 29 * M)?.left, 12, `${off}: a wrong clock still gets its limit shown, the 5-hour one, not the looser weekly`)
+    assert.equal(tightest(u, at + 29 * M)?.kind, 'session')
     assert.equal(tightest(u, at + 31 * M), undefined, `${off}: its job stopped: "한도 ?" after 30 minutes of the hub's time`)
   }
   // Dated far ahead (or behind): not shown at all, ever.
