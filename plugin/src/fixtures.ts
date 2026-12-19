@@ -3,6 +3,7 @@
 import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type BotStatus, type DeviceInfo, type Session, type Ui, type UsageWindow } from './screens.ts'
 import type { ChatTurn } from './chat.ts'
 import type { LimitSwitch, MergedPc } from './pcs.ts'
+import { LANG } from './i18n.ts'
 
 const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
 const sessions = sortSessions([
@@ -442,21 +443,27 @@ export const pairedScreens: Record<string, Ui> = {
 Object.assign(extraScreens, pairedScreens)
 
 // ── The phone page (`?fixture=phone-*&phone=chat|sheet|…`): a conversation as the phone keeps it ────────
-// Fictional content only. `phoneTurns` fills the phone's chat log (main.ts, fixture mode).
-const pbot: BotCard = { ...glassBot, name: 'Scinco', state: 'working', live: 1, last: '테스트 41개 모두 통과했어요', updatedAt: now - 12 * 60_000 }
+// Fictional content only, in the app's language (`&lang=en`: English). `phoneTurns` fills the phone's chat log (main.ts, fixture mode).
+const T = (ko: string, en: string): string => (LANG === 'en' ? en : ko)
+const pbot: BotCard = { ...glassBot, name: 'Scinco', purpose: T('기본 봇 · 코딩 요청과 워커 세션 관리', 'Default bot · coding requests and sessions'), state: 'working', live: 1, last: T('테스트 41개 모두 통과했어요', 'All 41 tests passed'), updatedAt: now - 12 * 60_000 }
 const pbots: BotCard[] = [
   pbot,
-  { id: 'deploy', name: '배포봇', purpose: 'staging·운영 배포와 롤백', default: false, state: 'answer', live: 1, asks: 1, last: 'staging 에 올릴까요? 바뀐 파일 3개, 마이그레이션 없음', updatedAt: now - 7 * 60_000 },
-  { id: 'research', name: '리서치', purpose: '논문을 찾아 3줄로 요약', default: false, state: 'idle', live: 0, last: '요약 5편 끝. 두 번째 논문이 질문에 가장 가까워요', updatedAt: now - 27 * H },
+  { id: 'deploy', name: T('배포봇', 'Deploy'), purpose: T('staging·운영 배포와 롤백', 'Staging and production deploys'), default: false, state: 'answer', live: 1, asks: 1, last: T('staging 에 올릴까요? 바뀐 파일 3개, 마이그레이션 없음', 'Ship to staging? 3 files changed, no migration'), updatedAt: now - 7 * 60_000 },
+  { id: 'research', name: T('리서치', 'Research'), purpose: T('논문을 찾아 3줄로 요약', 'Find papers, summarize in 3 lines'), default: false, state: 'idle', live: 0, last: T('요약 5편 끝. 두 번째 논문이 질문에 가장 가까워요', 'Summarized 5 papers. The second one is closest to your question'), updatedAt: now - 27 * H },
 ]
 const pcard = (key: string, name: string, state: 'on' | 'limited' | 'off', more: Partial<MergedPc> = {}): MergedPc =>
   ({ id: key, key: `main:${key}`, link: 'main', up: state !== 'off', name, kind: key === 'here' ? 'here' : 'client', state, bots: pbots, live: 1, asks: 1, ...more })
 const ppcs: MergedPc[] = [
-  pcard('here', '작업용 데스크톱', 'on'),
-  pcard('laptop', '노트북', 'limited', { bots: [pbots[0]], live: 0, asks: 0 }),
-  pcard('server', '홈 서버', 'off', { bots: [], live: 0, asks: 0, lastSeen: now - 5 * H }),
+  pcard('here', T('작업용 데스크톱', 'Studio PC'), 'on'),
+  pcard('laptop', T('노트북', 'Laptop'), 'limited', { bots: [pbots[0]], live: 0, asks: 0 }),
+  pcard('server', T('홈 서버', 'Home server'), 'off', { bots: [], live: 0, asks: 0, lastSeen: now - 5 * H }),
 ]
-const pbase: Ui = { ...base, screen: 'result', session: main, bot: { id: 'glass', name: 'Scinco', default: true }, bots: pbots, pcs: ppcs, pc: 'main:here',
+const psessions = sortSessions([
+  { id: 'main', name: 'Scinco', state: 'working', summary: T('빌드 중', 'Building'), main: true },
+  { id: 'w1', name: T('결제 모듈', 'Payments'), state: 'answer', summary: T('재시도는 몇 번으로 할까요?', 'How many retries?') },
+])
+const pmain = psessions.find((x) => x.main)!
+const pbase: Ui = { ...base, screen: 'result', sessions: psessions, session: pmain, bot: { id: 'glass', name: 'Scinco', default: true }, bots: pbots, pcs: ppcs, pc: 'main:here',
   settings: { ...settings, modelLabel: 'Opus 5.5' } }
 const code = [
   "import { useState } from 'react'",
@@ -466,7 +473,7 @@ const code = [
   '  return (',
   '    <div className="password-field">',
   "      <input type={shown ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} autoComplete=\"current-password\" />",
-  "      <button type=\"button\" aria-pressed={shown} onClick={() => setShown((s) => !s)}>{shown ? '숨기기' : '보기'}</button>",
+  `      <button type="button" aria-pressed={shown} onClick={() => setShown((s) => !s)}>{shown ? '${T('숨기기', 'Hide')}' : '${T('보기', 'Show')}'}</button>`,
   '    </div>',
   '  )',
   '}',
@@ -474,32 +481,32 @@ const code = [
 const turn = (id: string, prompt: string, ago: number, text: string, more: Partial<ChatTurn> = {}): ChatTurn =>
   ({ id, prompt, at: now - ago, status: 'completed', text, files: [], tests: null, parts: [], loaded: true, ...more })
 const history: ChatTurn[] = [
-  turn('t0', 'README 의 설치 절차 세 줄로 줄여 줘', 26 * H, '설치 절차를 세 줄로 줄였어요.\n\n1. `npm ci` 로 의존성을 설치해요\n2. `.env.example` 을 `.env` 로 복사해요\n3. `npm run dev` 로 띄워요', { files: ['README.md'] }),
-  turn('t1', '로그인 폼에 비밀번호 보기 버튼 추가해 줘', 40 * 60_000, [
-    '비밀번호 칸 오른쪽에 **보기** 버튼을 넣었어요. 누르면 글자가 보이고, 다시 누르면 숨겨져요.',
+  turn('t0', T('README 의 설치 절차 세 줄로 줄여 줘', 'Cut the README install steps to three lines'), 26 * H, T('설치 절차를 세 줄로 줄였어요.\n\n1. `npm ci` 로 의존성을 설치해요\n2. `.env.example` 을 `.env` 로 복사해요\n3. `npm run dev` 로 띄워요', 'The install steps are three lines now.\n\n1. `npm ci` installs the dependencies\n2. Copy `.env.example` to `.env`\n3. `npm run dev` starts it'), { files: ['README.md'] }),
+  turn('t1', T('로그인 폼에 비밀번호 보기 버튼 추가해 줘', 'Add a show-password button to the login form'), 40 * 60_000, [
+    T('비밀번호 칸 오른쪽에 **보기** 버튼을 넣었어요. 누르면 글자가 보이고, 다시 누르면 숨겨져요.', 'The password field has a **Show** button on its right now. One tap shows the letters, another hides them.'),
     '',
-    '바꾼 점:',
-    '- `PasswordField` 컴포넌트를 새로 만들었어요',
-    '- 버튼에 `aria-pressed` 를 달아 화면 읽기 프로그램도 상태를 알 수 있어요',
-    '- 로그인·회원가입 두 화면에서 같이 써요',
+    T('바꾼 점:', 'What changed:'),
+    T('- `PasswordField` 컴포넌트를 새로 만들었어요', '- A new `PasswordField` component'),
+    T('- 버튼에 `aria-pressed` 를 달아 화면 읽기 프로그램도 상태를 알 수 있어요', '- The button has `aria-pressed`, so screen readers know its state'),
+    T('- 로그인·회원가입 두 화면에서 같이 써요', '- Both the login and the sign-up screen use it'),
     '',
     '```tsx',
     code,
     '```',
     '',
-    '브라우저 자동완성은 그대로 동작해요.',
+    T('브라우저 자동완성은 그대로 동작해요.', 'Browser autofill still works.'),
   ].join('\n'), {
     files: ['src/components/PasswordField.tsx', 'src/pages/Login.tsx', 'src/pages/Signup.tsx'],
     parts: [{ k: 'tool', text: 'Read src/pages/Login.tsx' }, { k: 'tool', text: 'Edit src/components/PasswordField.tsx' }, { k: 'tool', text: 'Bash npm run lint' }],
   }),
-  turn('t2', '(Scinco 알림)', 25 * 60_000, '결제 모듈 세션이 재시도 횟수를 묻고 있어요. README 정리는 끝났어요.'),
-  turn('t3', '테스트도 돌려 줘', 12 * 60_000, '테스트 41개 모두 통과했어요. 실패는 없고, 바뀐 파일 3개는 아직 커밋 전이에요.\n\n1. 커밋 메시지는 "로그인: 비밀번호 보기 버튼" 으로 할게요\n2. PR 은 리뷰봇이 본 뒤에 올려요', {
-    tests: { passed: 41, failed: 0 }, parts: [{ k: 'tool', text: 'Bash npm test' }],
+  turn('t2', T('(Scinco 알림)', '(Scinco notice)'), 25 * 60_000, T('결제 모듈 세션이 재시도 횟수를 묻고 있어요. README 정리는 끝났어요.', 'The Payments session asks how many retries. The README cleanup is done.')),
+  turn('t3', T('테스트도 돌려 줘', 'Run the tests too'), 12 * 60_000, T('테스트 41개 모두 통과했어요. 실패는 없고, 바뀐 파일 3개는 아직 커밋 전이에요.\n\n1. 커밋 메시지는 "로그인: 비밀번호 보기 버튼" 으로 할게요\n2. PR 은 리뷰봇이 본 뒤에 올려요', 'All 41 tests passed. Nothing failed, and the 3 changed files are not committed yet.\n\n1. The commit message will be "Login: show-password button"\n2. The PR goes up after the review bot has looked'), {
+    tests: { passed: 41, failed: 0 }, parts: [{ k: 'tool', text: 'Bash npm test' }, { k: 'tool', text: 'Bash npm run lint' }],
   }),
 ]
-const running = (parts: ChatTurn['parts']): ChatTurn => ({ id: 't4', prompt: '커밋하고 PR 올려 줘. 제목은 한국어로', at: now - 2 * 60_000, status: 'running', text: '', files: [], tests: null, parts, loaded: false })
-const permission = { id: 'p1', summary: 'dist 폴더를 지우고 다시 빌드할까요?', command: 'rm -rf dist && npm run build', choices: ['once', 'deny'] }
-const question = { id: 'q2', summary: 'PR 을 어디로 올릴까요?', choices: ['once', 'deny'], options: ['main 으로 바로 PR', 'release/0.9 브랜치로 PR', '오늘은 커밋만 하고 PR 은 보류'], recommended: 0 }
+const running = (parts: ChatTurn['parts']): ChatTurn => ({ id: 't4', prompt: T('커밋하고 PR 올려 줘. 제목은 한국어로', 'Commit and open a PR. Keep the title short'), at: now - 2 * 60_000, status: 'running', text: '', files: [], tests: null, parts, loaded: false })
+const permission = { id: 'p1', summary: T('dist 폴더를 지우고 다시 빌드할까요?', 'Delete the dist folder and build again?'), command: 'rm -rf dist && npm run build', choices: ['once', 'deny'] }
+const question = { id: 'q2', summary: T('PR 을 어디로 올릴까요?', 'Where should the PR go?'), choices: ['once', 'deny'], options: [T('main 으로 바로 PR', 'A PR to main'), T('release/0.9 브랜치로 PR', 'A PR to the release/0.9 branch'), T('오늘은 커밋만 하고 PR 은 보류', 'Only commit today, no PR yet')], recommended: 0 }
 export const phoneScreens: Record<string, Ui> = {
   'phone-1-chat': { ...pbase },
   'phone-2-streaming': { ...pbase, screen: 'convo', active: true, lastTool: 'Bash git status', reply: '' },
@@ -558,13 +565,13 @@ Object.assign(phoneScreens, {
 export const phoneTurns: Record<string, ChatTurn[]> = {
   'phone-1-chat': history,
   'phone-2-streaming': [...history, running([
-    { k: 'text', text: '바뀐 파일 3개를 한 커밋으로 묶을게요.\n\n- 커밋: `로그인: 비밀번호 보기 버튼`\n- 브랜치: `feat/password-toggle`' },
+    { k: 'text', text: T('바뀐 파일 3개를 한 커밋으로 묶을게요.\n\n- 커밋: `로그인: 비밀번호 보기 버튼`\n- 브랜치: `feat/password-toggle`', 'The 3 changed files go into one commit.\n\n- Commit: `Login: show-password button`\n- Branch: `feat/password-toggle`') },
     { k: 'tool', text: 'Bash git add -A' },
-    { k: 'tool', text: 'Bash git commit -m "로그인: 비밀번호 보기 버튼"' },
-    { k: 'text', text: '커밋했어요. 이제 PR 본문을 쓰고 있어요' },
+    { k: 'tool', text: T('Bash git commit -m "로그인: 비밀번호 보기 버튼"', 'Bash git commit -m "Login: show-password button"') },
+    { k: 'text', text: T('커밋했어요. 이제 PR 본문을 쓰고 있어요', 'Committed. Now writing the PR description') },
   ])],
-  'phone-3-approval': [...history, running([{ k: 'text', text: '빌드 결과물이 오래돼서 지우고 다시 만들어야 해요.' }, { k: 'ask', ask: permission }])],
-  'phone-4-question': [...history, running([{ k: 'text', text: '커밋했어요 (a1b2c3d).' }, { k: 'tool', text: 'Bash git push -u origin feat/password-toggle' }, { k: 'ask', ask: question }])],
+  'phone-3-approval': [...history, running([{ k: 'text', text: T('빌드 결과물이 오래돼서 지우고 다시 만들어야 해요.', 'The build output is old: it has to be deleted and built again.') }, { k: 'ask', ask: permission }])],
+  'phone-4-question': [...history, running([{ k: 'text', text: T('커밋했어요 (a1b2c3d).', 'Committed (a1b2c3d).') }, { k: 'tool', text: 'Bash git push -u origin feat/password-toggle' }, { k: 'ask', ask: question }])],
   'phone-5-empty': [],
   'phone-6-status': history,
 }

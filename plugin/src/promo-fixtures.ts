@@ -1,6 +1,7 @@
 // Store images (public/store): `?fixture=promo-*&lang=ko|en` in the simulator, drawn by the app's own
 // renderer from these states. Fictional content only. The default bot is the public edition's.
-import { sortSessions, type BotCard, type Session, type Ui } from './screens.ts'
+import { sortSessions, type AgentSettings, type BotCard, type Session, type Ui } from './screens.ts'
+import type { MergedPc } from './pcs.ts'
 import { LANG } from './i18n.ts'
 
 declare const __DEFAULT_BOT__: string
@@ -26,7 +27,26 @@ export function promoScreens(): Record<string, Partial<Ui>> {
     { id: 'review', name: T('리뷰봇', 'Review'), purpose: T('PR 리뷰와 코멘트 정리', 'PR reviews and comments'), default: false, state: 'working', live: 2, last: T('PR #42 리뷰 중, 코멘트 3개 남김', 'Reviewing PR #42, 3 comments so far') },
     { id: 'research', name: T('리서치', 'Research'), purpose: T('논문을 찾아 3줄로 요약', 'Find papers, summarize in 3 lines'), default: false, state: 'idle', live: 0, last: T('어제 찾은 논문 5편 요약 끝', 'Summarized the 5 papers from yesterday') },
   ]
-  const base: Partial<Ui> = { connected: true, sessions, session: main, bots, bot: { id: 'glass', name: BOT, default: true }, botFocus: 0, listFocus: 0, focus: 0, page: 0, armed: false, reply: '', active: false, levels: [], heard: '' }
+  // What is left of the AI account, at the right end of the header (1.0.6): 5 hours and a week, as Claude has them.
+  const H = 3_600_000
+  const usage = { at: now, windows: [
+    { kind: 'session', left: 74, minutes: 300, resetsAt: now + 2 * H, applies: true },
+    { kind: 'weekly', left: 62, minutes: 10080, resetsAt: now + 3 * 24 * H, applies: true },
+  ] } as AgentSettings['usage']
+  const models = {
+    models: [{ id: 'claude-fable-5-2', label: 'Fable 5.2' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }],
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  }
+  const settings: AgentSettings = { model: 'claude-opus-5-5', effort: 'medium', modelLabel: 'Opus 5.5', ...models, usage }
+  const base: Partial<Ui> = { connected: true, sessions, session: main, bots, bot: { id: 'glass', name: BOT, default: true }, settings, botFocus: 0, listFocus: 0, focus: 0, page: 0, armed: false, reply: '', active: false, levels: [], heard: '' }
+  // The PC list (several PCs): one asks, one only talks to its bots, one is off.
+  const pc = (id: string, name: string, state: MergedPc['state'], more: Partial<MergedPc>): MergedPc =>
+    ({ id, key: `main:${id}`, link: 'main', up: state !== 'off', name, kind: id === 'here' ? 'here' : 'client', state, bots: [], live: 0, asks: 0, ...more })
+  const pcs: MergedPc[] = [
+    pc('here', T('작업실 PC', 'Studio PC'), 'on', { bots, live: 7, asks: 1 }),
+    pc('laptop', T('노트북', 'Laptop'), 'limited', { bots: [bots[0]!], live: 1 }),
+    pc('server', T('홈 서버', 'Home server'), 'off', { bots: [bots[3]!], lastSeen: now - 5 * H }),
+  ]
   return {
     'promo-1-chat': { ...base, screen: 'result', done: {
       prompt: T('결제 서비스 테스트 돌려줘', 'Run the payment service tests'), status: 'completed', tests: { passed: 66, failed: 0 }, changedFiles: ['src/payments/retry.ts', 'src/payments/api.ts'],
@@ -40,10 +60,7 @@ export function promoScreens(): Record<string, Partial<Ui>> {
     'promo-5-bots': { ...base, screen: 'bots', session: undefined, botFocus: 1 },
     'promo-6-speak': { ...base, screen: 'speak', levels: [0.15, 0.4, 0.75, 0.55, 0.9, 1, 0.7, 0.35, 0.6, 0.85, 0.5, 0.25, 0.65, 0.95, 0.45, 0.3],
       heard: T('로그인 버그 고친 거 테스트 돌리고 통과하면 PR 올려 줘', 'Run the tests for the login fix and open a PR if they pass') },
-    'promo-7-model': { ...base, screen: 'model', pick: 'model', focus: 1, settings: {
-      model: 'claude-opus-5-5', effort: 'medium', modelLabel: 'Opus 5.5',
-      models: [{ id: 'claude-fable-5-2', label: 'Fable 5.2' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }],
-      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    } as Ui['settings'] },
+    'promo-7-model': { ...base, screen: 'model', pick: 'model', focus: 1 },
+    'promo-8-pcs': { ...base, screen: 'pcs', session: undefined, pcs, pc: 'main:here', pcFocus: 0 },
   }
 }
