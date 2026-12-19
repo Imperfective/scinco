@@ -141,7 +141,7 @@ export interface ServerOptions {
   /** The other PCs this bridge's Orca is paired with (absent: only this PC is listed). */
   pcs?: PcHub
   /** What the paired PCs send of their limits, and the owner's switch for each (absent: no switch). */
-  pcLimits?: Pick<PcLimits, 'switches' | 'set' | 'forget'>
+  pcLimits?: Pick<PcLimits, 'switches' | 'has' | 'set' | 'forget'>
   /** What is left of the AI accounts' limits, shown with the model (absent: the model name only). */
   usage?: Pick<UsageReader, 'get'>
   /** This PC's name on the PC list. */
@@ -489,8 +489,8 @@ export function createBridgeServer(opts: ServerOptions): Server {
           const { id, on } = await readJson(req)
           if (!opts.pcLimits) throw new HttpError(404, 'this bridge gets no limits from other PCs')
           if (typeof id !== 'string' || !/^pc-[0-9a-f]{8}$/.test(id) || typeof on !== 'boolean') throw new HttpError(400, 'a PC id and on (true or false) are required')
-          // Only a PC that sent its limits has a switch (turning one on is always fine).
-          if (!on && !opts.pcLimits.switches().some((x) => x.id === id)) throw new HttpError(404, '이 PC 는 한도를 보낸 적이 없어요')
+          // Only a PC that sent its limits, or whose switch was set, has a switch (turning one on is always fine).
+          if (!on && !opts.pcLimits.has(id)) throw new HttpError(404, '이 PC 는 아직 한도를 보낸 적이 없어요')
           const r = opts.pcLimits.set(id, on)
           console.log(`pc-limits id=${id} on=${on} by=${who.id}`)
           return send(res, 200, r)

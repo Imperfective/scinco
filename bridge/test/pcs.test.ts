@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FakeAdapter } from '../src/adapters/fake.ts'
@@ -386,6 +386,7 @@ test('the switch for a paired PC\'s limits: listed for a PC that sent them, off 
   const store = new PcLimits(dir, 0)
   const pc = await start({ limits: (id) => store.read(id), pcLimits: store })
   const report = join(dir, `${home}.json`)
+  const omitSince = ({ since, ...rest }: any) => (assert.ok(Number.isInteger(since), 'off since when, whole ms'), rest)
   const send = () => {
     const now = Date.now()
     writeFileSync(report, JSON.stringify({ v: 1, sent: now, limits: { codex: { at: now - 60_000, windows: [{ kind: 'session', left: 12, minutes: 300, resetsAt: now + 3600_000 }] } } }))
@@ -405,7 +406,7 @@ test('the switch for a paired PC\'s limits: listed for a PC that sent them, off 
     assert.equal((await pc.api('POST', '/pcs/limits', { id: home, on: false }, null)).status, 401)
 
     // Off: the glasses' header, 설정 and the Widget show nothing of it, and the hub keeps no report.
-    assert.deepEqual((await pc.api('POST', '/pcs/limits', { id: home, on: false })).json, { id: home, on: false })
+    assert.deepEqual(omitSince((await pc.api('POST', '/pcs/limits', { id: home, on: false })).json), { id: home, on: false })
     assert.ok(!existsSync(report))
     assert.deepEqual(await limit(), {})
     assert.deepEqual(await pc.pcs.widgetLimits(), [])
@@ -416,8 +417,20 @@ test('the switch for a paired PC\'s limits: listed for a PC that sent them, off 
     // Kept where the reports are: a new bridge (restart, update) finds it off.
     assert.deepEqual(new PcLimits(dir).switches().map((x) => x.on), [false])
 
-    // On again: the next report shows.
+    // On again: the switch stays listed before the next report comes, and off again works (review 29, F2).
     assert.deepEqual((await pc.api('POST', '/pcs/limits', { id: home, on: true })).json, { id: home, on: true })
+    assert.deepEqual((await pc.api('GET', '/pcs/limits')).json, { pcs: [{ id: home, on: true }] })
+    const again = await pc.api('POST', '/pcs/limits', { id: home, on: false })
+    assert.equal(again.status, 200, JSON.stringify(again.json))
+    assert.equal(again.json.on, false)
+    assert.deepEqual((await pc.api('POST', '/pcs/limits', { id: home, on: true })).json, { id: home, on: true })
+    // One the hub cannot turn on (its off mark made by hand as a folder): said, not a 500.
+    rmSync(join(dir, `${home}.on`))
+    mkdirSync(join(dir, `${home}.off`))
+    const odd = await pc.api('POST', '/pcs/limits', { id: home, on: true })
+    assert.equal(odd.status, 409, JSON.stringify(odd.json))
+    assert.match(odd.json.error, /켤 수 없어요/)
+    rmSync(join(dir, `${home}.off`), { recursive: true })
     send()
     assert.equal((await limit()).usage.windows[0].left, 12)
 

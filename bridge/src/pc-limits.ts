@@ -24,10 +24,14 @@
 // Then the hub keeps no report of that PC (one that arrives is deleted, here and every half minute) and shows none.
 // The forced command of a job from add-pc 1.0.8 sees the same file: it keeps nothing, touches the file (so the hub
 // knows the PC heard it) and answers "off", and that job then only asks, sending nothing, until the file is gone. A
-// 1.0.7 job cannot hear it and keeps sending; what it sends is dropped, and the hub says so.
+// 1.0.7 job cannot hear it and keeps sending; what it sends is dropped, and the hub says so. `<pc id>.on` marks a PC
+// whose switch was turned on again: it keeps its switch until its next report (and after), though the hub has no
+// report of it then. Times taken from files are whole milliseconds (ext4 keeps nanoseconds; a time set through
+// utimes may come back as ...283.999).
 
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { HttpError } from './types.ts'
 import { providerOf, type Usage, type UsageWindow } from './usage.ts'
 
 /** The most a report may be (the forced command keeps one byte more, so a longer one is seen and refused). */
@@ -103,10 +107,22 @@ export interface LimitSwitch {
    */
   pc?: 'stopped' | 'sends'
   at?: number
+  /** Off: since when (the owner's tap, on the hub's clock). */
+  since?: number
 }
 
 /** A report that arrives this long after the switch was turned off comes from a job that cannot hear it. */
 const LATE_MS = 10_000
+/**
+ * "Still sends" holds this long after the last report that arrived anyway: three rounds of the job (5 minutes each),
+ * so one round lost (a slow link, a PC asleep for a moment) does not flip it, and a PC that is turned off for good
+ * stops being said to send a quarter of an hour later. It is said again at the next report.
+ */
+export const SENDS_FOR_MS = 15 * 60_000
+/** A file time in whole milliseconds. */
+const ms = (t: number) => Math.round(t)
+/** The most the bridge's own `.off` ever is (`{"v":1,"at":<13 digits>}` and a newline). */
+const OFF_BYTES = 256
 
 /** The reports in one folder, read again only when a file changed (checked at most every few seconds). */
 export class PcLimits {
@@ -121,51 +137,84 @@ export class PcLimits {
     this.checkMs = checkMs
   }
 
-  private file = (id: string, ext: 'json' | 'off') => join(this.dir, `${id}.${ext}`)
+  private file = (id: string, ext: 'json' | 'off' | 'on') => join(this.dir, `${id}.${ext}`)
 
-  /** When the switch was turned off (the time written in the file, else its own), or undefined while it is on. */
-  private offSince(id: string): { at: number; touched: number } | undefined {
+  /**
+   * When the switch was turned off (the time written in the file, else its own), or undefined while it is on. Anything
+   * there by that name is off, as the forced command's `[ -e ]` has it; only a small plain file is read (a directory or a
+   * FIFO someone made on the hub is off since its time, and never blocks).
+   */
+  private offSince(id: string): { at: number; touched: number; plain: boolean } | undefined {
     let st
     try {
       st = statSync(this.file(id, 'off'))
     } catch {
       return undefined
     }
-    let at = st.mtimeMs
-    try {
-      const v = JSON.parse(readFileSync(this.file(id, 'off'), 'utf8')).at
-      if (time(v)) at = v
-    } catch {}
-    return { at, touched: st.mtimeMs }
+    const touched = ms(st.mtimeMs)
+    let at = touched
+    const plain = st.isFile()
+    if (plain && st.size <= OFF_BYTES) {
+      try {
+        const fd = openSync(this.file(id, 'off'), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+        try {
+          const buf = Buffer.alloc(OFF_BYTES + 1)
+          const n = fstatSync(fd).isFile() ? readSync(fd, buf, 0, buf.length, 0) : 0
+          const v = JSON.parse(buf.toString('utf8', 0, n)).at
+          if (time(v)) at = ms(v)
+        } finally {
+          closeSync(fd)
+        }
+      } catch {}
+    }
+    return { at, touched, plain }
   }
 
   /** Switched off: a report that is there goes (one arriving late is remembered: its PC still sends). */
   private drop(id: string, since: number): void {
     try {
-      const t = statSync(this.file(id, 'json')).mtimeMs
+      const t = ms(statSync(this.file(id, 'json')).mtimeMs)
       rmSync(this.file(id, 'json'), { force: true })
       if (t > since + LATE_MS) this.dropped.set(id, Math.max(t, this.dropped.get(id) ?? 0))
     } catch {}
   }
 
-  /** The PCs whose limits the hub has: a report, or the owner's switch turned off. */
-  switches(): LimitSwitch[] {
+  /**
+   * The PCs whose limits the hub has: a report, the owner's switch turned off, or turned on again (then its PC keeps its
+   * switch while no report is there yet). A PC that never sent and was never switched has none.
+   */
+  switches(now = Date.now()): LimitSwitch[] {
     let names: string[] = []
     try {
       names = readdirSync(this.dir)
     } catch {}
-    const ids = [...new Set(names.flatMap((n) => /^(pc-[0-9a-f]{8})\.(?:json|off)$/.exec(n)?.[1] ?? []))].sort()
-    return ids.map((id) => this.switchOf(id))
+    const ids = [...new Set(names.flatMap((n) => /^(pc-[0-9a-f]{8})\.(?:json|off|on)$/.exec(n)?.[1] ?? []))].sort()
+    return ids.map((id) => this.switchOf(id, now))
   }
 
-  switchOf(id: string): LimitSwitch {
+  /** Whether this PC has a switch (switches() lists it). */
+  has(id: string): boolean {
+    return REPORT_ID.test(id) && (['json', 'off', 'on'] as const).some((ext) => {
+      try {
+        statSync(this.file(id, ext))
+        return true
+      } catch {
+        return false
+      }
+    })
+  }
+
+  switchOf(id: string, now = Date.now()): LimitSwitch {
     const off = this.offSince(id)
     if (!off) return { id, on: true }
     this.drop(id, off.at)
-    const late = this.dropped.get(id)
-    // A job that heard it touches the file each time it asks.
-    if (late) return { id, on: false, pc: 'sends', at: late }
-    return off.touched > off.at + 1000 ? { id, on: false, pc: 'stopped', at: off.touched } : { id, on: false }
+    const late = this.dropped.get(id) ?? 0
+    const base: LimitSwitch = { id, on: false, since: off.at }
+    // A job that heard it touches the file each time it asks: a touch after the last report that came anyway means
+    // the PC now runs a job that hears it (its add-pc was run again), whatever it ran before. (The bridge's own write
+    // is not a touch: a second later at least, also where file times are whole seconds.)
+    if (late > off.touched) return now - late <= SENDS_FOR_MS ? { ...base, pc: 'sends', at: late } : base
+    return off.touched > off.at + 1000 ? { ...base, pc: 'stopped', at: off.touched } : base
   }
 
   /**
@@ -174,23 +223,34 @@ export class PcLimits {
    */
   set(id: string, on: boolean, now = Date.now()): LimitSwitch {
     if (!REPORT_ID.test(id)) throw new Error('not a PC id')
+    now = ms(now)
     this.seen.delete(id)
     this.dropped.delete(id)
-    if (on) rmSync(this.file(id, 'off'), { force: true })
-    else {
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-      writeFileSync(this.file(id, 'off'), JSON.stringify({ v: 1, at: now }) + '\n', { mode: 0o600 })
+    const was = this.offSince(id)
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+    if (on) {
+      // Something else by that name (made by hand on the hub): left as it is, and said; the PC stays off.
+      if (was && !was.plain) throw new HttpError(409, '켤 수 없어요. 이 서버에서 그 PC 의 끄기 표시가 파일이 아니에요')
+      writeFileSync(this.file(id, 'on'), JSON.stringify({ v: 1, at: now }) + '\n', { mode: 0o600 })
+      rmSync(this.file(id, 'off'), { force: true })
+    } else {
+      if (!was || was.plain) writeFileSync(this.file(id, 'off'), JSON.stringify({ v: 1, at: now }) + '\n', { mode: 0o600 })
       rmSync(this.file(id, 'json'), { force: true })
+      rmSync(this.file(id, 'on'), { force: true })
     }
-    return this.switchOf(id)
+    return this.switchOf(id, now)
   }
 
-  /** A PC taken off the list: its switch goes (a PC added again starts with its limits on). */
+  /** A PC taken off the list: its switch goes (a PC added again starts with its limits on, and without a switch). */
   forget(id: string): void {
     if (!REPORT_ID.test(id)) return
     this.seen.delete(id)
     this.dropped.delete(id)
-    rmSync(this.file(id, 'off'), { force: true })
+    for (const ext of ['off', 'on'] as const) {
+      try {
+        rmSync(this.file(id, ext), { force: true })
+      } catch {}
+    }
   }
 
   /** Every half minute (main.ts): reports of PCs switched off do not stay on the hub. */
@@ -224,7 +284,7 @@ export class PcLimits {
             let n = 0
             for (let k; n < buf.length && (k = readSync(fd, buf, n, buf.length - n, null)) > 0; ) n += k
             stamp = `${st.mtimeMs}:${buf.toString('latin1', 0, n)}`
-            report = was?.stamp === stamp ? was.report : parseReport(buf.toString('utf8', 0, n), st.mtimeMs)
+            report = was?.stamp === stamp ? was.report : parseReport(buf.toString('utf8', 0, n), ms(st.mtimeMs))
           }
         } finally {
           closeSync(fd)
