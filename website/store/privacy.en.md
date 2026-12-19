@@ -1,6 +1,6 @@
 # Scinco privacy policy
 
-Effective 2026-12-17
+Effective 2026-12-19
 
 Scinco (the app `dev.scinco.glasses`, the PC bridge and the relay) lets you **use the AI coding agents on your own PC
 from your glasses.** The people who make Scinco ("we") do not collect or store your conversations, code or voice.
@@ -27,10 +27,19 @@ from your glasses.** The people who make Scinco ("we") do not collect or store y
   and device events (on your PC only). You can run without the relay
   (`scinco setup --no-relay`) or host your own.
 - **Glasses notifications and the Widget (Even app 2.5.0+)**: the Even app asks the relay for news, and the relay asks
-  your PC. The session title and a one-line summary then pass through the relay to the Even app and your glasses; the
-  relay neither logs nor stores them. To know which PCs to ask, the relay stores a hash of the recipient id the Even app
+  your PC. The session title and a one-line summary then pass through the relay to the Even app and your glasses, and
+  for the Widget also what is left of your AI account's limit (a percentage, the window's length, the reset time, and for
+  a model's own limit the model's name) with the name of the PC it is on; the relay neither logs nor stores them. To know which PCs to ask, the relay stores a hash of the recipient id the Even app
   sends, the bridge ids of your PCs and the time, for 60 days after the last use. Your PC gets a different id derived from
   it. How the Even app handles what it shows is covered by Even Realities' privacy policy. You can turn notifications off in the Even app or per kind in Scinco's settings.
+- **Limits of a PC connected to a hub (if you use several PCs)**: a PC you connected to a hub (one of your own PCs)
+  with the one-line command sends the hub what is left of its AI accounts every 5 minutes, over SSH: per AI service,
+  when it was read, and each window's percentage, length and reset time. No account name, email or id, and nothing goes
+  through us or the relay. The hub keeps only the last one it received from each PC and can put it on the Widget's limit
+  line with that PC's name (which passes through the relay as above). You can switch this off for each PC in the phone's
+  Settings → This PC → Send limits. Off, the hub deletes what it has from that PC and keeps nothing that arrives after;
+  the PC stops sending at its next check. A PC connected with 1.0.7 keeps sending until the command first used to
+  connect it is run again on that PC, but the hub drops what it sends without keeping it.
 - **Cloudflare** runs the relay and tunnels and may process connection data to operate its network (see Cloudflare's privacy policy).
 - **Continuity (only if you turn it on)**: carrying bots and sessions over to a new PC stores that data **in a
   private repository in your own GitHub account.** We have no access to it. By default it is encrypted on your PC first;
