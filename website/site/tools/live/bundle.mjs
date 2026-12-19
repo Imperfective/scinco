@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // The newest release: the homepage shows the app as it is now.
-const APP = 'v1.0.7'
+const APP = 'v1.0.8'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '../../../..')
 const { rolldown } = await import(pathToFileURL(join(root, 'plugin/node_modules/rolldown/dist/index.mjs')).href)
