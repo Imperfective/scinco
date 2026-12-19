@@ -25,8 +25,9 @@ Your bots run in **Orca** on your own PC with your own Claude account. The glass
 <p><img src="website/screens/en/widget.png" width="584" alt="The Widget on the glasses: a line per work with its mark, name and time, and the AI account's limit on the last line. Left the card, right opened"></p>
 <p>
 <img src="website/screens/en/phone-chat.png" width="195" alt="The phone: a question from the bot, with reply buttons in the chat">
-<img src="website/screens/en/phone-black.png" width="195" alt="The phone in the black theme">
-<img src="website/screens/en/phone-settings.png" width="195" alt="The phone's settings: PC, bot and session, then this bot and this phone">
+<img src="website/screens/en/phone-switcher.png" width="195" alt="Switch PC or bot: each PC with its bots">
+<img src="website/screens/en/phone-settings.png" width="195" alt="The phone's settings on another PC: PC, bot and session, the bot's limit, Send limits on">
+<img src="website/screens/en/phone-black.png" width="195" alt="The phone in the black theme: the bot asks whether to allow a command">
 </p>
 
 *Made-up content. Glasses screens (576x288) as the app draws them in the Even Hub simulator. The Widget is drawn by the
@@ -69,6 +70,7 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
   (표시, 이름, 시간)인 보드이고, 마지막 줄에 남은 한도가 나옵니다.
 - 폰의 Scinco 는 내 봇과 주고받는 메신저입니다. 질문에는 대화 안의 버튼으로 답하고, 웨이크 워드를 켜면 메시지 칸의
   마이크 버튼으로 말합니다. 테마는 기본, 밝게, 검정. 설정은 지금 있는 곳을 PC › 봇 › 세션으로 보여 줍니다.
+- 위의 봇 이름을 누르면 PC·봇 바꾸기가 열리고, 봇이 그 PC 아래에 묶여 있습니다(PC › 봇).
 - Orca 의 **Needs you** 항목도 그 봇의 "확인 필요 (n)" 에 함께 나옵니다(등록한 다른 PC 의 봇 포함). 고르거나 말한 답은
   그 봇에게 내 메시지로 가고, 항목 상태는 봇이 바꿉니다. 자세히: [docs/orca-adapter.md](docs/orca-adapter.md#needs-you-항목)
 - 모델·노력 바꾸기, 봇 만들기·끄기·삭제, 연결된 기기 관리.
@@ -81,8 +83,9 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 <p><img src="website/screens/ko/widget.png" width="584" alt="안경의 위젯: 일마다 표시, 이름, 시간 한 줄, 마지막 줄에 남은 한도. 왼쪽은 카드, 오른쪽은 펼친 모습"></p>
 <p>
 <img src="website/screens/ko/phone-chat.png" width="195" alt="폰: 봇의 질문과 대화 안의 답 버튼">
-<img src="website/screens/ko/phone-black.png" width="195" alt="검정 테마의 폰">
-<img src="website/screens/ko/phone-settings.png" width="195" alt="폰 설정: PC, 봇, 세션, 그 아래 이 봇과 이 폰">
+<img src="website/screens/ko/phone-switcher.png" width="195" alt="PC·봇 바꾸기: PC 마다 그 PC 의 봇">
+<img src="website/screens/ko/phone-settings.png" width="195" alt="다른 PC 에 있을 때의 폰 설정: PC, 봇, 세션, 그 봇의 한도, 켜진 한도 보내기">
+<img src="website/screens/ko/phone-black.png" width="195" alt="검정 테마의 폰: 명령을 허용할지 묻는 봇">
 </p>
 
 *예시 내용입니다. 안경 화면은 Even Hub 시뮬레이터에서 앱이 그린 그대로이고, 위젯은 안경이 직접 그리므로 릴레이가 만든
@@ -196,6 +199,7 @@ powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https
 같은 줄이 그 PC 의 AI 계정 남은 한도를 5분마다 허브로 보내는 작업도 켭니다(퍼센트·창 길이·리셋 시각만, 이메일·계정 이름은
 안 보냄). 그래서 그 PC 의 봇 머리줄에도 한도가 나옵니다. macOS·Linux 는 Node.js 가 필요하고(Orca 에 들어 있음), 없으면 그렇다고
 알려 줍니다. 허브가 이미 다른 방법으로 아는 PC(Orca 에서 직접 연결)는 같은 줄 끝에 `--limits-only` 를 붙여 한도만 보내세요.
+폰의 설정 › 이 PC 의 설정 › 한도 보내기로 PC 마다 끄고 켤 수 있고, 끄면 그 PC 의 한도는 어디에도 안 보이고 허브도 저장하지 않습니다.
 메일로만 허브에 닿는 PC 는 한도가 나오지 않습니다. Orca 밖(따로 연 터미널, claude.ai, 데스크톱 앱)에서 쓴 계정은 "사용 중"으로 잡히지 않고,
 모델 전용 한도(Fable 주간)는 브리지 봇에만 나옵니다.
 
@@ -328,6 +332,7 @@ Website: **[scinco.dev](https://scinco.dev/en/)** · Docs: [docs.scinco.dev](htt
 - On the phone, Scinco is a messenger with your own bot. Answer questions with the buttons in the chat, or speak with
   the microphone button once the wake word is on. Themes: default, light and black. The settings show where you are
   as PC › bot › session.
+- Tap the bot's name at the top to switch PC or bot: the bots are listed under their PC (PC › bot).
 - Orca Items in **Needs you** are listed there too, for bots on your other registered PCs as well. The answer you tap
   or say goes to that bot as your message, and the bot updates its item. Details:
   [docs/design/multi-pc.md](docs/design/multi-pc.md#orca-items-that-need-the-owner)
@@ -445,7 +450,8 @@ asked once. To undo it, put `--remove` in place of `<user>@<hub> 'Home PC'`.
 The same line starts a job that sends the hub what is left of that PC's AI accounts every 5 minutes (percentages, window
 lengths and reset times only; no email or account name), so its bots show their limit too. On macOS and Linux it needs
 Node.js (Orca brings one) and says so when there is none. For a PC the hub already reaches another way (paired by hand in
-Orca), add `--limits-only` at the end to send only the limits. PCs that reach the hub only by mail show no limit. An
+Orca), add `--limits-only` at the end to send only the limits. The phone's Settings › This PC › Send limits switches this off
+and on for each PC; off, that PC's limits are shown nowhere and the hub keeps nothing of them. PCs that reach the hub only by mail show no limit. An
 account used only outside Orca (a terminal of its own, claude.ai, the desktop app) does not count as in use, and a model's
 own limit (Fable's weekly) shows only for the bridge's bots.
 
