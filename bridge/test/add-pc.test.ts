@@ -22,7 +22,7 @@ const FAKE_SSH = file('./fixtures/fake-ssh.mjs')
  * The job key's one command on the hub (1.0.8): keeps what came, when anything came, and answers "on"; while the owner
  * has switched that PC's limits off (PCID.off), keeps nothing, marks that it was asked and answers "off".
  */
-const FORCED = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch $d/PCID.off; echo off; else head -c 4097 > $d/PCID.$$ && if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; fi'
+const FORCED = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch -c $d/PCID.off; echo off; elif head -c 4097 > $d/PCID.$$; then if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; else rm -f $d/PCID.$$; false; fi'
 /** The same as add-pc 1.0.7 put it on the hub: a PC that has not run add-pc again since still has this line. */
 const FORCED_107 = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && head -c 4097 > $d/PCID.$$ && mv -f $d/PCID.$$ $d/PCID.json'
 
@@ -264,7 +264,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.doesNotMatch(pc.report()!, /@|example|acc-|email|account/i)
       const limitLines = () => pc.keys().split('\n').filter((l) => l.startsWith('restrict,command='))
       assert.equal(limitLines().length, 1)
-      assert.match(limitLines()[0], new RegExp(`\\$d/${pcId('집 PC')}\\.json; else rm -f \\$d/${pcId('집 PC')}\\.\\$\\$; fi && echo on; fi'" ssh-ed25519 \\S+ scinco-limits-[0-9a-f]{12}$`))
+      assert.match(limitLines()[0], new RegExp(`\\$d/${pcId('집 PC')}\\.json; else rm -f \\$d/${pcId('집 PC')}\\.\\$\\$; fi && echo on; else rm -f \\$d/${pcId('집 PC')}\\.\\$\\$; false; fi'" ssh-ed25519 \\S+ scinco-limits-[0-9a-f]{12}$`))
       // The line keeps the job's key to its one command and takes forwarding away. What is checked here is the line as
       // fixtures/fake-ssh.mjs reads it (a forced command, `restrict`), not a real sshd.
       const job = join(pc.dirs.home, '.ssh', 'scinco_limits')
@@ -564,6 +564,8 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.ok(lines[0].includes(FORCED.replaceAll('PCID', id)))
       assert.match(fixed.out, /limits: switched off on me@hub\.test/)
       assert.ok(await until(() => existsSync(offHere)))
+      // And the hub says so: the PC asked and was told, after the last report that came anyway (review 29, F1).
+      assert.ok(await until(() => hub.switchOf(id).pc === 'stopped'), JSON.stringify(hub.switchOf(id)))
 
       // --remove takes the switch away too: a PC added again starts with its limits on.
       const gone = await pc.remove()
@@ -1173,6 +1175,27 @@ test('the job key\'s command on the hub: on, it keeps what came; off, it keeps n
     assert.equal(r.stdout, '')
     assert.equal(hub.read(id), undefined)
     assert.equal(report(), undefined)
+
+    // Review 29, F4: switched on just between the test and the touch (here: a touch that waits for it). The file
+    // stays gone, so the PC is not switched off again behind the owner's back.
+    const bin = join(t, 'bin')
+    mkdirSync(bin)
+    const where = (c: string) => spawnSync(shell('sh')!, ['-c', `command -v ${c}`], { encoding: 'utf8' }).stdout.trim()
+    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^path$/i.test(k)))
+    env.PATH = `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? process.env.Path}`
+    env.HOME = t.replaceAll('\\', '/')
+    const runWith = (cmd: string, input: string) => spawnSync(shell('sh')!, ['-c', `exec sh -c '${cmd.replaceAll('PCID', id)}'`], { cwd: t, input, encoding: 'utf8', env, windowsHide: true })
+    writeFileSync(join(bin, 'touch'), `#!/bin/sh\nrm -f "$HOME/.config/scinco/pc-limits/${id}.off"\nexec '${where('touch')}' "$@"\n`, { mode: 0o755 })
+    r = runWith(FORCED, '')
+    assert.equal(r.stdout, 'off\n', r.stderr)
+    assert.ok(!existsSync(join(dir, `${id}.off`)), 'not made again by the touch')
+    rmSync(join(bin, 'touch'))
+    // Review 29: a write that fails (a full disk; here a head that fails) leaves no temp file, and answers nothing.
+    writeFileSync(join(bin, 'head'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    r = runWith(FORCED, '{"v":1}\n')
+    assert.notEqual(r.status, 0)
+    assert.equal(r.stdout, '')
+    assert.deepEqual(readdirSync(dir).filter((n) => !n.endsWith('.json')), [], 'no PCID.<pid> left')
   } finally {
     rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
   }
@@ -1185,10 +1208,10 @@ test('taking the job away takes the owner\'s switch on the hub too; both scripts
   const fromSh = cases.map((c) => spawnSync(shell('bash')!, ['-c', `${sh}\nlimits_hub "$@"`, 'x', ...c], { encoding: 'utf8' }).stdout.split('\n')[0])
   const d = '.config/scinco/pc-limits'
   assert.deepEqual(fromSh, [
-    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000001.json ${d}/pc-00000001.off`,
-    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000002.json ${d}/pc-00000002.off`,
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000001.json ${d}/pc-00000001.off ${d}/pc-00000001.on`,
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000002.json ${d}/pc-00000002.off ${d}/pc-00000002.on`,
     `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000001.json`,
-    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000002.json ${d}/pc-00000001.off ${d}/pc-00000002.off`,
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000002.json ${d}/pc-00000001.off ${d}/pc-00000001.on ${d}/pc-00000002.off ${d}/pc-00000002.on`,
   ], 'removed: its switch; added again: its switch stays; another name before: that one\'s goes')
   if (!POWERSHELL) return
   const t = mkdtempSync(join(tmpdir(), 'scinco-hubscript-'))

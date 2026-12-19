@@ -110,8 +110,8 @@ function Add-ScincoPc {
   # (scinco_limits): on the hub that key runs one fixed command, which writes this PC's report file and nothing else
   # (no shell, no forwarding), run as `exec sh -c '...'` whatever the hub user's login shell is. While the owner has
   # switched this PC's limits off in the app (PCID.off on the hub), it keeps nothing and answers "off" (add-pc.sh says
-  # more). add-pc.sh has the same line (a test compares them).
-  $forced = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch $d/PCID.off; echo off; else head -c 4097 > $d/PCID.$$ && if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; fi'
+  # more, also on `touch -c` and a write that fails). add-pc.sh has the same line (a test compares them).
+  $forced = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch -c $d/PCID.off; echo off; elif head -c 4097 > $d/PCID.$$; then if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; else rm -f $d/PCID.$$; false; fi'
   # The PC's id on the hub, from its name (bridge/src/pcs.ts pcId): JavaScript's \s, then trimmed and lower case.
   # .NET lower-cases a few letters unlike JavaScript on the hub (a dotted I, a final sigma, letters newer than its
   # tables), so a name gets an id here only when every letter that has a case is one of A-Z, Latin-1, Latin
@@ -251,7 +251,7 @@ fi
     # The report first: it goes also when the hub then refuses to change authorized_keys. Taken out (no line): the
     # owner's switch for this PC goes too; an id this PC had before keeps none.
     $d = '.config/scinco/pc-limits'
-    $off = $(if (-not $Line) { " $d/$Id.off" }) + $(if ($OldId -ne $Id) { " $d/$OldId.off" })
+    $off = $(if (-not $Line) { " $d/$Id.off $d/$Id.on" }) + $(if ($OldId -ne $Id) { " $d/$OldId.off $d/$OldId.on" })
     "cd && rm -f $d/$Id.json $d/$OldId.json$off`n" + (Get-KeysScript $Mark $OldMark $Line)
   }
   # The job key's line in the hub's authorized_keys, for this computer's id and the key's public half.

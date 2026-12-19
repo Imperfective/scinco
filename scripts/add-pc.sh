@@ -80,8 +80,10 @@ lconf() { [ -f "$LCONF" ] && sed -n "s/^$1=//p" "$LCONF" | head -n1 || true; }
 # The only thing the job's key can do on the hub, run as `exec sh -c '…'` whatever the hub user's login shell is.
 # While the owner has switched this PC's limits off in the app (the hub's bridge keeps PCID.off), it keeps nothing,
 # marks the time it was asked (on PCID.off) and answers "off"; else it keeps what came, when anything came, and
-# answers "on". add-pc.ps1 has the same line (a test compares them).
-forced='cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch $d/PCID.off; echo off; else head -c 4097 > $d/PCID.$$ && if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; fi'
+# answers "on". `touch -c` never makes the file: the bridge may have removed it (switched on) since the test. A write
+# that fails (a full disk) leaves no temp file and answers nothing, as before. add-pc.ps1 has the same line (a test
+# compares them).
+forced='cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch -c $d/PCID.off; echo off; elif head -c 4097 > $d/PCID.$$; then if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; else rm -f $d/PCID.$$; false; fi'
 # The PC's id on the hub, from its name (bridge/src/pcs.ts pcId; add-pc.ps1 Get-PcId).
 PCID_JS='const id = (n) => "pc-" + require("crypto").createHash("sha256").update(String(n).normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 8)'
 
@@ -213,8 +215,8 @@ limits_hub() { # mark old-mark pc-id old-pc-id [line]
   # The report first: it goes also when the hub then refuses to change authorized_keys. Taken out (no line): the
   # owner's switch for this PC goes too; an id this PC had before keeps none.
   local d=.config/scinco/pc-limits off=''
-  [ -n "${5:-}" ] || off=" $d/$3.off"
-  [ "$4" = "$3" ] || off="$off $d/$4.off"
+  [ -n "${5:-}" ] || off=" $d/$3.off $d/$3.on"
+  [ "$4" = "$3" ] || off="$off $d/$4.off $d/$4.on"
   printf 'cd && rm -f %s/%s.json %s/%s.json%s\n' "$d" "$3" "$d" "$4" "$off"
   keys_script "$1" "$2" "${5:-}"
 }
