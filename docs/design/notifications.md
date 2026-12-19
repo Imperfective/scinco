@@ -98,6 +98,8 @@ expanded 576×288; both views share one response, and a container name may appea
   hub's view carries `limits`, one entry per such PC with its own accounts in use, named; the relay folds them in
   with the hub's `limit`, by the same rules (the lowest; the PC named in the expanded view when they differ). Only
   for apps after 1.0.6: an older app, or a request without a version, gets exactly what it got before. Otherwise, with an older bridge, or up to app 1.0.1: no line.
+  A PC whose limits the owner switched off (1.0.8, multi-pc.md "Switched off") has no entry: the hub has nothing of it.
+  The relay is unchanged by that; its bytes are those of a PC that sent nothing.
   The number is as old as the bridge's reading (at most 30 minutes) plus the Widget's 5.
 - **What the bridge sends** (`Notifier.widget`): up to 12 rows (`WIDGET_ROWS`), each up to 240 characters of text
   (`WIDGET_LINE`); per view `now` (the PC's clock, for the times); per row `since` (a bot's turn start; a session's

@@ -115,7 +115,8 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
 - **The transport** is the add-pc SSH login, with a key of its own (`~/.ssh/scinco_limits`). On the hub its line in
   `authorized_keys` is `restrict,command="exec sh -c '…'"`: whatever the PC asks, sshd runs that one fixed command
   instead, in sh whatever the hub user's login shell is (fish, csh), as the tunnel's. It writes at most 4097 bytes to
-  `~/.config/scinco/pc-limits/<pc id>.json` (the id from the PC's name, as `pcId`), and nothing else. `restrict` takes
+  `~/.config/scinco/pc-limits/<pc id>.json` (the id from the PC's name, as `pcId`), or, while the owner has switched
+  that PC off (below), only touches `<pc id>.off`, and nothing else; it answers "on" or "off". `restrict` takes
   away forwarding, a pty and `~/.ssh/rc`. Someone who steals that key can only overwrite that one PC's report, which the
   hub reads as numbers only. No port and no secret is added. When the check after saving fails, add-pc says why it may
   be: an sshd older than OpenSSH 7.2 (no `restrict`), or one that reads keys from another file than
@@ -157,6 +158,24 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
   A plain run or `--limits-only` that the hub refuses adds no job and ends with an error. Moving the job to
   another hub with `--limits-only` keeps that sign-in key, and its line on the old hub stays (add-pc says so). Running
   add-pc again leaves one job and one line, also when several PCs run it at once.
+- **Switched off** (1.0.8, the owner: "한도 보내기도 설정에서 토글로 끄고 킬 수 있게해줘"): the phone's settings have,
+  under 이 PC 의 설정, a switch 한도 보내기 for a paired PC whose limits the hub has (a report, or the switch already off).
+  Not for a bridge's own PC (the hub's, a PC with its own bridge): it reads its own accounts and sends nothing. The
+  switch is `~/.config/scinco/pc-limits/<pc id>.off` on the hub, written by the bridge (`PcLimits.set`, `GET` and
+  `POST /pcs/limits`), so it survives a restart and an update of the bridge; `--remove`, and 목록에서 지우기 on the phone,
+  take it away. Off: the report is deleted at once, nothing of that PC is shown (headers, 설정, the Widget), and a report
+  that arrives anyway is deleted when read and by a sweep every 30 seconds. The forced command sees the same file: it
+  keeps nothing, touches the file and answers "off" (else "on", after keeping what came, when anything came). A job
+  from add-pc 1.0.8 keeps that answer in `hub-limits.off` beside its script and then only asks, with nothing on stdin,
+  without reading `orca account list`; the first answer that is not "off" sends the limits at once. So on again shows
+  them after the job's next round, at most 5 minutes (plus the hub's 5-second read cache). The phone says what the hub
+  knows: the PC stopped (the file was touched after it was turned off), the PC still sends (a report arrived more than
+  10 seconds after: a job from 1.0.7, whose line has the old command and whose output is thrown away; the hub drops what
+  it sends; add-pc run again there makes it stop), or neither yet. A new job with an older hub's bridge gets "on" every
+  time (no file is ever made) and sends as before. Running add-pc again keeps the switch as it is and says when it is off.
+  An app up to 1.0.7 shows no switch and nothing else changes for it; an app with the switch and a bridge up to 1.0.7
+  gets 404 for `/pcs/limits` and shows no switch either. The glasses' 설정 has no switch: the owner asked for it on the
+  phone.
 - **The PC's name** gives its id on both sides. On Windows, PowerShell lowers letters differently from the hub's Node.js
   for some names (a dotted capital I, a sigma, ẞ, cased letters outside Latin-1, Latin Extended-A, basic Greek and
   Cyrillic): add-pc.ps1 then stops with a line that says so instead of sending under an id the hub never reads. Korean,
