@@ -36,6 +36,7 @@ function Add-ScincoPc {
   $limitsConf = Join-Path $dir 'hub-limits'
   $limitsJob = Join-Path $dir 'hub-limits.ps1'
   $limitsLoop = Join-Path $dir 'hub-limits.js'
+  $limitsOff = Join-Path $dir 'hub-limits.off'
   $limitsKey = Join-Path $env:USERPROFILE '.ssh\scinco_limits'
 
   function Say([string]$Text) { Write-Host $Text }
@@ -107,9 +108,10 @@ function Add-ScincoPc {
   # A task runs hub-limits.ps1 every 5 minutes: it reads `orca account list --json` here and sends the hub only
   # percentages, window lengths, reset times and when Orca read them, per provider. It signs in with a key of its own
   # (scinco_limits): on the hub that key runs one fixed command, which writes this PC's report file and nothing else
-  # (no shell, no forwarding), run as `exec sh -c '...'` whatever the hub user's login shell is. add-pc.sh has the same
-  # line (a test compares them).
-  $forced = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && head -c 4097 > $d/PCID.$$ && mv -f $d/PCID.$$ $d/PCID.json'
+  # (no shell, no forwarding), run as `exec sh -c '...'` whatever the hub user's login shell is. While the owner has
+  # switched this PC's limits off in the app (PCID.off on the hub), it keeps nothing and answers "off" (add-pc.sh says
+  # more). add-pc.sh has the same line (a test compares them).
+  $forced = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch $d/PCID.off; echo off; else head -c 4097 > $d/PCID.$$ && if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; fi'
   # The PC's id on the hub, from its name (bridge/src/pcs.ts pcId): JavaScript's \s, then trimmed and lower case.
   # .NET lower-cases a few letters unlike JavaScript on the hub (a dotted I, a final sigma, letters newer than its
   # tables), so a name gets an id here only when every letter that has a case is one of A-Z, Latin-1, Latin
@@ -246,8 +248,11 @@ fi
   }
   # For the hub's sh: the job key's line ($Mark, and an earlier one) out, $Line in, and the report files away.
   function Get-LimitsHubScript([string]$Mark, [string]$OldMark, [string]$Id, [string]$OldId, [string]$Line = '') {
-    # The report first: it goes also when the hub then refuses to change authorized_keys.
-    "cd && rm -f .config/scinco/pc-limits/$Id.json .config/scinco/pc-limits/$OldId.json`n" + (Get-KeysScript $Mark $OldMark $Line)
+    # The report first: it goes also when the hub then refuses to change authorized_keys. Taken out (no line): the
+    # owner's switch for this PC goes too; an id this PC had before keeps none.
+    $d = '.config/scinco/pc-limits'
+    $off = $(if (-not $Line) { " $d/$Id.off" }) + $(if ($OldId -ne $Id) { " $d/$OldId.off" })
+    "cd && rm -f $d/$Id.json $d/$OldId.json$off`n" + (Get-KeysScript $Mark $OldMark $Line)
   }
   # The job key's line in the hub's authorized_keys, for this computer's id and the key's public half.
   function Get-LimitsLine([string]$Id, [string]$Public) { 'restrict,command="exec sh -c ''' + $forced.Replace('PCID', $Id) + '''" ' + $Public }
@@ -261,7 +266,7 @@ fi
       @($all | Where-Object { $_.Name -match '^powershell(_ise)?\.exe$' -and $_.CommandLine.Contains($limitsJob) }) +
       @($all | Where-Object { $_.Name -eq 'ssh.exe' -and $_.CommandLine.Contains($limitsKey) })
     foreach ($x in $run) { Stop-Process -Id $x.ProcessId -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $limitsLoop, $limitsJob -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $limitsLoop, $limitsJob, $limitsOff -Force -ErrorAction SilentlyContinue
   }
   # The task stops in any case. 'ok'; 'busy' (another add-pc on the hub held its authorized_keys: the key and the conf
   # stay here, --remove again takes the line out); 'refused' (the hub would not change it: the lines are said, to
@@ -389,10 +394,22 @@ function ConvertTo-LimitReport([string]$Text) {
   # sent: this computer's clock now (the hub measures the reading's age as sent - at, see add-pc.sh).
   '{"v":1,"sent":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ',"limits":{' + ($out -join ',') + '}}'
 }
+# The hub answers "off" (its last line) while the owner has switched this computer's limits off in the app. Then only
+# that is asked, with nothing sent, until the answer is something else: then the limits go at once.
+$off = Join-Path $PSScriptRoot 'hub-limits.off'
+function Test-Off([string]$Said) { ("`n" + $Said.Replace("`r", '')).TrimEnd("`n") -cmatch '\noff\z' }
 $conf = @{}
 try {
   if ($From) { $text = [IO.File]::ReadAllText($From, $utf8) } else {
     foreach ($l in [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'hub-limits'), $utf8)) { $i = $l.IndexOf('='); if ($i -gt 0) { $conf[$l.Substring(0, $i)] = $l.Substring($i + 1) } }
+    $o = @('-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'IdentitiesOnly=yes', '-o', 'ClearAllForwardings=yes', '-o', 'ControlPath=none', '-i', $conf.key)
+    if ($conf.sshport -and $conf.sshport -ne '22') { $o += '-p', $conf.sshport }
+    if (Test-Path -LiteralPath $off) {
+      $asked = Invoke-Program $conf.ssh ($o + @($conf.hub, 'true'))
+      if ($asked.Code -ne 0) { exit 3 }
+      if (Test-Off $asked.Out) { exit 0 }
+      Remove-Item -LiteralPath $off -Force
+    }
     $read = Invoke-Program $conf.orca @('account', 'list', '--json')
     if ($read.Code -ne 0) { exit 2 }
     $text = $read.Out
@@ -401,9 +418,9 @@ try {
 } catch { exit 2 }
 if (-not $report) { exit 2 }
 if ($From) { [Console]::Out.Write("$report`n"); exit 0 }
-$o = @('-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'IdentitiesOnly=yes', '-o', 'ClearAllForwardings=yes', '-o', 'ControlPath=none', '-i', $conf.key)
-if ($conf.sshport -and $conf.sshport -ne '22') { $o += '-p', $conf.sshport }
-if ((Invoke-Program $conf.ssh ($o + @($conf.hub, 'true')) "$report`n").Code -ne 0) { exit 3 }
+$sent = Invoke-Program $conf.ssh ($o + @($conf.hub, 'true')) "$report`n"
+if ($sent.Code -ne 0) { exit 3 }
+if (Test-Off $sent.Out) { [IO.File]::WriteAllText($off, '') }
 exit 0
 '@, $utf8)
     [IO.File]::WriteAllText($limitsLoop, @'
@@ -419,7 +436,8 @@ for (;;) {
     $first = (Invoke-Program $ps @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $limitsJob)).Code
     $mins = [Math]::Max(1, [int]([int]$every / 60))
     if ($first -eq 0) {
-      if ((Invoke-Hub $hub $o "head -c 7 .config/scinco/pc-limits/$id.json").Out -eq '{"v":1,') { Say "+ limits: sent to $hub, then every $mins minutes" }
+      if (Test-Path -LiteralPath $limitsOff) { Say "+ limits: switched off on $hub (the app's settings). The task asks every $mins minutes and sends them again once they are switched on." }
+      elseif ((Invoke-Hub $hub $o "head -c 7 .config/scinco/pc-limits/$id.json").Out -eq '{"v":1,') { Say "+ limits: sent to $hub, then every $mins minutes" }
       else { Say "! $hub did not keep this computer's limits: its sshd may be older than OpenSSH 7.2 (no `"restrict`"), or read keys from another file than ~/.ssh/authorized_keys (AuthorizedKeysFile). The task keeps trying." }
     } elseif ($first -eq 2) { Say "! could not read this computer's limits now (is Orca running?). The task tries again every $mins minutes." }
     else { Say "! could not send this computer's limits to $hub now. The task tries again every $mins minutes." }

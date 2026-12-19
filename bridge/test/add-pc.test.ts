@@ -11,13 +11,20 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 // @ts-ignore plain JavaScript
 import { SITE, addPcLines, ownAddress } from '../../cli/add-pc.mjs'
-import { parseReport } from '../src/pc-limits.ts'
+import { PcLimits, parseReport } from '../src/pc-limits.ts'
 import { pcId } from '../src/pcs.ts'
 
 const WIN = process.platform === 'win32'
 const file = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const FAKE_ORCA = file('../../scripts/fake-orca.mjs')
 const FAKE_SSH = file('./fixtures/fake-ssh.mjs')
+/**
+ * The job key's one command on the hub (1.0.8): keeps what came, when anything came, and answers "on"; while the owner
+ * has switched that PC's limits off (PCID.off), keeps nothing, marks that it was asked and answers "off".
+ */
+const FORCED = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch $d/PCID.off; echo off; else head -c 4097 > $d/PCID.$$ && if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; fi'
+/** The same as add-pc 1.0.7 put it on the hub: a PC that has not run add-pc again since still has this line. */
+const FORCED_107 = 'cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && head -c 4097 > $d/PCID.$$ && mv -f $d/PCID.$$ $d/PCID.json'
 
 test('add-pc lines: the hub and the name are filled in, nothing that a shell would run', () => {
   const l = addPcLines('me@192.0.2.7', "김's \"Mac\" $(id) `x` %PATH%’", 2222)
@@ -257,7 +264,7 @@ for (const kind of ['sh', 'ps1'] as const) {
       assert.doesNotMatch(pc.report()!, /@|example|acc-|email|account/i)
       const limitLines = () => pc.keys().split('\n').filter((l) => l.startsWith('restrict,command='))
       assert.equal(limitLines().length, 1)
-      assert.match(limitLines()[0], new RegExp(`\\$d/${pcId('집 PC')}\\.json'" ssh-ed25519 \\S+ scinco-limits-[0-9a-f]{12}$`))
+      assert.match(limitLines()[0], new RegExp(`\\$d/${pcId('집 PC')}\\.json; else rm -f \\$d/${pcId('집 PC')}\\.\\$\\$; fi && echo on; fi'" ssh-ed25519 \\S+ scinco-limits-[0-9a-f]{12}$`))
       // The line keeps the job's key to its one command and takes forwarding away. What is checked here is the line as
       // fixtures/fake-ssh.mjs reads it (a forced command, `restrict`), not a real sshd.
       const job = join(pc.dirs.home, '.ssh', 'scinco_limits')
@@ -486,6 +493,89 @@ for (const kind of ['sh', 'ps1'] as const) {
       pc.close()
     }
   })
+
+  test(`add-pc.${kind}: switched off in the app, the job sends nothing and only asks; on again, its limits are back in one round`, { skip: missing }, async () => {
+    const pc = await setup(kind)
+    // The hub's bridge, reading the same folder the job's key writes to.
+    const hub = new PcLimits(join(pc.dirs.hub, '.config', 'scinco', 'pc-limits'), 0)
+    const id = pcId('집 PC')
+    const offHere = join(pc.t, 'conf', 'hub-limits.off')
+    const until = async (what: () => boolean, ms = 20_000) => {
+      for (const end = Date.now() + ms; !what() && Date.now() < end; ) await sleep(200)
+      return what()
+    }
+    /** How many times the PC's ssh was used with the job's key. */
+    const asked = () => pc.log().filter((l) => l.key && /scinco_limits/.test(l.key)).length
+    // Every time this PC's limits are read (`orca account list`), a line here.
+    const reads = join(pc.t, 'reads.log')
+    const count = () => (existsSync(reads) ? readFileSync(reads, 'utf8').split('\n').length - 1 : 0)
+    const sh = join(pc.dirs.bin, 'orca'), cmd = join(pc.dirs.bin, 'orca.cmd')
+    writeFileSync(sh, readFileSync(sh, 'utf8').replace('\n', `\n[ "$1" != account ] || echo read >>"${reads.replaceAll('\\', '/')}"\n`))
+    // (cmd.exe reads its file in the PC's code page: the path from where it is, as the fake's own line does.)
+    writeFileSync(cmd, `@if "%1"=="account" echo read>>"%~dp0..\\reads.log"\r\n${readFileSync(cmd, 'utf8')}`)
+    try {
+      writeFileSync(join(pc.dirs.hub, 'state.json'), JSON.stringify({ repos: [], chats: {}, n: 0, req: 0, envs: { 'e-1': { name: '집 PC', code: 'orca://pair?code=127.0.0.1%3A1' } } }))
+      const r = await pc.add('--limits-only')
+      assert.equal(r.code, 0, r.out)
+      assert.deepEqual(hub.switches(), [{ id, on: true }])
+
+      // Off on the phone: the report goes, and the job (every 2 s here) is told and stops reading and sending.
+      hub.set(id, false)
+      assert.ok(await until(() => existsSync(offHere)), 'the job heard it')
+      assert.ok(await until(() => hub.switchOf(id).pc === 'stopped'), JSON.stringify(hub.switchOf(id)))
+      const n = asked(), m = count()
+      await sleep(5000)
+      assert.ok(asked() > n, 'it still asks')
+      assert.equal(count(), m, 'but reads nothing here, so nothing is sent')
+      assert.equal(pc.report(), undefined, 'and the hub keeps nothing')
+      assert.equal(hub.read(id), undefined)
+
+      // Running add-pc again keeps the owner's choice and says so.
+      const again = await pc.add('--limits-only')
+      assert.equal(again.code, 0, again.out)
+      assert.match(again.out, /limits: switched off on me@hub\.test \(the app's settings\)/)
+      assert.equal(pc.report(), undefined)
+      assert.equal(await pc.waitJobs(1), 1)
+
+      // On again: at the job's next round (5 minutes; 2 s here) its limits are back.
+      hub.set(id, true)
+      const before = count()
+      assert.ok(await until(() => !!pc.report()), 'sent again')
+      assert.ok(hub.read(id), 'and shown')
+      assert.ok(await until(() => count() > before), 'read here again')
+      assert.ok(!existsSync(offHere))
+
+      // A PC still on add-pc 1.0.7 (its line from then): it cannot hear the switch and keeps sending. Off still hides
+      // it, the hub keeps nothing of it, and says that PC still sends.
+      const keysFile = join(pc.dirs.hub, '.ssh', 'authorized_keys')
+      const now = readFileSync(keysFile, 'utf8')
+      writeFileSync(keysFile, now.replace(FORCED.replaceAll('PCID', id), () => FORCED_107.replaceAll('PCID', id)))
+      assert.ok(readFileSync(keysFile, 'utf8').includes(FORCED_107.replaceAll('PCID', id)))
+      hub.set(id, false, Date.now() - 20_000)
+      assert.ok(await until(() => hub.switchOf(id).pc === 'sends'), JSON.stringify(hub.switchOf(id)))
+      assert.equal(hub.read(id), undefined)
+      assert.equal(pc.report(), undefined, 'what arrives is not kept')
+      assert.ok(!existsSync(offHere), 'that line never answers: the job keeps sending (as 1.0.7 does)')
+      // add-pc again: the one line is the new one, the owner's other lines stay, and now the PC stops.
+      const fixed = await pc.add('--limits-only')
+      assert.equal(fixed.code, 0, fixed.out)
+      const lines = pc.keys().split('\n').filter((l) => l.startsWith('restrict,command='))
+      assert.equal(lines.length, 1)
+      assert.ok(lines[0].includes(FORCED.replaceAll('PCID', id)))
+      assert.match(fixed.out, /limits: switched off on me@hub\.test/)
+      assert.ok(await until(() => existsSync(offHere)))
+
+      // --remove takes the switch away too: a PC added again starts with its limits on.
+      const gone = await pc.remove()
+      assert.equal(gone.code, 0, gone.out)
+      assert.deepEqual(hub.switches(), [])
+      assert.ok(!existsSync(join(pc.dirs.hub, '.config', 'scinco', 'pc-limits', `${id}.off`)))
+      assert.deepEqual(readdirSync(join(pc.t, 'conf')), [], 'nothing of the job here either')
+    } finally {
+      await pc.remove()
+      pc.close()
+    }
+  })
 }
 
 test('add-pc.sh without Node.js: the PC is added and it says the limits will not show; --limits-only stops', { skip: !shell('sh') || !shell('bash') ? 'no sh and bash' : false }, async () => {
@@ -547,7 +637,7 @@ test('both scripts give the job\'s key the same single command', () => {
   const b = /^  \$forced = '(.*)'$/m.exec(read('add-pc.ps1'))![1]
   assert.equal(a, b)
   assert.doesNotMatch(a, /["'`\\]/, 'nothing to escape in authorized_keys')
-  assert.match(a, /head -c 4097 > \$d\/PCID\.\$\$ && mv -f \$d\/PCID\.\$\$ \$d\/PCID\.json$/)
+  assert.equal(a, FORCED)
   // Run by sh whatever the login shell of the hub is (fish or csh would not take `$$` or `&&` the same way).
   assert.match(read('add-pc.sh'), /^limits_line\(\) \{ printf '%s' "restrict,command=\\"exec sh -c '\$\{forced\/\/PCID\/\$1\}'\\" \$2"; \}$/m)
   assert.match(read('add-pc.ps1'), /^  function Get-LimitsLine\(\[string\]\$Id, \[string\]\$Public\) \{ 'restrict,command="exec sh -c ''' \+ \$forced\.Replace\('PCID', \$Id\) \+ '''" ' \+ \$Public \}$/m)
@@ -1042,5 +1132,72 @@ test('the hub\'s authorized_keys: many add-pc at once, and someone appending mea
     assert.deepEqual(hub.left(), [])
   } finally {
     hub.close()
+  }
+})
+
+test('the job key\'s command on the hub: on, it keeps what came; off, it keeps nothing and answers "off"; a 1.0.7 line is dropped by the hub', { skip: noSh }, () => {
+  const t = mkdtempSync(join(tmpdir(), 'scinco-forced 한-'))
+  const id = 'pc-1a2b3c4d'
+  const dir = join(t, '.config', 'scinco', 'pc-limits')
+  const run = (cmd: string, input: string) => spawnSync(shell('sh')!, ['-c', `exec sh -c '${cmd.replaceAll('PCID', id)}'`], { cwd: t, input, encoding: 'utf8', env: { ...process.env, HOME: t.replaceAll('\\', '/') }, windowsHide: true })
+  const report = () => (existsSync(join(dir, `${id}.json`)) ? readFileSync(join(dir, `${id}.json`), 'utf8') : undefined)
+  const hub = new PcLimits(dir, 0)
+  try {
+    let r = run(FORCED, '{"v":1}\n')
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, 'on\n')
+    assert.equal(report(), '{"v":1}\n')
+    // Nothing sent (a job that only asks): the report stays as it was.
+    r = run(FORCED, '')
+    assert.equal(r.stdout, 'on\n')
+    assert.equal(report(), '{"v":1}\n')
+    assert.deepEqual(readdirSync(dir), [`${id}.json`], 'no temp file left')
+    // At most 4097 bytes, as before.
+    run(FORCED, 'x'.repeat(5000))
+    assert.equal(report()!.length, 4097)
+
+    hub.set(id, false, Date.now() - 5000)
+    const set = statSync(join(dir, `${id}.off`)).mtimeMs
+    for (const input of ['{"v":1}\n', '']) {
+      r = run(FORCED, input)
+      assert.equal(r.status, 0, r.stderr)
+      assert.equal(r.stdout, 'off\n')
+      assert.equal(report(), undefined, 'nothing kept')
+    }
+    assert.ok(statSync(join(dir, `${id}.off`)).mtimeMs >= set, 'marked as asked')
+    assert.equal(readFileSync(join(dir, `${id}.off`), 'utf8').startsWith('{"v":1,"at":'), true, 'the switch\'s own time is kept')
+
+    // The line add-pc 1.0.7 left: it writes whatever comes, and says nothing. The hub drops it.
+    r = run(FORCED_107, '{"v":1}\n')
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.equal(hub.read(id), undefined)
+    assert.equal(report(), undefined)
+  } finally {
+    rmSync(t, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  }
+})
+
+test('taking the job away takes the owner\'s switch on the hub too; both scripts say the same', { skip: noSh }, () => {
+  const fn = (src: string, start: string) => src.slice(src.indexOf(start), src.indexOf('\n}\n', src.indexOf(start)) + 3)
+  const sh = `keys_script() { printf 'KEYS %s %s %s\\n' "$1" "$2" "\${3:-}"; }\n${fn(read('add-pc.sh'), 'limits_hub() {')}`
+  const cases: string[][] = [['m1', 'm1', 'pc-00000001', 'pc-00000001'], ['m1', 'm0', 'pc-00000001', 'pc-00000002', 'LINE'], ['m1', 'm1', 'pc-00000001', 'pc-00000001', 'LINE'], ['m1', 'm0', 'pc-00000001', 'pc-00000002']]
+  const fromSh = cases.map((c) => spawnSync(shell('bash')!, ['-c', `${sh}\nlimits_hub "$@"`, 'x', ...c], { encoding: 'utf8' }).stdout.split('\n')[0])
+  const d = '.config/scinco/pc-limits'
+  assert.deepEqual(fromSh, [
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000001.json ${d}/pc-00000001.off`,
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000002.json ${d}/pc-00000002.off`,
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000001.json`,
+    `cd && rm -f ${d}/pc-00000001.json ${d}/pc-00000002.json ${d}/pc-00000001.off ${d}/pc-00000002.off`,
+  ], 'removed: its switch; added again: its switch stays; another name before: that one\'s goes')
+  if (!POWERSHELL) return
+  const t = mkdtempSync(join(tmpdir(), 'scinco-hubscript-'))
+  try {
+    const ps = /^  function Get-LimitsHubScript[^]*?\n  \}\n/m.exec(read('add-pc.ps1'))![0]
+    writeFileSync(join(t, 'h.ps1'), `function Get-KeysScript { 'KEYS' }\n${ps}\n$a = $args; [Console]::Out.Write((Get-LimitsHubScript $a[0] $a[1] $a[2] $a[3] $(if ($a.Count -gt 4) { $a[4] } else { '' })))\n`)
+    const fromPs = cases.map((c) => runPs(join(t, 'h.ps1'), ...c).stdout.split('\n')[0])
+    assert.deepEqual(fromPs, fromSh)
+  } finally {
+    rmSync(t, { recursive: true, force: true })
   }
 })

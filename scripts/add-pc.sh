@@ -78,8 +78,10 @@ LPLIST="$HOME/Library/LaunchAgents/$LLABEL.plist"
 LUNIT="$HOME/.config/systemd/user/scinco-hub-limits.service"
 lconf() { [ -f "$LCONF" ] && sed -n "s/^$1=//p" "$LCONF" | head -n1 || true; }
 # The only thing the job's key can do on the hub, run as `exec sh -c '…'` whatever the hub user's login shell is.
-# add-pc.ps1 has the same line (a test compares them).
-forced='cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && head -c 4097 > $d/PCID.$$ && mv -f $d/PCID.$$ $d/PCID.json'
+# While the owner has switched this PC's limits off in the app (the hub's bridge keeps PCID.off), it keeps nothing,
+# marks the time it was asked (on PCID.off) and answers "off"; else it keeps what came, when anything came, and
+# answers "on". add-pc.ps1 has the same line (a test compares them).
+forced='cd && umask 077 && d=.config/scinco/pc-limits && mkdir -p $d && if [ -e $d/PCID.off ]; then touch $d/PCID.off; echo off; else head -c 4097 > $d/PCID.$$ && if [ -s $d/PCID.$$ ]; then mv -f $d/PCID.$$ $d/PCID.json; else rm -f $d/PCID.$$; fi && echo on; fi'
 # The PC's id on the hub, from its name (bridge/src/pcs.ts pcId; add-pc.ps1 Get-PcId).
 PCID_JS='const id = (n) => "pc-" + require("crypto").createHash("sha256").update(String(n).normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 8)'
 
@@ -208,8 +210,12 @@ keys_script() { # mark other-mark [line]
 }
 # For the hub's sh: the job key's line (`mark`, and an earlier one) out, `line` in, and the report files away.
 limits_hub() { # mark old-mark pc-id old-pc-id [line]
-  # The report first: it goes also when the hub then refuses to change authorized_keys.
-  printf 'cd && rm -f .config/scinco/pc-limits/%s.json .config/scinco/pc-limits/%s.json\n' "$3" "$4"
+  # The report first: it goes also when the hub then refuses to change authorized_keys. Taken out (no line): the
+  # owner's switch for this PC goes too; an id this PC had before keeps none.
+  local d=.config/scinco/pc-limits off=''
+  [ -n "${5:-}" ] || off=" $d/$3.off"
+  [ "$4" = "$3" ] || off="$off $d/$4.off"
+  printf 'cd && rm -f %s/%s.json %s/%s.json%s\n' "$d" "$3" "$d" "$4" "$off"
   keys_script "$1" "$2" "${5:-}"
 }
 # The job key's line in the hub's authorized_keys, for this computer's id and the key's public half.
@@ -218,7 +224,7 @@ limits_stop() {
   if [ -f "$LPLIST" ]; then launchctl bootout "gui/$(id -u)/$LLABEL" 2>/dev/null || true; rm -f "$LPLIST"; fi
   if [ -f "$LUNIT" ]; then systemctl --user disable --now scinco-hub-limits.service >/dev/null 2>&1 || true; rm -f "$LUNIT"; systemctl --user daemon-reload || true; fi
   [ ! -f "$LCONF.pid" ] || kill_pidfile "$LCONF.pid" "$LRUN"
-  rm -f "$LRUN" "$LJS"
+  rm -f "$LRUN" "$LJS" "$LCONF.off"
 }
 lssh() { # the hub's sign-in as saved for the job (hub, SSH port)
   l=(ssh -o BatchMode=yes -o ConnectTimeout=15)
@@ -323,15 +329,32 @@ JS
   send[0]=$(command -v ssh)
   {
     printf '# Scinco: sends the hub what is left of this computer'"'"'s AI accounts every few minutes (written by add-pc.sh)\n'
-    printf 'send() { out=$(%q account list --json 2>/dev/null | %q %q) || return 2; printf '"'"'%%s\\n'"'"' "$out" | ' "$(command -v orca)" "$node" "$LJS"
+    printf 'off=%q\nread_limits() { %q account list --json 2>/dev/null | %q %q; }\nto_hub() { ' "$LCONF.off" "$(command -v orca)" "$node" "$LJS"
     printf '%q ' "${send[@]}" "$hub" true
+    cat <<'JOB'
+2>/dev/null; }
+# The hub answers "off" (its last line) while the owner has switched this computer's limits off in the app. Then only
+# that is asked, with nothing sent, until the answer is something else: then the limits go at once.
+said_off() { case "$1" in off|*$'\n'off) return 0 ;; esac; return 1; }
+send() {
+  if [ -e "$off" ]; then
+    a=$(to_hub </dev/null) || return 3
+    ! said_off "$a" || return 0
+    rm -f "$off"
+  fi
+  out=$(read_limits) || return 2
+  a=$(printf '%s\n' "$out" | to_hub) || return 3
+  ! said_off "$a" || : >"$off"
+}
+JOB
     # The loop ends by itself once add-pc wrote another one here or took it away (no process to look for by number).
-    printf '>/dev/null 2>&1 || return 3; }\n[ "${1:-}" != once ] || { send; exit; }\nwhile grep -q %s "$0" 2>/dev/null; do send || :; sleep %s; done\n' "run-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" "$every"
+    printf '[ "${1:-}" != once ] || { send; exit; }\nwhile grep -q %s "$0" 2>/dev/null; do send || :; sleep %s; done\n' "run-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" "$every"
   } >"$LRUN"
   local first=0
   bash "$LRUN" once || first=$?
   case $first in
-    0) if [ "$("${SSH[@]}" -n "$hub" "head -c 7 .config/scinco/pc-limits/$id.json" 2>/dev/null)" = '{"v":1,' ]; then say "✓ limits: sent to $hub, then every $mins minutes"
+    0) if [ -e "$LCONF.off" ]; then say "✓ limits: switched off on $hub (the app's settings). The job asks every $mins minutes and sends them again once they are switched on."
+       elif [ "$("${SSH[@]}" -n "$hub" "head -c 7 .config/scinco/pc-limits/$id.json" 2>/dev/null)" = '{"v":1,' ]; then say "✓ limits: sent to $hub, then every $mins minutes"
        else say "! $hub did not keep this computer's limits: its sshd may be older than OpenSSH 7.2 (no \"restrict\"), or read keys from another file than ~/.ssh/authorized_keys (AuthorizedKeysFile). The job keeps trying."; fi ;;
     2) say "! could not read this computer's limits now (is Orca running?). The job tries again every $mins minutes." ;;
     *) say "! could not send this computer's limits to $hub now. The job tries again every $mins minutes." ;;
