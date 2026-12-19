@@ -66,3 +66,18 @@ export function limitsLines(sw: LimitSwitch, now = Date.now()): string[] {
   if (sw.pc === 'sends') return [off, tr('이 PC 는 예전 add-pc 라서 아직 보내요. 멈추려면 이 PC 에서 add-pc 를 다시 실행하세요.')]
   return [off, tr('이 PC 는 다음에 물을 때(5분 안) 보내기를 멈춰요. 예전 add-pc 면 계속 보내요.')]
 }
+
+// ── PC·봇 바꾸기: the switch sheet as PC › 봇 ──
+/**
+ * The switch sheet's groups, PC › 봇 as on the settings page: one per PC in the PC list's order, each with its bots (the
+ * open PC's as the bot list has them now, others' as their PC card does). Groups of sessions come after a PC's bots, under
+ * the PC whose sessions they are ("다른 곳에서 시작된 세션" under the bridge's own PC, "<PC> 세션" under that PC). One PC
+ * (or none known yet): one group without a PC, which is then not named (place.ts: the only PC is quiet).
+ */
+export function switchGroups<B extends { group?: boolean }, P extends { key: string; bots: B[] }>(pcs: P[], current: string | undefined, bots: B[]): Array<{ pc?: P; current: boolean; bots: B[] }> {
+  const order = (list: B[]) => [...list.filter((b) => !b.group), ...list.filter((b) => b.group)]
+  if (pcs.length <= 1) return [{ current: true, bots: order(bots) }]
+  const groups = pcs.map((p) => ({ pc: p, current: p.key === current, bots: order(p.key === current ? bots : p.bots) }))
+  // The open PC is not on the list (it was just taken off): its bots still come first, unnamed.
+  return groups.some((g) => g.current) ? groups : [{ current: true, bots: order(bots) }, ...groups]
+}

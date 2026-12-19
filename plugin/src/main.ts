@@ -2407,7 +2407,7 @@ function wirePhone(): void {
     following: () => following,
     send: (text, about, intent) => deliver(text, about, intent, { phone: true, stay: BUSY.has(ui.screen) }),
     answer, botOff, deleteBot, createBot, revokeDevice, refreshSessions, refreshBots, openPc,
-    openBot: (id) => switchBot(id),
+    openBot: (id, pc) => switchBot(id, {}, pc ?? ui.pc),
     stop: () => client.stop(),
     canRemovePc: (p) => (extraLink(p) ? tr('이 폰에서 PC 빼기') : p.state === 'off' && !ownPc(p) && p.up ? tr('목록에서 지우기') : undefined),
     async removePc(p) {

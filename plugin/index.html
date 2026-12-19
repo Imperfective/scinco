@@ -388,6 +388,19 @@
       .opt .ot { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
       .opt .ot b { font-weight: 400; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .opt .ot small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+      /*
+       * PC·봇 바꾸기 as PC › 봇, the settings page's "지금 위치" look: a PC heads its group (its name bold, its circle filled
+       * when it is the one in use), its bots one step in (26px), each joined to the PC's circle by a thin line. Names and
+       * states wrap: whole, never cut.
+       */
+      #sheet .opt .ot b, #sheet .opt .ot small { overflow: visible; text-overflow: clip; white-space: normal; }
+      #sheet .pcgroup { margin-top: 6px; }
+      #sheet .opt.pc .ot b { font-weight: 700; }
+      #sheet .kids { margin-left: 26px; }
+      #sheet .kids > .opt::before { content: ''; position: absolute; left: -2px; top: -13px; width: 12px; height: calc(50% + 13px); border: solid var(--line-strong); border-width: 0 0 2px 2px; border-bottom-left-radius: 8px; pointer-events: none; }
+      /* The next bot's line goes on from the one before (rows of one height: from its middle). */
+      #sheet .kids > .opt + .opt::before { top: -50%; height: 100%; }
+      #sheet .kids > .empty { padding: 0 10px 8px 30px; }
       /* An avatar with a dot for how the bot or PC is doing. */
       .mini { position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--accent-text); font-size: 13px; font-weight: 700; }
       .mini svg { width: 18px; height: 18px; stroke-width: 1.7; }

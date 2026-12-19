@@ -11,7 +11,7 @@ import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
 import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
 import type { MicState } from './wake-control.ts'
-import { limitsLines, placePath, placeText, type PlaceLevel } from './place.ts'
+import { limitsLines, placePath, placeText, switchGroups, type PlaceLevel } from './place.ts'
 import { THEMES, THEME_KEY, parseTheme, setTheme, themeChoice, type ThemeChoice } from './theme.ts'
 import type { LimitSwitch, MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
@@ -42,7 +42,8 @@ export interface PhoneHost {
   send(text: string, about?: Session, intent?: Intent): Promise<void>
   answer(option: string | undefined, choice: 'once' | 'deny'): Promise<void>
   stop(): Promise<unknown>
-  openBot(id: string): Promise<void>
+  /** `pc`: the bot is on another PC of the list (its key): that PC is opened first. */
+  openBot(id: string, pc?: string): Promise<void>
   openPc(key: string): Promise<boolean>
   botOff(id: string): Promise<void>
   deleteBot(id: string): Promise<void>
@@ -593,31 +594,46 @@ function paintSheet(page: string): void {
   $('scrim').hidden = $('sheet').hidden = !show
   if (!show) return void keys.delete('sheet')
   const pcs = ui.pcs ?? []
-  if (!changed('sheet', [ui.bot.id, ui.bots.map((b) => [b.id, b.name, b.state, b.live, b.group]), ui.pc, pcs.map((p) => [p.key, p.name, p.state, pcCardState(p)]), view, session])) return
+  const card = (b: Ui['bots'][number]) => [b.id, b.name, b.state, b.live, b.group]
+  if (!changed('sheet', [ui.bot.id, ui.bots.map(card), ui.pc, pcs.map((p) => [p.key, p.name, p.state, pcCardState(p), pcCardLine(p), p.bots.map(card)]), view, session])) return
   const box = $('sheet')
   box.replaceChildren(el('div', 'grab'), el('h2', '', tr('PC·봇 바꾸기')))
   box.setAttribute('aria-label', tr('PC·봇 바꾸기'))
-  const pc = currentPc(ui)
   const word = { answer: tr('답변 필요'), working: tr('작업 중'), idle: tr('쉬는 중') } as const
-  // PC › 봇, as on the settings page: the PCs first (only when there are several), then the bots of the one in use.
-  if (pcs.length > 1) {
-    box.append(el('h3', '', tr('PC')))
-    for (const p of pcs) box.append(opt('', mini('pcs', p.state), p.name, pcCardState(p), p.key === ui.pc, () => {
+  /** A bot (or a group of sessions) of PC `p` (none: the one in use); the open one is marked. */
+  const botOpt = (b: Ui['bots'][number], p?: MergedPc) => {
+    const open = b.id === ui.bot.id && (!p || p.key === ui.pc)
+    return opt('', mini(initial(b.name), b.group ? 'group' : b.state), b.name, b.group ? botCardState(b) : `${word[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`, open && !session && view === 'chat', () => {
+      sheetOpen = false
+      if (open) return phoneGo('chat')
+      void openBot(b.id, p && p.key !== ui.pc ? p.key : undefined)
+    })
+  }
+  // PC › 봇, as on the settings page: each PC heads its own bots, one step in; the only PC is not named (place.ts).
+  for (const g of switchGroups(pcs, ui.pc, ui.bots)) {
+    if (!g.pc) {
+      box.append(el('h3', '', tr('봇')))
+      for (const b of g.bots) box.append(botOpt(b))
+      if (!g.bots.length) box.append(opt('', mini(initial(botName(ui))), botName(ui), '', !session, () => phoneGo('chat')))
+      continue
+    }
+    const p = g.pc
+    const group = el('div', `pcgroup${g.current ? ' cur' : ''}`)
+    group.setAttribute('role', 'group')
+    group.setAttribute('aria-label', `${p.name}: ${pcCardState(p)}`)
+    group.append(opt('pc', mini('pcs', p.state, g.current), p.name, pcCardState(p), false, () => {
       sheetOpen = false
       if (p.key === ui.pc) return lists('bots')
       void told(host.openPc(p.key))
     }))
+    const kids = el('div', 'kids')
+    for (const b of g.bots) kids.append(botOpt(b, p))
+    // No bots there: why, in its own words (봇 없음, 봇 없음 · 세션만, or the PC's note).
+    if (!g.bots.length && g.current && host.singleBot()) kids.append(opt('', mini(initial(botName(ui))), botName(ui), '', !session, () => phoneGo('chat')))
+    else if (!g.bots.length) kids.append(el('div', 'empty', pcCardLine(p)))
+    group.append(kids)
+    box.append(group)
   }
-  box.append(el('h3', '', pc && severalPcs(ui) ? tr('{0} 의 봇', pc.name) : tr('봇')))
-  for (const b of ui.bots) {
-    const here = b.id === ui.bot.id && !session && view === 'chat'
-    box.append(opt('', mini(initial(b.name), b.group ? 'group' : b.state), b.name, b.group ? botCardState(b) : `${word[b.state]}${b.live ? tr(' · 세션 {0}', b.live) : ''}`, here, () => {
-      sheetOpen = false
-      if (b.id === ui.bot.id) return phoneGo('chat')
-      void openBot(b.id)
-    }))
-  }
-  if (!ui.bots.length) box.append(opt('', mini(initial(botName(ui))), botName(ui), '', !session, () => phoneGo('chat')))
   box.append(el('h3', '', tr('메뉴')))
   const go = (icon: IconName, name: string, tap: () => void) => box.append(opt('act', svgIcon(ICON[icon]), name, '', false, tap))
   if (!isGroup(ui)) go('sessions', tr('세션 전체'), () => phoneGo('sessions'))
@@ -804,10 +820,10 @@ function paintBots(): void {
   $('botmake').textContent = armed === 'newbot' ? tr('한 번 더 눌러 만들기') : tr('+ 새 봇 만들기')
 }
 
-async function openBot(id: string): Promise<void> {
+async function openBot(id: string, pc?: string): Promise<void> {
   const { ui } = host
   const was = ui.toast
-  await host.openBot(id).catch((err) => phoneNote(errText(err)))
+  await host.openBot(id, pc).catch((err) => phoneNote(errText(err)))
   // Its PC is off: nothing was opened.
   if (ui.bot.id === id) phoneGo('chat')
   if (ui.toast && ui.toast !== was) phoneNote(ui.toast)

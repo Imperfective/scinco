@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { limitsLines, placePath, placeText } from '../src/place.ts'
+import { limitsLines, placePath, placeText, switchGroups } from '../src/place.ts'
 import { setLang } from '../src/i18n.ts'
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
@@ -56,7 +56,9 @@ test('the switch sheet and the top bar name the levels in the same order', () =>
   assert.doesNotMatch(phone, /봇·PC/)
   assert.match(phone, /tr\('PC·봇 바꾸기'\)/)
   const sheet = phone.slice(phone.indexOf('function paintSheet'), phone.indexOf('/** Not connected'))
-  assert.ok(sheet.indexOf("el('h3', '', tr('PC'))") < sheet.indexOf("tr('{0} 의 봇', pc.name)"), 'PCs before the bots of the one in use')
+  // PC › 봇: each PC heads its own bots, one step in (switchGroups below).
+  assert.match(sheet, /for \(const g of switchGroups\(pcs, ui\.pc, ui\.bots\)\)/)
+  assert.ok(sheet.indexOf("opt('pc', mini('pcs', p.state, g.current)") < sheet.indexOf("kids.append(botOpt(b, p))"), 'the PC before its bots')
   // The top bar's subtitle: the PC (when there are several) before the bot's model.
   assert.match(phone, /let sub = \[several \? pc : '', /)
 })
@@ -97,3 +99,24 @@ test('what the switch says: on, off, the PC stopped, the PC still sends; short w
   assert.doesNotMatch(html.slice(html.indexOf('.rows .switchrow {'), html.indexOf('.rows .switchrow + .state span')), /ellipsis|nowrap/)
 })
 
+test('PC·봇 바꾸기: the bots under their PC, groups of sessions last, the open PC\'s bots as listed now; one PC: no heading', () => {
+  const bot = (id: string, group = false) => ({ id, ...(group ? { group } : {}) })
+  const here = { key: 'main:here', bots: [bot('glass'), bot('elsewhere', true), bot('deploy')] }
+  const home = { key: 'main:pc-1', bots: [bot('pc-1', true), bot('pc-1.butler')] }
+  const off = { key: 'main:pc-2', bots: [] as Array<ReturnType<typeof bot>> }
+  const now = [bot('glass'), bot('elsewhere', true), bot('deploy'), bot('new')]
+  const ids = (g: ReturnType<typeof switchGroups<ReturnType<typeof bot>, typeof here>>) => g.map((x) => [x.pc?.key ?? null, x.current, x.bots.map((b) => b.id)])
+  assert.deepEqual(ids(switchGroups([here, home, off], 'main:here', now)), [
+    ['main:here', true, ['glass', 'deploy', 'new', 'elsewhere']],
+    ['main:pc-1', false, ['pc-1.butler', 'pc-1']],
+    ['main:pc-2', false, []],
+  ], '"다른 곳에서 시작된 세션" last under the bridge\'s own PC, "<PC> 세션" under that PC; a PC with no bots keeps its heading')
+  assert.deepEqual(ids(switchGroups([here, home], 'main:pc-1', [bot('pc-1.butler')])).map((g) => g[1]), [false, true], 'the open one is marked')
+  assert.deepEqual(ids(switchGroups([here], 'main:here', now)), [[null, true, ['glass', 'deploy', 'new', 'elsewhere']]], 'one PC: not named')
+  assert.deepEqual(ids(switchGroups([], undefined, now)), [[null, true, ['glass', 'deploy', 'new', 'elsewhere']]])
+  assert.deepEqual(ids(switchGroups([here, home], 'main:gone', [bot('x')]))[0], [null, true, ['x']], 'an open PC no longer listed: its bots first')
+  // Whole names: the sheet wraps them, never cuts them; the bots one step in, as the settings page's 지금 위치.
+  assert.match(html, /#sheet \.opt \.ot b, #sheet \.opt \.ot small \{ overflow: visible; text-overflow: clip; white-space: normal; \}/)
+  assert.match(html, /#sheet \.kids \{ margin-left: 26px; \}/)
+  assert.match(html, /\.place li:nth-child\(2\) \{ margin-left: 26px; \}/)
+})

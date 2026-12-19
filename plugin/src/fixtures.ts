@@ -527,6 +527,30 @@ Object.assign(phoneScreens, {
   'phone-9-limits-sends': onHome({ id: homeRef, on: false, pc: 'sends', at: now - 60_000 }),
   'phone-9b-limits-just-off': onHome({ id: homeRef, on: false }),
 })
+// PC·봇 바꾸기 as PC › 봇 (`phone-1x-switch-*&phone=sheet`): the bots under their PC, groups of sessions last.
+const elsewhere = groupCards[2]
+const hereBots = [pbots[0], elsewhere, pbots[1], pbots[2]]
+const homeGroup: BotCard = { id: homeRef, name: '집 PC 세션', purpose: '집 PC 에서 도는 모든 세션', default: false, remote: true, group: true, state: 'working', live: 1, past: 4, last: '' }
+const switchPcs: MergedPc[] = [
+  { ...ppcs[0], bots: hereBots },
+  { ...homeCard, bots: [...homeBots, homeGroup] },
+  ppcs[1],
+  { ...ppcs[2], bots: [] },
+  pcard('nas', 'NAS', 'off', { kind: 'ssh', up: false, bots: [{ ...pbots[2], id: 'nas.backup', name: '백업', state: 'idle', live: 0, asks: 0 }], live: 0, asks: 0, lastSeen: now - 26 * H }),
+]
+const longBots: BotCard[] = [
+  { ...pbots[0], name: '결제·정산 백엔드 리팩터링을 맡은 봇' },
+  ...['문서', '테스트', '배포', '리뷰', '번역', '디자인 시안 정리', '데이터 백업과 복구 점검'].map((name, i): BotCard => ({ id: `b${i}`, name, purpose: '', default: false, state: i === 1 ? 'answer' : i === 2 ? 'working' : 'idle', live: i === 2 ? 2 : 0, asks: i === 1 ? 1 : 0, last: '' })),
+  elsewhere,
+]
+Object.assign(phoneScreens, {
+  'phone-10-switch-one': { ...pbase, bots: hereBots, pcs: [{ ...ppcs[0], bots: hereBots }] },
+  'phone-11-switch-pcs': { ...pbase, bots: hereBots, pcs: switchPcs },
+  'phone-12-switch-long': {
+    ...pbase, bot: { id: 'glass', name: longBots[0].name, default: true }, bots: longBots,
+    pcs: [{ ...ppcs[0], name: '작업용 데스크톱 (거실 책상 위의 큰 컴퓨터)', bots: longBots }, { ...homeCard, name: '부모님 댁 거실 미니 PC (원격 지원용)', bots: [...homeBots, homeGroup] }, ppcs[1], ppcs[2]],
+  },
+})
 export const phoneTurns: Record<string, ChatTurn[]> = {
   'phone-1-chat': history,
   'phone-2-streaming': [...history, running([
