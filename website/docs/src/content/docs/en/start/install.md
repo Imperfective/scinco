@@ -80,7 +80,7 @@ What does not work yet:
 | `scinco logs` | recent logs |
 | `scinco start` / `stop` / `restart` | services |
 | `scinco run` | run in the foreground without a service manager (containers) |
-| `scinco setup` | set up again (token and devices are kept) |
+| `scinco setup` | set up again (settings, token and devices are kept; only the options you give change; the file before the change is `bridge.env.bak`) |
 | `scinco update` | install the newest version (settings are kept) |
 | `scinco add-pc` | on a hub: show the line to paste on another PC |
 

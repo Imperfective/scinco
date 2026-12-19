@@ -35,7 +35,16 @@ Each kind can be turned off in the phone settings.
 
 ## Widget
 
-Add the Scinco Widget to the glasses dashboard to see how many are waiting for you, working and done, and the top item. It updates about every 5 minutes.
+Add the Scinco Widget to the glasses dashboard to see your work as one board. It updates about every 5 minutes.
+
+<img class="screen wide" src="/screens/en/widget.png" width="952" height="288" alt="The Widget: the card on the left, opened on the right. A line per work with its mark, name and time; the limit left on the last line" />
+
+- Each piece of work has a line with its mark, name and time: how long it has been working (“12m”), or how long ago it asked or finished (“4m ago”).
+- Work waiting for you comes first. When not everything fits, the last line counts the rest.
+- The bottom line is what is left of your AI account (with “!” at 25% or less). With several PCs, the lowest one.
+- Opened, each piece of work has its latest words under its name.
+
+The glasses draw the Widget themselves. The picture above is the relay's text laid out and drawn with the app's own code, so the glasses may differ a little.
 
 ## Nothing pops up
 

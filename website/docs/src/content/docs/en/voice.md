@@ -19,3 +19,5 @@ A hands-free way to start. **Off by default.** Turn it on in the phone settings 
 - Processed **on your phone only**: the glasses microphone is compared on the phone with your recorded voice. Only features (MFCC) are stored, never audio.
 - Only what you say **after** it goes to your PC.
 - Works while the app is open and may stop in the background. The microphone stays on, which uses more battery.
+
+While it is on, the **microphone button** in the phone's message box starts listening too, as if you had said “%WAKE_EN%”.

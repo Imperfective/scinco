@@ -35,6 +35,8 @@ The hub has to be a macOS or Linux PC. A Windows PC can only join one.
 
 To take it off, run the same line with `--remove` in place of `<user>@<hub> 'Home PC'`. No router port is opened: the PC opens an SSH tunnel to the hub, and the tunnel is only visible on the hub itself.
 
+The same line starts a job that sends the hub what is left of that PC's AI accounts every 5 minutes: percentages, window lengths and reset times only, no email or account name. So that PC's bots and sessions show their limit too, at the right end of the header and on the Widget. On macOS and Linux it needs Node.js (Orca brings one). For a PC the hub already reaches another way (paired by hand in Orca), add `--limits-only` at the end of the same line to send only the limits.
+
 ## Add it on the phone
 
 Install the bridge on that PC too, then enter its address and 6-digit code under **Add a PC** below the PC list on your phone. It keeps working while the hub is off.

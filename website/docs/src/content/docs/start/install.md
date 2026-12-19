@@ -80,7 +80,7 @@ Windows 11에서 시험했어요. 실제로 로그아웃했다가 다시 로그�
 | `scinco logs` | 최근 로그 |
 | `scinco start` / `stop` / `restart` | 서비스 |
 | `scinco run` | 서비스 관리자 없이 앞에서 실행 (컨테이너 등) |
-| `scinco setup` | 다시 설정 (토큰·기기는 유지) |
+| `scinco setup` | 다시 설정 (설정·토큰·기기는 유지, 이번에 준 옵션만 바뀜. 바뀌기 전 파일은 `bridge.env.bak`) |
 | `scinco update` | 새 버전 설치 (설정은 그대로) |
 | `scinco add-pc` | 허브에서: 다른 PC에 붙여 넣을 한 줄 보기 |
 

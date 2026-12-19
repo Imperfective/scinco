@@ -15,6 +15,12 @@ sidebar:
 
 봇이 결정을 물으면 번호 버튼이 나와요. 스와이프로 옮기고 탭으로 골라요. 말로 답하고 싶으면 길게 누르세요.
 
+## 폰에서
+
+폰의 %NAME%는 내 봇과 주고받는 메신저예요. 봇의 질문은 대화 안에 버튼으로 와요. **⋯ › 설정**은 지금 있는 곳을 PC › 봇 › 세션으로 보여 주고, 테마(기본, 밝게, 검정)도 여기서 골라요.
+
+<p><img class="phone" src="/screens/ko/phone-chat.png" width="390" height="760" alt="폰: 봇의 질문과 대화 안의 답 버튼" /><img class="phone" src="/screens/ko/phone-settings.png" width="390" height="760" alt="폰 설정: PC, 봇, 세션, 그 아래 이 봇과 이 폰" /></p>
+
 :::tip[이렇게 시켜 보세요]
 - “로그인 버그 고치고, 다 되면 PR 만들어 줘”
 - “오늘 바뀐 거 요약해 줘”

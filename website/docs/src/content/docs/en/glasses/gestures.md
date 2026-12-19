@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-You use the touchpad on the G2 temple. The bottom line of every screen shows the gestures you can use right now (for example `▲▼ move  ● select  ●● back  hold: speak`).
+You use the touchpad on the G2 temple. The bottom line of every screen shows the gestures you can use right now (for example on the bot screen `●● bots  hold: speak`).
 
 | Gesture | Does |
 |---|---|
