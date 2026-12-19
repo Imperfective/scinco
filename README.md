@@ -15,14 +15,22 @@ Your bots run in **Orca** on your own PC with your own Claude account. The glass
 ```
 
 <p>
-<img src="images/en/01-chat.png" width="288" alt="A bot's answer on the glasses">
+<img src="images/en/01-chat.png" width="288" alt="A bot's answer on the glasses, with what is left of the AI account at the top right">
 <img src="images/en/02-choice.png" width="288" alt="A decision as numbered buttons">
 <img src="images/en/03-sessions.png" width="288" alt="Worker sessions at a glance">
 <img src="images/en/04-bots.png" width="288" alt="Several bots">
+<img src="images/en/06-pcs.png" width="288" alt="Several PCs in one list">
 <img src="images/en/05-speak.png" width="288" alt="Speaking to a bot">
 </p>
+<p><img src="website/screens/en/widget.png" width="584" alt="The Widget on the glasses: a line per work with its mark, name and time, and the AI account's limit on the last line. Left the card, right opened"></p>
+<p>
+<img src="website/screens/en/phone-chat.png" width="195" alt="The phone: a question from the bot, with reply buttons in the chat">
+<img src="website/screens/en/phone-black.png" width="195" alt="The phone in the black theme">
+<img src="website/screens/en/phone-settings.png" width="195" alt="The phone's settings: PC, bot and session, then this bot and this phone">
+</p>
 
-*Real glasses screens (576x288), rendered by the app in the Even Hub simulator with made-up content.*
+*Made-up content. Glasses screens (576x288) as the app draws them in the Even Hub simulator. The Widget is drawn by the
+glasses themselves: here its text from the relay, laid out with the app's own drawing code. The phone page in Chrome.*
 
 Install on your PC, then run `scinco pair`:
 
@@ -55,15 +63,30 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
 - 봇은 PC 의 Orca 에서 도는 Claude 채팅입니다. 봇마다 자기 폴더(규칙 `CLAUDE.md`, 기억 `NOTES.md`)가 있고,
   긴 일은 워커 세션으로 맡깁니다. 안경에서 봇 → 세션 → 내용 세 단계로 보고, 직접 지시하고, 닫습니다.
 - 봇이 결정을 물으면 안경·폰에 번호 버튼이 뜹니다. 위험한 선택(push, 배포, 삭제 …)은 두 번 눌러야 합니다.
+- 안경 화면은 한눈에 읽힙니다. 표시 하나는 어디서나 같은 뜻입니다: ● 답변 필요, ○ 작업 중, ■ 끝남.
+  머리줄 오른쪽 끝에는 AI 계정의 남은 한도가 나옵니다.
+- 안경 알림과 위젯 (Even 앱 2.5.0 이상): 답이 필요하거나 일이 끝나면 안경에 알림이 뜹니다. 위젯은 일마다 한 줄
+  (표시, 이름, 시간)인 보드이고, 마지막 줄에 남은 한도가 나옵니다.
+- 폰의 Scinco 는 내 봇과 주고받는 메신저입니다. 질문에는 대화 안의 버튼으로 답하고, 웨이크 워드를 켜면 메시지 칸의
+  마이크 버튼으로 말합니다. 테마는 기본, 밝게, 검정. 설정은 지금 있는 곳을 PC › 봇 › 세션으로 보여 줍니다.
 - Orca 의 **Needs you** 항목도 그 봇의 "확인 필요 (n)" 에 함께 나옵니다(등록한 다른 PC 의 봇 포함). 고르거나 말한 답은
   그 봇에게 내 메시지로 가고, 항목 상태는 봇이 바꿉니다. 자세히: [docs/orca-adapter.md](docs/orca-adapter.md#needs-you-항목)
 - 모델·노력 바꾸기, 봇 만들기·끄기·삭제, 연결된 기기 관리.
 
 <p>
-<img src="images/ko/01-chat.png" width="288" alt="안경에 뜬 봇의 답">
+<img src="images/ko/01-chat.png" width="288" alt="안경에 뜬 봇의 답. 오른쪽 위에 AI 계정의 남은 한도">
 <img src="images/ko/02-choice.png" width="288" alt="번호 버튼으로 고르기">
-<img src="images/ko/03-sessions.png" width="288" alt="세션 목록">
+<img src="images/ko/06-pcs.png" width="288" alt="여러 PC 를 한 목록에">
 </p>
+<p><img src="website/screens/ko/widget.png" width="584" alt="안경의 위젯: 일마다 표시, 이름, 시간 한 줄, 마지막 줄에 남은 한도. 왼쪽은 카드, 오른쪽은 펼친 모습"></p>
+<p>
+<img src="website/screens/ko/phone-chat.png" width="195" alt="폰: 봇의 질문과 대화 안의 답 버튼">
+<img src="website/screens/ko/phone-black.png" width="195" alt="검정 테마의 폰">
+<img src="website/screens/ko/phone-settings.png" width="195" alt="폰 설정: PC, 봇, 세션, 그 아래 이 봇과 이 폰">
+</p>
+
+*예시 내용입니다. 안경 화면은 Even Hub 시뮬레이터에서 앱이 그린 그대로이고, 위젯은 안경이 직접 그리므로 릴레이가 만든
+글을 앱의 그리기 코드로 배치했습니다. 폰 화면은 Chrome 에서 연 실제 페이지입니다.*
 
 ### 모든 PC의 Orca를 한곳에서
 
@@ -75,7 +98,7 @@ G2 안경에서 시작해, 화면을 보지 않고도 에이전트가 무엇을 
     다른 PC의 터미널에 붙여 넣습니다. 그 PC에는 Orca 만 있으면 됩니다. ([아래](#다른-pc-붙이기-한-줄))
   - **폰에 추가**: 그 PC에도 Scinco 를 설치하고, 폰의 PC 목록 아래 "PC 추가"에 주소와 6자리 코드를 넣습니다. 허브가 꺼져도 됩니다.
 - **PC가 꺼지거나 초기화돼도 이어지는 기록**: 봇과 세션, 대화를 암호화해 내 GitHub 비공개 저장소에 보관합니다
-  (`scinco memory connect`). 새 PC에서는 `scinco restore` 로 되살립니다.
+  (`scinco memory connect`). 새 PC에서는 `scinco restore --repo=<owner/name>` 으로 되살립니다.
 
 자세히: [여러 PC에서 쓰기](website/docs/src/content/docs/multi-pc.md)
 
@@ -191,6 +214,9 @@ Windows 11 에서 시험했습니다. 실제로 로그아웃했다가 다시 로
 2. 첫 화면 "PC에서 scinco 를 실행하고 6자리 코드를 입력하세요" 에 PC 에 나온 **PC 주소**와 **6자리 코드** 입력
 3. 끝. 코드는 5분 동안 한 번만 쓸 수 있습니다. 새 코드: PC 에서 `scinco pair`
 
+Even Hub 의 Scinco 는 Even 의 심사를 거친 뒤에 새 버전으로 바뀝니다. 이 페이지는 가장 새 버전을 설명하고, 버전마다
+바뀐 점은 [docs/history.md](docs/history.md) 에 있습니다.
+
 폰 브라우저에서도 같은 봇과 이야기할 수 있습니다: PC 에 나온 `…/chat` 주소(또는 QR)를 열고 같은 방식으로 코드를 넣으세요.
 
 ### PC 주소가 바뀌면
@@ -295,6 +321,13 @@ Website: **[scinco.dev](https://scinco.dev/en/)** · Docs: [docs.scinco.dev](htt
   instructions, stop and close sessions.
 - When a bot needs a decision, numbered buttons appear on the glasses and phone. Risky choices (push, deploy,
   delete …) need a second tap.
+- The glasses screens read at a glance. One mark has one meaning everywhere: ● needs you, ○ working, ■ done.
+  What is left of the AI account is at the right end of the header.
+- Glasses notifications and a Widget (Even app 2.5.0 or newer): a notice on the glasses when a bot needs you or work
+  is done. The Widget is a board with a line per work (mark, name, time) and the limit on its last line.
+- On the phone, Scinco is a messenger with your own bot. Answer questions with the buttons in the chat, or speak with
+  the microphone button once the wake word is on. Themes: default, light and black. The settings show where you are
+  as PC › bot › session.
 - Orca Items in **Needs you** are listed there too, for bots on your other registered PCs as well. The answer you tap
   or say goes to that bot as your message, and the bot updates its item. Details:
   [docs/design/multi-pc.md](docs/design/multi-pc.md#orca-items-that-need-the-owner)
@@ -310,7 +343,7 @@ them from one pair of glasses.
 - **Two ways to add a PC**: [one line](#connect-another-pc-one-line), pasted on that PC, puts it on a hub (that PC only needs Orca); or
   install the bridge there too and add it on the phone with its address and 6-digit code.
 - **History that outlives the PC**: bots, sessions and conversations are encrypted and kept in a private repository on
-  your own GitHub (`scinco memory connect`). On a new PC, `scinco restore` brings them back.
+  your own GitHub (`scinco memory connect`). On a new PC, `scinco restore --repo=<owner/name>` brings them back.
 
 More: [Using several PCs](website/docs/src/content/docs/en/multi-pc.md)
 
@@ -430,6 +463,9 @@ Tested on Windows 11. Not tested yet: a real sign-out and sign-in, Windows 10, A
 1. Install **Scinco** from Even Hub in the Even app and open it
 2. On "Run scinco on your PC and enter the 6-digit code", enter the **PC address** and the **code** your PC shows
 3. Done. A code works once, for 5 minutes. A new one: `scinco pair` on the PC
+
+Scinco in Even Hub moves to a new version after Even's review. This page describes the newest version; what each
+version changed is in [docs/history.md](docs/history.md).
 
 You can also chat with the same bots from a phone browser: open the `…/chat` URL (or QR) your PC prints and pair the same way.
 
