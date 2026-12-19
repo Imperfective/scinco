@@ -519,12 +519,12 @@ export const phoneScreens: Record<string, Ui> = {
 // 1.0.8: 이 PC 의 설정 on a paired PC: the switch for its limits (`phone-7-limits-*&phone=settings`).
 const homeRef = 'pc-1a2b3c4d'
 const homeBots: BotCard[] = [
-  { id: `${homeRef}.butler`, name: '집사', purpose: '집 PC 정리와 백업', default: false, remote: true, state: 'idle', live: 0, last: '백업 끝났어요', updatedAt: now - 40 * 60_000 },
-  { id: `${homeRef}.writer`, name: 'Writer', purpose: '블로그 초안', default: false, remote: true, state: 'working', live: 1, last: '두 번째 글을 쓰는 중', updatedAt: now - 3 * 60_000 },
+  { id: `${homeRef}.butler`, name: T('집사', 'Butler'), purpose: T('집 PC 정리와 백업', 'Tidies and backs up the home PC'), default: false, remote: true, state: 'idle', live: 0, last: T('백업 끝났어요', 'The backup is done'), updatedAt: now - 40 * 60_000 },
+  { id: `${homeRef}.writer`, name: 'Writer', purpose: T('블로그 초안', 'Blog drafts'), default: false, remote: true, state: 'working', live: 1, last: T('두 번째 글을 쓰는 중', 'Writing the second post'), updatedAt: now - 3 * 60_000 },
 ]
-const homeCard = pcard(homeRef, '집 PC', 'on', { kind: 'env', bots: homeBots, live: 1, asks: 0 })
+const homeCard = pcard(homeRef, T('집 PC', 'Home PC'), 'on', { kind: 'env', bots: homeBots, live: 1, asks: 0 })
 const onHome = (sw: LimitSwitch, read = sw.on): Ui => ({
-  ...pbase, bot: { id: homeBots[0].id, name: '집사', remote: true }, bots: homeBots, pcs: [ppcs[0], homeCard, ppcs[1], ppcs[2]], pc: homeCard.key,
+  ...pbase, bot: { id: homeBots[0].id, name: homeBots[0].name, remote: true }, bots: homeBots, pcs: [ppcs[0], homeCard, ppcs[1], ppcs[2]], pc: homeCard.key,
   settings: undefined, sessions: [], pcLimits: { [homeCard.key]: sw },
   remoteLimits: read ? { [homeBots[0].id]: { at: now - 4 * 60_000, windows: [win('session', 71, 3 * H), win('weekly', 41, 4 * D)] } } : {},
 })
@@ -539,15 +539,15 @@ Object.assign(phoneScreens, {
   'phone-9c-limits-quiet': onHome({ id: homeRef, on: false, since: now - 3 * H }),
 })
 // PC·봇 바꾸기 as PC › 봇 (`phone-1x-switch-*&phone=sheet`): the bots under their PC, groups of sessions last.
-const elsewhere = groupCards[2]
+const elsewhere: BotCard = { ...groupCards[2], name: T('다른 곳에서 시작된 세션', 'Sessions started elsewhere'), purpose: T('목록에 없는 봇이 띄운 이 서버의 세션', 'Sessions on this server from a bot not in the list'), last: '' }
 const hereBots = [pbots[0], elsewhere, pbots[1], pbots[2]]
-const homeGroup: BotCard = { id: homeRef, name: '집 PC 세션', purpose: '집 PC 에서 도는 모든 세션', default: false, remote: true, group: true, state: 'working', live: 1, past: 4, last: '' }
+const homeGroup: BotCard = { id: homeRef, name: T('집 PC 세션', 'Home PC sessions'), purpose: T('집 PC 에서 도는 모든 세션', 'Every session running on the home PC'), default: false, remote: true, group: true, state: 'working', live: 1, past: 4, last: '' }
 const switchPcs: MergedPc[] = [
   { ...ppcs[0], bots: hereBots },
   { ...homeCard, bots: [...homeBots, homeGroup] },
   ppcs[1],
   { ...ppcs[2], bots: [] },
-  pcard('nas', 'NAS', 'off', { kind: 'ssh', up: false, bots: [{ ...pbots[2], id: 'nas.backup', name: '백업', state: 'idle', live: 0, asks: 0 }], live: 0, asks: 0, lastSeen: now - 26 * H }),
+  pcard('nas', 'NAS', 'off', { kind: 'ssh', up: false, bots: [{ ...pbots[2], id: 'nas.backup', name: T('백업', 'Backup'), state: 'idle', live: 0, asks: 0 }], live: 0, asks: 0, lastSeen: now - 26 * H }),
 ]
 const longBots: BotCard[] = [
   { ...pbots[0], name: '결제·정산 백엔드 리팩터링을 맡은 봇' },

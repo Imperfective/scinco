@@ -123,8 +123,28 @@ async function browser() {
   }
   await new Promise((done) => { ws.onopen = done })
 }
-/** A tab of w x h CSS pixels at `scale`: opens `url`, waits for `ready`, returns a PNG of the viewport. */
-async function capture(url, { w, h, scale, ready = 'true', before = '' }) {
+/**
+ * No block cut in half at an edge: the chat opens at its end, so its top edge (under the top bar); settings and the
+ * switcher open at their start, so their bottom edge. Such a block is moved out of the cut by making the phone a little
+ * taller or shorter (the content stays as the app draws it): 0, or [CSS pixels to add, to take off].
+ */
+const UNCUT = (part) => `(() => {
+  const chat = ${JSON.stringify(part)} === 'chat'
+  const box = document.getElementById(chat ? 'log' : ${JSON.stringify(part)})
+  if (!box || !box.offsetParent) return 0
+  if (chat) box.scrollTop = box.scrollHeight
+  const b = box.getBoundingClientRect()
+  const top = chat ? document.getElementById('chrome').getBoundingClientRect().bottom : b.top
+  const bottom = chat ? document.getElementById('composer').getBoundingClientRect().top : Math.min(b.bottom, innerHeight)
+  const edge = chat ? top : bottom
+  const cut = [...box.querySelectorAll('*')].map((e) => e.getBoundingClientRect())
+    .filter((r) => r.height > 0 && r.top < edge - 0.5 && r.bottom > edge + 0.5 && r.height < (bottom - top) * 0.4)
+  if (!cut.length) return 0
+  const r = cut.reduce((a, c) => (c.height > a.height ? c : a))
+  return chat ? [Math.ceil(edge - r.top) + 8, -(Math.ceil(r.bottom - edge) + 8)] : [Math.ceil(r.bottom - edge) + 8, -(Math.ceil(edge - r.top) + 8)]
+})()`
+/** A tab of w x h CSS pixels at `scale`: opens `url`, waits for `ready`, returns a PNG of the viewport (`uncut`: the part of the phone page, see UNCUT). */
+async function capture(url, { w, h, scale, ready = 'true', before = '', uncut = '' }) {
   const { targetId } = await call('Target.createTarget', { url: 'about:blank' })
   const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true })
   const send = (method, params) => call(method, params, sessionId)
@@ -136,6 +156,23 @@ async function capture(url, { w, h, scale, ready = 'true', before = '' }) {
   await send('Page.navigate', { url })
   for (let i = 0; i < 100 && !(await run(`!!(${ready}) && document.fonts.status === 'loaded'`)); i++) await sleep(100)
   await sleep(800)
+  // Taller or shorter, one way only (a block just above may sit closer than 8 px), within 80 px of `h`.
+  const size = async (to) => {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: to, deviceScaleFactor: scale, mobile: true })
+    await sleep(400)
+  }
+  if (uncut && await run(UNCUT(uncut))) {
+    const first = await run(UNCUT(uncut)), ways = first[0] <= -first[1] ? [0, 1] : [1, 0], from = h
+    find: for (const way of ways) {
+      for (let to = from, d; Math.abs(to - from) <= 80; await size(to)) {
+        if (!(d = await run(UNCUT(uncut)))) { h = to; break find }
+        to += d[way]
+      }
+      await size(from)
+      if (way === ways[1]) throw new Error(`${url}: a block stays cut at an edge`)
+    }
+    console.log(`  ${w}x${h}`)
+  }
   const { data } = await send('Page.captureScreenshot', { format: 'png' })
   await call('Target.closeTarget', { targetId })
   return Buffer.from(data, 'base64')
@@ -144,9 +181,11 @@ async function capture(url, { w, h, scale, ready = 'true', before = '' }) {
 // fixture, part of the page, theme, file
 const PHONE = [
   ['phone-4-question', 'chat', 'light', 'phone-chat'],
-  ['phone-1-chat', 'chat', 'dark', 'phone-black'],
-  ['phone-1-chat', 'settings', 'light', 'phone-settings'],
-  // 1.0.8: the PC › bot switcher → ['phone-1-chat', 'sheet', 'light', 'phone-switcher'],
+  ['phone-3-approval', 'chat', 'dark', 'phone-black'],
+  // On a connected PC: 이 PC 의 설정 with 한도 보내기 on.
+  ['phone-7-limits-on', 'settings', 'light', 'phone-settings'],
+  // PC·봇 바꾸기 with several PCs: PC › 봇.
+  ['phone-11-switch-pcs', 'sheet', 'light', 'phone-switcher'],
 ]
 if (doing('phone')) {
   await browser()
@@ -154,7 +193,7 @@ if (doing('phone')) {
     for (const [fixture, part, theme, file] of PHONE) {
       const png = await capture(page(`fixture=${fixture}&phone=${part}&lang=${lang}`), {
         w: 390, h: 760, scale: 2, ready: "document.readyState === 'complete'",
-        before: `localStorage.setItem('pub_phone_theme', '${theme}')`,
+        before: `localStorage.setItem('pub_phone_theme', '${theme}')`, uncut: part,
       })
       save(`website/screens/${lang}/${file}.png`, png)
     }
