@@ -1,7 +1,7 @@
 // A paired PC's limits on the hub (pc-limits.ts): what the PC's job sent is untrusted; anything wrong shows nothing.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_REPORT_BYTES, MAX_SKEW_MS, PcLimits, parseReport as parse, usageOf } from '../src/pc-limits.ts'
@@ -130,6 +130,68 @@ test('the folder: the file\'s time on the hub is the arrival, whatever the repor
     const u = usageOf(l.read('pc-1a2b3c4d', now), 'codex')!
     assert.ok(Math.abs(u.at - (now - 32 * 60_000)) < 2000, String(u.at - now))
     assert.equal(tightest(u, now), undefined, '"한도 ?" on the glasses, no line on the Widget')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the owner\'s switch: off drops the report and keeps none, survives a restart, on takes the next one (1.0.8)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-limits-'))
+  try {
+    const now = Date.now()
+    const id = 'pc-1a2b3c4d'
+    const report = join(dir, `${id}.json`)
+    const fresh = () => text({ v: 1, sent: Date.now(), limits: { codex: { at: Date.now(), windows: [{ ...five, resetsAt: Date.now() + 3600_000 }] } } })
+    const l = new PcLimits(dir, 60_000)
+    assert.deepEqual(l.switches(), [], 'no PC sent anything: no switch')
+    writeFileSync(report, fresh())
+    writeFileSync(join(dir, 'pc-deadbeef.json.tmp'), 'x')
+    writeFileSync(join(dir, 'notes.off'), 'x')
+    assert.deepEqual(l.switches(), [{ id, on: true }], 'only reports of a PC id count')
+    assert.ok(l.read(id), 'shown, and kept for a minute')
+
+    assert.deepEqual(l.set(id, false, now), { id, on: false })
+    assert.ok(!existsSync(report), 'the report goes at once')
+    assert.equal(l.read(id), undefined, 'not shown, although a read was kept')
+    assert.match(readFileSync(join(dir, `${id}.off`), 'utf8'), /^\{"v":1,"at":\d+\}\n$/)
+    // A job that heard it (add-pc 1.0.8) only asks: the hub's forced command touches the file.
+    const later = new Date(now + 5 * 60_000)
+    utimesSync(join(dir, `${id}.off`), later, later)
+    assert.deepEqual(l.switchOf(id), { id, on: false, pc: 'stopped', at: later.getTime() })
+
+    // The bridge restarts (or is updated): still off. A 1.0.7 job cannot hear it and still sends: dropped, and said.
+    const again = new PcLimits(dir, 0)
+    writeFileSync(report, fresh())
+    const sent = new Date(now + 6 * 60_000)
+    utimesSync(report, sent, sent)
+    assert.equal(again.read(id), undefined)
+    assert.ok(!existsSync(report), 'what arrives while off is not kept')
+    assert.deepEqual(again.switchOf(id), { id, on: false, pc: 'sends', at: sent.getTime() })
+    // The sweep (every half minute) clears one that nobody asked about.
+    writeFileSync(report, fresh())
+    again.sweep()
+    assert.ok(!existsSync(report))
+    assert.deepEqual(again.switches(), [{ id, on: false, pc: 'sends', at: sent.getTime() }])
+    // A report written just as it was turned off (the job's round had begun): dropped without a word.
+    const quiet = new PcLimits(dir, 0)
+    quiet.set(id, false, now)
+    writeFileSync(report, fresh())
+    utimesSync(report, new Date(now + 2000), new Date(now + 2000))
+    assert.deepEqual(quiet.switchOf(id), { id, on: false })
+
+    // On again: the next report shows (one round of the job, at most 5 minutes).
+    assert.deepEqual(quiet.set(id, true), { id, on: true })
+    assert.ok(!existsSync(join(dir, `${id}.off`)))
+    assert.deepEqual(quiet.switches(), [], 'no report yet: no switch until one comes')
+    writeFileSync(report, fresh())
+    assert.equal(tightest(usageOf(quiet.read(id), 'codex'), Date.now())?.left, 12)
+
+    // Taken off the list: the switch goes, so a PC added again starts with its limits on.
+    quiet.set(id, false)
+    quiet.forget(id)
+    assert.deepEqual(quiet.switches(), [])
+    assert.throws(() => quiet.set('../x', false))
+    quiet.forget('../x')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

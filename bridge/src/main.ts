@@ -202,13 +202,16 @@ const pcManager = (ref: string, name: string, adapter: Adapter, items?: OwnerIte
   stateFile: join(stateDir, `turns-${ref}.json`),
   dismissedFile: join(stateDir, `dismissed-${ref}.json`),
 })
+// What the paired PCs send of their limits (add-pc's job writes here over SSH: scripts/add-pc.*), and the owner's switch
+// for each. Reports of a PC switched off are cleared every half minute.
+const pcLimits = !shared && env.BRIDGE_PCS !== '0' && kind === 'orca' ? new PcLimits(env.BRIDGE_PC_LIMITS_DIR || join(homedir(), '.config', 'scinco', 'pc-limits')) : undefined
+if (pcLimits) setInterval(() => pcLimits.sweep(), 30_000).unref()
 const pcs = shared || env.BRIDGE_PCS === '0' ? undefined : kind === 'orca'
   ? new PcHub({
       source: orcaPcs({ run, directory, mailbox: new Mailbox({ run, dir: glassHome ?? homedir(), file: join(stateDir, 'pc-mail.json') }) }),
       file: join(stateDir, 'pcs.json'), dismissedFile: join(stateDir, 'pcs-dismissed.json'), make: pcManager,
       saved: () => continuityPcs(stateDir, herePcName),
-      // What the paired PCs send of their limits (add-pc's job writes here over SSH: scripts/add-pc.*).
-      limits: ((l) => (id: string) => l.read(id))(new PcLimits(env.BRIDGE_PC_LIMITS_DIR || join(homedir(), '.config', 'scinco', 'pc-limits'))),
+      limits: (id: string) => pcLimits!.read(id),
     })
   : kind === 'fake' && env.FAKE_PCS === '1' ? new PcHub({ source: fakePcs(), make: pcManager })
   : demo ? new PcHub({ source: demoPcs(Number(env.FAKE_STEP_MS ?? 700)), make: pcManager }) : undefined
@@ -335,6 +338,7 @@ const server = createBridgeServer({
   downloadDir: env.BRIDGE_DOWNLOAD_DIR ? resolve(env.BRIDGE_DOWNLOAD_DIR) : undefined,
   voice,
   ...(pcs ? { pcs } : {}),
+  ...(pcLimits ? { pcLimits } : {}),
   ...(notifier ? { notify: { hub: notifier, relay: () => (tunnel?.state.relay?.registered ? tunnel.state.relay.base : null) } } : {}),
   pcName: herePcName,
   ...(usage ? { usage } : {}),

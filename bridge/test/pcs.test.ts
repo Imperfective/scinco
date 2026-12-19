@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FakeAdapter } from '../src/adapters/fake.ts'
@@ -17,7 +17,7 @@ import { Mailbox, PcHub, continuityPcs, orcaPcs, pcId, type PcCard } from '../sr
 import { createBridgeServer } from '../src/server.ts'
 import { TurnManager } from '../src/turns.ts'
 import { TOKEN } from './helpers.ts'
-import { parseReport, type PcReport } from '../src/pc-limits.ts'
+import { PcLimits, parseReport, type PcReport } from '../src/pc-limits.ts'
 
 const CHAT = '11111111-1111-1111-1111-111111111111'
 const TERM = '22222222-2222-2222-2222-222222222222'
@@ -92,7 +92,7 @@ function fakeOrca() {
   return { st, run }
 }
 
-async function start(opts: { dir?: string; orca?: ReturnType<typeof fakeOrca>; hub?: boolean; limits?: (id: string) => PcReport | undefined } = {}) {
+async function start(opts: { dir?: string; orca?: ReturnType<typeof fakeOrca>; hub?: boolean; limits?: (id: string) => PcReport | undefined; pcLimits?: PcLimits } = {}) {
   const orca = opts.orca ?? fakeOrca()
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'pcs-'))
   const directory = new OrcaDirectory(orca.run)
@@ -107,7 +107,7 @@ async function start(opts: { dir?: string; orca?: ReturnType<typeof fakeOrca>; h
     make: (b) => new TurnManager({ adapter: new FakeAdapter({ stepMs: 1, workers: false }), allowlist: DEFAULT_ALLOWLIST, botName: b.name }),
     others: new OtherSessions(orcaGroups({ directory, run: orca.run, reach: pcs ? (n) => pcs.reach(n) : undefined, bots: () => ({ on: new Set(['glass']), known: new Set(['glass']) }) })),
   })
-  const server = createBridgeServer({ registry, token: TOKEN, pcs, pcName: () => '서버' })
+  const server = createBridgeServer({ registry, token: TOKEN, pcs, pcName: () => '서버', ...(opts.pcLimits ? { pcLimits: opts.pcLimits } : {}) })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const api = async (method: string, path: string, body?: unknown, token: string | null = TOKEN) => {
@@ -378,5 +378,64 @@ test('a paired PC\'s limit: its bots and sessions get their own provider\'s, fro
     assert.deepEqual(await pc.pcs.widgetLimits(), [])
   } finally {
     await pc.close()
+  }
+})
+
+test('the switch for a paired PC\'s limits: listed for a PC that sent them, off hides them everywhere and keeps none, on again (1.0.8)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pcs-limits-'))
+  const store = new PcLimits(dir, 0)
+  const pc = await start({ limits: (id) => store.read(id), pcLimits: store })
+  const report = join(dir, `${home}.json`)
+  const send = () => {
+    const now = Date.now()
+    writeFileSync(report, JSON.stringify({ v: 1, sent: now, limits: { codex: { at: now - 60_000, windows: [{ kind: 'session', left: 12, minutes: 300, resetsAt: now + 3600_000 }] } } }))
+  }
+  const limit = async () => (await pc.api('GET', `/limit?bot=${home}.w`)).json
+  try {
+    await pc.list()
+    assert.deepEqual((await pc.api('GET', '/pcs/limits')).json, { pcs: [] }, 'no PC sent its limits: no switch')
+    assert.equal((await pc.api('POST', '/pcs/limits', { id: home, on: false })).status, 404, 'nothing to switch off')
+    send()
+    assert.deepEqual((await pc.api('GET', '/pcs/limits')).json, { pcs: [{ id: home, on: true }] })
+    assert.equal((await limit()).usage.windows[0].left, 12)
+    assert.deepEqual((await pc.pcs.widgetLimits()).map((x) => x.pc), ['집 PC'])
+    for (const bad of [{ id: home }, { id: home, on: 'no' }, { id: '../etc', on: false }, { id: `${home}.w`, on: false }]) {
+      assert.equal((await pc.api('POST', '/pcs/limits', bad)).status, 400, JSON.stringify(bad))
+    }
+    assert.equal((await pc.api('POST', '/pcs/limits', { id: home, on: false }, null)).status, 401)
+
+    // Off: the glasses' header, 설정 and the Widget show nothing of it, and the hub keeps no report.
+    assert.deepEqual((await pc.api('POST', '/pcs/limits', { id: home, on: false })).json, { id: home, on: false })
+    assert.ok(!existsSync(report))
+    assert.deepEqual(await limit(), {})
+    assert.deepEqual(await pc.pcs.widgetLimits(), [])
+    send()
+    assert.deepEqual(await limit(), {}, 'one that still arrives is not shown')
+    assert.ok(!existsSync(report), 'and not kept')
+    assert.deepEqual((await pc.api('GET', '/pcs/limits')).json.pcs.map((x: any) => [x.id, x.on]), [[home, false]])
+    // Kept where the reports are: a new bridge (restart, update) finds it off.
+    assert.deepEqual(new PcLimits(dir).switches().map((x) => x.on), [false])
+
+    // On again: the next report shows.
+    assert.deepEqual((await pc.api('POST', '/pcs/limits', { id: home, on: true })).json, { id: home, on: true })
+    send()
+    assert.equal((await limit()).usage.windows[0].left, 12)
+
+    // A PC taken off the list loses its switch.
+    await pc.api('POST', '/pcs/limits', { id: home, on: false })
+    pc.st.homeUp = false
+    await pc.pcs.refresh()
+    assert.equal((await pc.api('POST', '/pcs/forget', { id: home })).status, 200)
+    assert.ok(!existsSync(join(dir, `${home}.off`)))
+  } finally {
+    await pc.close()
+  }
+  // A bridge without paired PCs' limits: no switch (the app shows none).
+  const plain = await start()
+  try {
+    assert.equal((await plain.api('GET', '/pcs/limits')).status, 404)
+    assert.equal((await plain.api('POST', '/pcs/limits', { id: home, on: false })).status, 404)
+  } finally {
+    await plain.close()
   }
 })

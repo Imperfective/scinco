@@ -53,7 +53,9 @@
 //   POST /sessions/close|stop and /sessions/direct work; /state, /turns, /summary are empty; everything
 //   else (talking, new session, close-past, model) is 409, and /bots/off|delete refuse a group.
 //   Every PC in one place (pcs.ts): GET /pcs -> {pcs: PcCard[]} this PC first, then the PCs its Orca is
-//   paired with; POST /pcs/forget {id} takes one that is off from the list. ?bot=pc-<hex8> = all of a
+//   paired with; POST /pcs/forget {id} takes one that is off from the list. GET /pcs/limits ->
+//   {pcs: LimitSwitch[]} the paired PCs whose limits the hub has, each with the owner's switch; POST /pcs/limits
+//   {id, on} turns one off or on (pc-limits.ts; a bridge before 1.0.8: 404, the app shows no switch). ?bot=pc-<hex8> = all of a
 //   PC's sessions (a group), ?bot=pc-<hex8>.<bot> = one of its bots; every bot-scoped route above works
 //   on them, read-only while the PC is off (409).
 //   /events and /summary?turn= find the bot from the turn id.
@@ -77,6 +79,7 @@ import { TurnManager } from './turns.ts'
 import { BotRegistry } from './bots.ts'
 import { OtherSessions } from './others.ts'
 import { OFF, PcHub, type PcCard } from './pcs.ts'
+import type { PcLimits } from './pc-limits.ts'
 import { botStatus } from './status.ts'
 import { Pairing } from './pair.ts'
 import { Devices, type Who } from './devices.ts'
@@ -137,6 +140,8 @@ export interface ServerOptions {
   agents?: AgentHub
   /** The other PCs this bridge's Orca is paired with (absent: only this PC is listed). */
   pcs?: PcHub
+  /** What the paired PCs send of their limits, and the owner's switch for each (absent: no switch). */
+  pcLimits?: Pick<PcLimits, 'switches' | 'set' | 'forget'>
   /** What is left of the AI accounts' limits, shown with the model (absent: the model name only). */
   usage?: Pick<UsageReader, 'get'>
   /** This PC's name on the PC list. */
@@ -149,7 +154,7 @@ export interface ServerOptions {
 
 const CHAT_PAGE = new URL('../web/chat.html', import.meta.url)
 const CHAT_APP = new URL('../web/chat-app.html', import.meta.url)
-const API_PATHS = new Set(['/notify/bind', '/notify/unbind', '/notify/seen', '/notify/widget', '/notify/poll', '/pcs', '/pcs/forget', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/limit', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
+const API_PATHS = new Set(['/notify/bind', '/notify/unbind', '/notify/seen', '/notify/widget', '/notify/poll', '/pcs', '/pcs/forget', '/pcs/limits', '/memory/snapshot', '/agents', '/folders', '/sessions/start', '/chat/app', '/devices', '/devices/revoke', '/devices/upgrade', '/bots/delete', '/client-log', '/clients', '/test-question', '/pair', '/pair/claim', '/turn', '/approve', '/stop', '/summary', '/turns', '/state', '/events', '/sessions', '/sessions/stop', '/sessions/close', '/sessions/close-past', '/sessions/direct', '/sessions/settings', '/agent-settings', '/limit', '/sessions/new', '/sessions/tell', '/steer', '/voice', '/bots', '/bots/off', '/bots/open', '/bots/status'])
 
 /**
  * The web chat pages. Public edition (BRIDGE_PUBLIC=1): its app name, long polling instead of SSE
@@ -472,8 +477,23 @@ export function createBridgeServer(opts: ServerOptions): Server {
           const { id } = await readJson(req)
           if (typeof id !== 'string' || !PcHub.isRef(id) || !opts.pcs) throw new HttpError(400, 'a PC id is required')
           const r = await opts.pcs.forget(id)
+          // Taken off the list: its limits switch goes too.
+          opts.pcLimits?.forget(id)
           console.log(`pc-forget id=${id} by=${who.id}`)
           return send(res, 200, { ok: true, ...r })
+        }
+        case 'GET /pcs/limits':
+          if (!opts.pcLimits) throw new HttpError(404, 'this bridge gets no limits from other PCs')
+          return send(res, 200, { pcs: opts.pcLimits.switches() })
+        case 'POST /pcs/limits': {
+          const { id, on } = await readJson(req)
+          if (!opts.pcLimits) throw new HttpError(404, 'this bridge gets no limits from other PCs')
+          if (typeof id !== 'string' || !/^pc-[0-9a-f]{8}$/.test(id) || typeof on !== 'boolean') throw new HttpError(400, 'a PC id and on (true or false) are required')
+          // Only a PC that sent its limits has a switch (turning one on is always fine).
+          if (!on && !opts.pcLimits.switches().some((x) => x.id === id)) throw new HttpError(404, '이 PC 는 한도를 보낸 적이 없어요')
+          const r = opts.pcLimits.set(id, on)
+          console.log(`pc-limits id=${id} on=${on} by=${who.id}`)
+          return send(res, 200, r)
         }
         case 'POST /bots/delete': {
           const { id } = await readJson(req)
