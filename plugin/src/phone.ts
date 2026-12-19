@@ -6,7 +6,7 @@
 // session it shows, the view, what is typed. Looking around here never moves the glasses.
 
 import type { BridgeClient } from './bridge-client'
-import { ChatLog, PAGE, SessionLog, blocksOf, choicesOf, clockOf, dayLabel, groupsOf, itemsOf, turnOf, whenOf, type Block, type Item, type Row, type Span } from './chat.ts'
+import { ChatLog, PAGE, SessionLog, blocksOf, choicesOf, clockOf, dayLabel, doneSteps, groupsOf, itemsOf, turnOf, whenOf, type Block, type Item, type Row, type Span } from './chat.ts'
 import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
 import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
@@ -1175,7 +1175,7 @@ function itemNode(it: Item, head = false): HTMLElement {
       const ol = el('ol')
       ol.append(...it.list.map((x) => el('li', '', x)))
       const sum = el('summary')
-      sum.append(svgIcon(ICON.steps), el('span', '', tr('한 일 {0}단계', it.list.length)))
+      sum.append(svgIcon(ICON.steps), el('span', '', doneSteps(it.list.length)))
       d.append(sum, ol)
       return d
     }
@@ -1518,7 +1518,7 @@ const limitsPc = (p?: MergedPc): p is MergedPc => !!p && !ownPc(p) && p.up
 async function readPcLimits(pc = currentPc(host.ui)): Promise<void> {
   const { ui } = host
   if (!limitsPc(pc)) return
-  const sw = await host.pcLimits(pc).catch(() => null)
+  const sw = await host.pcLimits(pc).catch(() => undefined)
   ui.pcLimits = { ...ui.pcLimits, [pc.key]: keptSwitch(ui.pcLimits?.[pc.key], sw) }
   phonePaint()
 }

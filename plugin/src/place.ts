@@ -74,11 +74,11 @@ export function limitsLines(sw: LimitSwitch, now = Date.now()): string[] {
 export const QUIET_MS = 10 * 60_000
 
 /**
- * The switch to show after reading the hub: what it said, or, when it said nothing of this PC (a failed read, or an
- * answer without it), the one already shown (a switch does not vanish over one bad answer). Null: none to show.
+ * The switch to show after reading the hub: what it said (null: the hub has no switch for this PC), or, when the read
+ * failed (undefined), the one already shown (a switch does not vanish over one failed read). Null: none to show.
  */
-export function keptSwitch(had: LimitSwitch | null | undefined, got: LimitSwitch | null): LimitSwitch | null {
-  return got ?? had ?? null
+export function keptSwitch(had: LimitSwitch | null | undefined, got: LimitSwitch | null | undefined): LimitSwitch | null {
+  return got === undefined ? had ?? null : got
 }
 
 // ── PC·봇 바꾸기: the switch sheet as PC › 봇 ──

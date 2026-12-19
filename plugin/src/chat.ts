@@ -7,6 +7,10 @@ import { isDangerous, riskyOption, type Done } from './screens.ts'
 import { LANG, t as tr } from './i18n.ts'
 import { META, type Approval, type SummaryView } from './view.ts'
 
+/** "한 일 3단계" (phone) and "작업 중 · 3단계" (glasses): English has a singular, "1 step". */
+export const doneSteps = (n: number) => tr(n === 1 ? '한 일 1단계' : '한 일 {0}단계', n)
+export const workingSteps = (n: number) => tr(n === 1 ? '작업 중 · 1단계' : '작업 중 · {0}단계', n)
+
 export type TurnStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface AskPart { k: 'ask'; ask: Approval; answer?: string; closed?: boolean }
@@ -216,7 +220,7 @@ export function itemsOf(turns: ChatTurn[], pending: Pending[], now: Now): Item[]
         else if (p.k === 'me' || p.k === 'error') out.push({ key, k: p.k, text: p.text })
         else if (p.text.trim()) out.push({ key, k: 'bot', text: p.text.trim(), live: newest && j === t.parts.length - 1 })
       })
-      if (!now.approval) out.push({ key: `${id}/w`, k: 'work', text: steps.length ? tr('작업 중 · {0}단계', steps.length) : tr('생각하고 있어요…'), ...(steps.length ? { list: steps } : {}) })
+      if (!now.approval) out.push({ key: `${id}/w`, k: 'work', text: steps.length ? workingSteps(steps.length) : tr('생각하고 있어요…'), ...(steps.length ? { list: steps } : {}) })
       return
     }
     // Finished: questions and my words stay where they were, then the answer; what it did folds into one quiet line under it.

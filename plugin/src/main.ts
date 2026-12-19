@@ -582,13 +582,14 @@ async function tryOtherLink(): Promise<boolean> {
 }
 
 /** Opens a bot's conversation (Level 1): its turns, sessions and settings replace the last bot's. */
-async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: string } } = {}, pcKeyOf = ui.pc): Promise<void> {
+async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: string }; picked?: boolean } = {}, pcKeyOf = ui.pc): Promise<void> {
   const elsewhere = pcKeyOf !== ui.pc
   if (elsewhere && !(await openPc(pcKeyOf!))) return
   const card = ui.bots.find((b) => b.id === id)
-  // A bot of another PC that is gone since its card was read: that PC's bot list (openPc shows it) and a word, not a
-  // chat named by its id.
-  if (elsewhere && !card) return toast(tr('{0} 에 그 봇이 이제 없어요', currentPc(ui)?.name ?? ''), 5000)
+  // A bot of another PC the owner picked in PC·봇 바꾸기, gone since its card was read: that PC's bot list (openPc
+  // shows it) and a word, not a chat named by its id. Following a bot's answer (deliver) opens it as before: the hub
+  // has just named it, and the phone's card of that PC may be older than the bot.
+  if (elsewhere && !card && opts.picked) return toast(tr('{0} 에 그 봇이 이제 없어요', currentPc(ui)?.name ?? ''), 5000)
   // Its bridge does not answer: there is nothing to open, only the saved history.
   const pc = currentPc(ui)
   if (pc && !pc.up) return toast(tr('{0} 은(는) 꺼져 있어요. 기록에서 지난 대화를 볼 수 있어요', pc.name), 5000)
@@ -2411,7 +2412,7 @@ function wirePhone(): void {
     following: () => following,
     send: (text, about, intent) => deliver(text, about, intent, { phone: true, stay: BUSY.has(ui.screen) }),
     answer, botOff, deleteBot, createBot, revokeDevice, refreshSessions, refreshBots, openPc,
-    openBot: (id, pc) => switchBot(id, {}, pc ?? ui.pc),
+    openBot: (id, pc) => switchBot(id, { picked: true }, pc ?? ui.pc),
     stop: () => client.stop(),
     canRemovePc: (p) => (extraLink(p) ? tr('이 폰에서 PC 빼기') : p.state === 'off' && !ownPc(p) && p.up ? tr('목록에서 지우기') : undefined),
     async removePc(p) {

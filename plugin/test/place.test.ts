@@ -75,7 +75,7 @@ test('이 PC 의 설정: a switch for a paired PC\'s limits, between the bot\'s 
   // Only for a PC another bridge reaches (not a bridge's own PC, whose accounts it reads itself), and only when its hub
   // has a switch for it (an older hub: none, said nowhere).
   assert.match(phone, /const limitsPc = \(p\?: MergedPc\): p is MergedPc => !!p && !ownPc\(p\) && p\.up/)
-  assert.match(phone, /await host\.pcLimits\(pc\)\.catch\(\(\) => null\)/)
+  assert.match(phone, /await host\.pcLimits\(pc\)\.catch\(\(\) => undefined\)/)
 })
 
 test('what the switch says: on, off, the PC stopped, the PC still sends, no word; short whole sentences in both languages', () => {
@@ -140,9 +140,11 @@ test('PC·봇 바꾸기: the bots under their PC, groups of sessions last, the o
 
 test('review 29, F2 and F3: the switch stays over a bad answer; while the hub answers it shows where the owner put it; a failure reads the hub again', () => {
   const on = { id: 'pc-1', on: true }, off = { id: 'pc-1', on: false }
-  assert.deepEqual(keptSwitch(on, null), on, 'a failed read, or an answer without this PC: the switch stays')
+  assert.deepEqual(keptSwitch(on, undefined), on, 'a failed read: the switch stays')
+  assert.equal(keptSwitch(on, null), null, 'review 31, N1: the hub answered without this PC: it has no switch now')
   assert.deepEqual(keptSwitch(on, off), off)
-  assert.equal(keptSwitch(undefined, null), null, 'never had one (an older hub): none')
+  assert.equal(keptSwitch(undefined, undefined), null, 'never had one (an older hub): none')
+  assert.match(phone, /const sw = await host\.pcLimits\(pc\)\.catch\(\(\) => undefined\)/)
   assert.match(phone, /ui\.pcLimits = \{ \.\.\.ui\.pcLimits, \[pc\.key\]: keptSwitch\(ui\.pcLimits\?\.\[pc\.key\], sw\) \}/)
   assert.match(phone, /limitsBusy = \{ key: pc\.key, on \}/)
   assert.match(phone, /input\.checked = busy \? busy\.on : sw\.on/)
@@ -153,12 +155,28 @@ test('review 29, F2 and F3: the switch stays over a bad answer; while the hub an
 test('review 29, S1: a bot gone on another PC stays on that PC\'s bot list, said in both languages', () => {
   const main = read('../src/main.ts')
   const sw = main.slice(main.indexOf('async function switchBot'), main.indexOf('let modelAt'))
-  assert.match(sw, /if \(elsewhere && !card\) return toast\(tr\('\{0\} 에 그 봇이 이제 없어요'/)
-  assert.ok(sw.indexOf('if (elsewhere && !card)') < sw.indexOf('ui.bot = {'), 'before the bot is set')
+  assert.match(sw, /if \(elsewhere && !card && opts\.picked\) return toast\(tr\('\{0\} 에 그 봇이 이제 없어요'/)
+  assert.ok(sw.indexOf('if (elsewhere && !card && opts.picked)') < sw.indexOf('ui.bot = {'), 'before the bot is set')
+  // Review 31, N3: only a bot the owner picked in the switcher; following a bot's answer (deliver) opens it as in 1.0.7.
+  assert.match(main, /openBot: \(id, pc\) => switchBot\(id, \{ picked: true \}, pc \?\? ui\.pc\)/)
+  assert.match(main, /return switchBot\(r\.open!, \{ follow: \{ turnId: r\.turnId, prompt: text \} \}, at\)/)
   try {
     setLang('en')
     assert.equal(tr('{0} 에 그 봇이 이제 없어요', 'NAS'), 'That bot is no longer on NAS')
   } finally {
     setLang('ko')
   }
+})
+
+test('English counts its steps: 1 step, 2 steps; Korean as it was', async () => {
+  const { doneSteps, workingSteps } = await import('../src/chat.ts')
+  try {
+    assert.deepEqual([doneSteps(1), doneSteps(2), workingSteps(1), workingSteps(3)], ['한 일 1단계', '한 일 2단계', '작업 중 · 1단계', '작업 중 · 3단계'])
+    setLang('en')
+    assert.deepEqual([doneSteps(1), doneSteps(2), workingSteps(1), workingSteps(3)], ['1 step', '2 steps', 'Working · 1 step', 'Working · 3 steps'])
+  } finally {
+    setLang('ko')
+  }
+  assert.match(phone, /el\('span', '', doneSteps\(it\.list\.length\)\)/)
+  assert.doesNotMatch(read('../src/chat.ts'), /tr\('작업 중 · \{0\}단계', steps\.length\)/)
 })
