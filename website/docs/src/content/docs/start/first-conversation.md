@@ -17,9 +17,13 @@ sidebar:
 
 ## 폰에서
 
-폰의 %NAME%는 내 봇과 주고받는 메신저예요. 봇의 질문은 대화 안에 버튼으로 와요. **⋯ › 설정**은 지금 있는 곳을 PC › 봇 › 세션으로 보여 주고, 테마(기본, 밝게, 검정)도 여기서 골라요.
+폰의 %NAME%는 내 봇과 주고받는 메신저예요. 봇의 질문은 대화 안에 버튼으로 와요. 위의 봇 이름을 누르면 **PC·봇 바꾸기**가 열리고, 봇이 그 PC 아래에 묶여 있어요 (PC › 봇).
 
-<p><img class="phone" src="/screens/ko/phone-chat.png" width="390" height="760" alt="폰: 봇의 질문과 대화 안의 답 버튼" /><img class="phone" src="/screens/ko/phone-settings.png" width="390" height="760" alt="폰 설정: PC, 봇, 세션, 그 아래 이 봇과 이 폰" /></p>
+<p><img class="phone" src="/screens/ko/phone-chat.png" width="390" height="786" alt="폰: 봇의 질문과 대화 안의 답 버튼" /><img class="phone" src="/screens/ko/phone-switcher.png" width="390" height="816" alt="PC·봇 바꾸기: PC마다 그 PC의 봇" /></p>
+
+**⋯ › 설정**은 지금 있는 곳을 PC › 봇 › 세션으로 보여 주고, 테마(기본, 밝게, 검정)도 여기서 골라요. 다른 PC에 있을 때는 **이 PC 의 설정 › 한도 보내기**로 그 PC가 보내는 한도를 끄고 켜요 ([여러 PC에서 쓰기](/multi-pc/)).
+
+<p><img class="phone" src="/screens/ko/phone-settings.png" width="390" height="681" alt="폰 설정: PC, 봇, 세션, 그 아래 이 봇, 이 PC의 한도 보내기, 이 폰" /><img class="phone" src="/screens/ko/phone-black.png" width="390" height="775" alt="검정 테마의 폰: 명령을 허용할지 묻는 봇" /></p>
 
 :::tip[이렇게 시켜 보세요]
 - “로그인 버그 고치고, 다 되면 PR 만들어 줘”

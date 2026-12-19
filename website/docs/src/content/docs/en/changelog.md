@@ -5,9 +5,15 @@ description: What changed in each Scinco version.
 
 What each version changed, in short. These docs describe the newest version. %NAME% in Even Hub moves to a new version after Even's review. The full record: [history.md on GitHub](%GITHUB%/blob/main/docs/history.md)
 
+## 1.0.8
+
+- The phone's settings have a **Send limits** switch (Settings › This PC). You can switch the limits of a PC connected to the hub off and on, one PC at a time. Off, they are shown nowhere and not kept. [Using several PCs](/en/multi-pc/)
+- The phone's **Switch PC or bot** lists the bots under their PC (PC › bot), in the same order as the settings page.
+- In English, one step reads “1 step”.
+
 ## 1.0.7
 
-- A bot or session on a PC connected to the hub shows that PC's own AI account limit in the header, and the Widget's last line counts those PCs too. Run the `add-pc` line once more on each PC. [Using several PCs](/en/multi-pc/)
+- A bot or session on a PC connected to the hub shows that PC's own AI account limit in the header, and the Widget's last line counts those PCs too. Run the command you pasted on each PC when you first connected it, once more. [Using several PCs](/en/multi-pc/)
 
 ## 1.0.6
 

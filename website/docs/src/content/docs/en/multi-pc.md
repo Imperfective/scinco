@@ -37,6 +37,10 @@ To take it off, run the same line with `--remove` in place of `<user>@<hub> 'Hom
 
 The same line starts a job that sends the hub what is left of that PC's AI accounts every 5 minutes: percentages, window lengths and reset times only, no email or account name. So that PC's bots and sessions show their limit too, at the right end of the header and on the Widget. On macOS and Linux it needs Node.js (Orca brings one). For a PC the hub already reaches another way (paired by hand in Orca), add `--limits-only` at the end of the same line to send only the limits.
 
+You can switch sending the limits off and on for each PC on your phone. In **Switch PC or bot**, pick a bot of that PC, then open **⋯ › Settings › This PC › Send limits**. The switch is there once that PC has sent its limits at least once. Off, that PC's limits are shown nowhere, not on the glasses and not on the Widget, and what it sends is not kept. On again, they show within 5 minutes.
+
+A PC connected with 1.0.7 keeps sending while it is off (nothing is kept). If the settings say “This PC is connected the old way and still sends”, run the command you pasted on that PC when you first connected it, once more, on that PC. From then on it sends nothing while it is off.
+
 ## Add it on the phone
 
 Install the bridge on that PC too, then enter its address and 6-digit code under **Add a PC** below the PC list on your phone. It keeps working while the hub is off.

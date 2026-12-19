@@ -17,9 +17,13 @@ When the bot needs a decision, numbered buttons appear. Swipe to move, tap to pi
 
 ## On the phone
 
-On the phone, %NAME% is a messenger with your own bot. Its questions come as buttons in the chat. **⋯ › Settings** shows where you are as PC › bot › session, and has the theme (default, light or black).
+On the phone, %NAME% is a messenger with your own bot. Its questions come as buttons in the chat. Tap the bot's name at the top to open **Switch PC or bot**, with the bots under their PC (PC › bot).
 
-<p><img class="phone" src="/screens/en/phone-chat.png" width="390" height="760" alt="The phone: a question from the bot, with reply buttons in the chat" /><img class="phone" src="/screens/en/phone-settings.png" width="390" height="760" alt="The phone's settings: PC, bot and session, then this bot and this phone" /></p>
+<p><img class="phone" src="/screens/en/phone-chat.png" width="390" height="787" alt="The phone: a question from the bot, with reply buttons in the chat" /><img class="phone" src="/screens/en/phone-switcher.png" width="390" height="816" alt="Switch PC or bot: each PC with its bots" /></p>
+
+**⋯ › Settings** shows where you are as PC › bot › session, and has the theme (default, light or black). On another PC, **This PC › Send limits** switches the limits that PC sends off and on ([Using several PCs](/en/multi-pc/)).
+
+<p><img class="phone" src="/screens/en/phone-settings.png" width="390" height="702" alt="The phone's settings: PC, bot and session, then this bot, Send limits for this PC, and this phone" /><img class="phone" src="/screens/en/phone-black.png" width="390" height="775" alt="The phone in the black theme: the bot asks whether to allow a command" /></p>
 
 :::tip[Things to try]
 - “Fix the login bug and open a PR when it works”
