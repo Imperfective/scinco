@@ -11,7 +11,7 @@ import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
 import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
 import type { MicState } from './wake-control.ts'
-import { limitsLines, placePath, placeText, switchGroups, type PlaceLevel } from './place.ts'
+import { keptSwitch, limitsLines, placePath, placeText, switchGroups, type PlaceLevel } from './place.ts'
 import { THEMES, THEME_KEY, parseTheme, setTheme, themeChoice, type ThemeChoice } from './theme.ts'
 import type { LimitSwitch, MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
@@ -1511,21 +1511,23 @@ async function readSettings(): Promise<void> {
 /** A PC whose limits another bridge gets (a paired PC, not a bridge's own): it may have a switch for them. */
 const limitsPc = (p?: MergedPc): p is MergedPc => !!p && !ownPc(p) && p.up
 
-/** 1.0.8: the switch of the open PC's limits, from the hub that reaches it. An older hub: none, and nothing is said. */
-async function readPcLimits(): Promise<void> {
+/**
+ * 1.0.8: the switch of the open PC's limits, from the hub that reaches it. An older hub: none, and nothing is said. A
+ * read that fails or does not list this PC keeps the switch already shown (place.ts keptSwitch).
+ */
+async function readPcLimits(pc = currentPc(host.ui)): Promise<void> {
   const { ui } = host
-  const pc = currentPc(host.ui)
   if (!limitsPc(pc)) return
   const sw = await host.pcLimits(pc).catch(() => null)
-  ui.pcLimits = { ...ui.pcLimits, [pc.key]: sw }
+  ui.pcLimits = { ...ui.pcLimits, [pc.key]: keptSwitch(ui.pcLimits?.[pc.key], sw) }
   phonePaint()
 }
 
-/** A switch being turned (its PC's key): the switch waits for the hub's answer. */
-let limitsBusy = ''
+/** A switch being turned: its PC's key and where the owner put it (shown, greyed, until the hub answers). */
+let limitsBusy: { key: string; on: boolean } | undefined
 async function setPcLimits(pc: MergedPc, on: boolean): Promise<void> {
   const { ui } = host
-  limitsBusy = pc.key
+  limitsBusy = { key: pc.key, on }
   phonePaint()
   try {
     const sw = await host.setPcLimits(pc, on)
@@ -1534,9 +1536,12 @@ async function setPcLimits(pc: MergedPc, on: boolean): Promise<void> {
     if (!on) ui.remoteLimits = Object.fromEntries(Object.entries(ui.remoteLimits ?? {}).filter(([k]) => !k.startsWith(`${pc.id}.`) && !k.startsWith(`${pc.id}#`) && k !== pc.id))
     phoneNote(on ? tr('켰어요. 5분 안에 {0} 의 한도가 다시 보여요', pc.name) : tr('껐어요. {0} 의 한도는 이제 안 보여요', pc.name))
   } catch (err) {
-    phoneNote(tr('바꾸기 실패: {0}', errText(err)))
+    // The hub's own words in the phone's language. A timeout may come after the hub made the change: what it has now,
+    // not what was shown before.
+    phoneNote(tr('바꾸기 실패: {0}', tr(errText(err))))
+    await readPcLimits(pc)
   }
-  limitsBusy = ''
+  limitsBusy = undefined
   host.draw()
 }
 
@@ -1545,7 +1550,7 @@ function paintPcSet(): void {
   const { ui } = host
   const pc = currentPc(ui)
   const sw = limitsPc(pc) ? ui.pcLimits?.[pc.key] : undefined
-  const busy = !!pc && limitsBusy === pc.key
+  const busy = pc && limitsBusy?.key === pc.key ? limitsBusy : undefined
   if (!changed('pcset', [pc?.key, pc?.name, sw, busy, ui.connected])) return
   const box = $('pcset')
   box.hidden = !sw || !pc || !ui.connected
@@ -1557,8 +1562,8 @@ function paintPcSet(): void {
   input.type = 'checkbox'
   input.setAttribute('role', 'switch')
   input.id = 'pclimits-on'
-  input.checked = sw.on
-  input.disabled = busy
+  input.checked = busy ? busy.on : sw.on
+  input.disabled = !!busy
   input.setAttribute('aria-describedby', 'pclimits-state')
   input.onchange = () => void setPcLimits(pc, input.checked)
   row.append(svgIcon(ICON.status), words, input)

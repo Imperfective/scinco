@@ -30,6 +30,8 @@ export interface LimitSwitch {
   on: boolean
   pc?: 'stopped' | 'sends'
   at?: number
+  /** Off: since when (1.0.8, after review 29). */
+  since?: number
 }
 
 export interface MergedPc extends PcCard {

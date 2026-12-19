@@ -516,16 +516,20 @@ const homeBots: BotCard[] = [
   { id: `${homeRef}.writer`, name: 'Writer', purpose: '블로그 초안', default: false, remote: true, state: 'working', live: 1, last: '두 번째 글을 쓰는 중', updatedAt: now - 3 * 60_000 },
 ]
 const homeCard = pcard(homeRef, '집 PC', 'on', { kind: 'env', bots: homeBots, live: 1, asks: 0 })
-const onHome = (sw: LimitSwitch): Ui => ({
+const onHome = (sw: LimitSwitch, read = sw.on): Ui => ({
   ...pbase, bot: { id: homeBots[0].id, name: '집사', remote: true }, bots: homeBots, pcs: [ppcs[0], homeCard, ppcs[1], ppcs[2]], pc: homeCard.key,
   settings: undefined, sessions: [], pcLimits: { [homeCard.key]: sw },
-  remoteLimits: sw.on ? { [homeBots[0].id]: { at: now - 4 * 60_000, windows: [win('session', 71, 3 * H), win('weekly', 41, 4 * D)] } } : {},
+  remoteLimits: read ? { [homeBots[0].id]: { at: now - 4 * 60_000, windows: [win('session', 71, 3 * H), win('weekly', 41, 4 * D)] } } : {},
 })
 Object.assign(phoneScreens, {
   'phone-7-limits-on': onHome({ id: homeRef, on: true }),
-  'phone-8-limits-off': onHome({ id: homeRef, on: false, pc: 'stopped', at: now - 3 * 60_000 }),
-  'phone-9-limits-sends': onHome({ id: homeRef, on: false, pc: 'sends', at: now - 60_000 }),
-  'phone-9b-limits-just-off': onHome({ id: homeRef, on: false }),
+  // Just turned on again: the switch stays, its limits come with that PC's next round.
+  'phone-7b-limits-just-on': onHome({ id: homeRef, on: true }, false),
+  'phone-8-limits-off': onHome({ id: homeRef, on: false, since: now - 20 * 60_000, pc: 'stopped', at: now - 3 * 60_000 }),
+  'phone-9-limits-sends': onHome({ id: homeRef, on: false, since: now - 20 * 60_000, pc: 'sends', at: now - 60_000 }),
+  'phone-9b-limits-just-off': onHome({ id: homeRef, on: false, since: now - 60_000 }),
+  // Off for hours and nothing from that PC (asleep, or a PC that was still sending went quiet).
+  'phone-9c-limits-quiet': onHome({ id: homeRef, on: false, since: now - 3 * H }),
 })
 // PC·봇 바꾸기 as PC › 봇 (`phone-1x-switch-*&phone=sheet`): the bots under their PC, groups of sessions last.
 const elsewhere = groupCards[2]

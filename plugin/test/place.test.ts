@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { limitsLines, placePath, placeText, switchGroups } from '../src/place.ts'
-import { setLang } from '../src/i18n.ts'
+import { keptSwitch, limitsLines, placePath, placeText, switchGroups } from '../src/place.ts'
+import { setLang, t as tr } from '../src/i18n.ts'
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
 const html = read('../index.html')
@@ -78,22 +78,39 @@ test('이 PC 의 설정: a switch for a paired PC\'s limits, between the bot\'s 
   assert.match(phone, /await host\.pcLimits\(pc\)\.catch\(\(\) => null\)/)
 })
 
-test('what the switch says: on, off, the PC stopped, the PC still sends; short whole sentences in both languages', () => {
+test('what the switch says: on, off, the PC stopped, the PC still sends, no word; short whole sentences in both languages', () => {
   const now = new Date(2026, 11, 19, 15, 0).getTime()
   try {
     assert.deepEqual(limitsLines({ id: 'pc-1', on: true }, now), ['켜짐. 5분마다 받아서 안경과 위젯에 보여요.'])
-    const off = '꺼짐. 안경과 위젯에 안 보이고, 허브는 받아도 지워요.'
-    assert.deepEqual(limitsLines({ id: 'pc-1', on: false }, now), [off, '이 PC 는 다음에 물을 때(5분 안) 보내기를 멈춰요. 예전 add-pc 면 계속 보내요.'])
-    const stopped = limitsLines({ id: 'pc-1', on: false, pc: 'stopped', at: now - 3 * 60_000 }, now)
+    const off = '꺼짐. 안경과 위젯에 안 보이고, 이 PC 가 보내도 저장하지 않아요.'
+    const soon = [off, '이 PC 는 다음 확인 때(5분 안) 보내기를 멈춰요.', '예전 방식으로 연결된 PC 는 계속 보내지만 저장하지 않아요.']
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false }, now), soon)
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, since: now - 9 * 60_000 }, now), soon)
+    const stopped = limitsLines({ id: 'pc-1', on: false, since: now - 20 * 60_000, pc: 'stopped', at: now - 3 * 60_000 }, now)
     assert.equal(stopped[0], off)
     assert.match(stopped[1], /^이 PC 도 보내기를 멈췄어요 \(.*2:57.* 확인\)\.$/)
-    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, pc: 'sends', at: now }, now), [off, '이 PC 는 예전 add-pc 라서 아직 보내요. 멈추려면 이 PC 에서 add-pc 를 다시 실행하세요.'])
+    // Review 29, F5: what the owner can do, in words the app uses ("add-pc" and "허브" are not among them).
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, pc: 'sends', at: now }, now), [off, '이 PC 는 예전 방식으로 연결돼 있어 아직 보내요.', '멈추려면 처음 연결할 때 이 PC 에 붙여 넣은 명령을 한 번 더 실행하세요.'])
+    // Off for two rounds and more, and nothing from it: it is not about to stop, it is not there.
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, since: now - 10 * 60_000 }, now), [off, '이 PC 에서 한동안 소식이 없어요.', '꺼져 있거나 잠자는 중일 수 있어요.'])
+    for (const sw of [{ on: true }, { on: false }, { on: false, pc: 'sends' }, { on: false, pc: 'stopped', at: now }, { on: false, since: 0 }] as const) {
+      for (const line of limitsLines({ id: 'pc-1', ...sw }, now)) assert.doesNotMatch(line, /add-pc|허브|hub/i, line)
+    }
     setLang('en')
     assert.deepEqual(limitsLines({ id: 'pc-1', on: true }, now), ['On. Received every 5 minutes, shown on the glasses and the Widget.'])
-    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, pc: 'sends' }, now), ['Off. Not shown on the glasses or the Widget; the hub deletes what arrives.', 'This PC still sends (an older add-pc). To stop it, run add-pc again on this PC.'])
+    const en = 'Off. Not shown on the glasses or the Widget; what this PC sends is not kept.'
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, pc: 'sends' }, now), [en, 'This PC is connected the old way and still sends.', 'To stop it, run the command you pasted on this PC when you first connected it, once more.'])
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false }, now), [en, 'This PC stops sending at its next check (within 5 minutes).', 'A PC connected the old way keeps sending, but nothing is kept.'])
+    assert.deepEqual(limitsLines({ id: 'pc-1', on: false, since: 0 }, now), [en, 'Nothing from this PC for a while.', 'It may be off or asleep.'])
+    // The hub's answers that can still reach the phone.
+    for (const ko of ['이 PC 는 아직 한도를 보낸 적이 없어요', '켤 수 없어요. 이 서버에서 그 PC 의 끄기 표시가 파일이 아니에요']) assert.doesNotMatch(tr(ko), /[\uac00-\ud7a3]/, ko)
   } finally {
     setLang('ko')
   }
+  // Both exactly as the bridge says them.
+  const bridge = read('../../bridge/src/server.ts') + read('../../bridge/src/pc-limits.ts')
+  assert.ok(bridge.includes("'이 PC 는 아직 한도를 보낸 적이 없어요'") && bridge.includes("'켤 수 없어요. 이 서버에서 그 PC 의 끄기 표시가 파일이 아니에요'"))
+  assert.match(phone, /phoneNote\(tr\('바꾸기 실패: \{0\}', tr\(errText\(err\)\)\)\)/)
   // Each sentence its own line, wrapped, never cut.
   assert.match(html, /\.rows \.switchrow \+ \.state span \{ display: block; \}/)
   assert.doesNotMatch(html.slice(html.indexOf('.rows .switchrow {'), html.indexOf('.rows .switchrow + .state span')), /ellipsis|nowrap/)
@@ -119,4 +136,16 @@ test('PC·봇 바꾸기: the bots under their PC, groups of sessions last, the o
   assert.match(html, /#sheet \.opt \.ot b, #sheet \.opt \.ot small \{ overflow: visible; text-overflow: clip; white-space: normal; \}/)
   assert.match(html, /#sheet \.kids \{ margin-left: 26px; \}/)
   assert.match(html, /\.place li:nth-child\(2\) \{ margin-left: 26px; \}/)
+})
+
+test('review 29, F2 and F3: the switch stays over a bad answer; while the hub answers it shows where the owner put it; a failure reads the hub again', () => {
+  const on = { id: 'pc-1', on: true }, off = { id: 'pc-1', on: false }
+  assert.deepEqual(keptSwitch(on, null), on, 'a failed read, or an answer without this PC: the switch stays')
+  assert.deepEqual(keptSwitch(on, off), off)
+  assert.equal(keptSwitch(undefined, null), null, 'never had one (an older hub): none')
+  assert.match(phone, /ui\.pcLimits = \{ \.\.\.ui\.pcLimits, \[pc\.key\]: keptSwitch\(ui\.pcLimits\?\.\[pc\.key\], sw\) \}/)
+  assert.match(phone, /limitsBusy = \{ key: pc\.key, on \}/)
+  assert.match(phone, /input\.checked = busy \? busy\.on : sw\.on/)
+  const set = phone.slice(phone.indexOf('async function setPcLimits'), phone.indexOf('function paintPcSet'))
+  assert.match(set, /catch \(err\) \{[^]*?await readPcLimits\(pc\)\r?\n  \}\r?\n  limitsBusy = undefined/)
 })

@@ -61,10 +61,24 @@ export function placeText(path: Place[]): string {
  */
 export function limitsLines(sw: LimitSwitch, now = Date.now()): string[] {
   if (sw.on) return [tr('켜짐. 5분마다 받아서 안경과 위젯에 보여요.')]
-  const off = tr('꺼짐. 안경과 위젯에 안 보이고, 허브는 받아도 지워요.')
+  const off = tr('꺼짐. 안경과 위젯에 안 보이고, 이 PC 가 보내도 저장하지 않아요.')
   if (sw.pc === 'stopped') return [off, tr('이 PC 도 보내기를 멈췄어요 ({0} 확인).', whenOf(sw.at ?? now, now))]
-  if (sw.pc === 'sends') return [off, tr('이 PC 는 예전 add-pc 라서 아직 보내요. 멈추려면 이 PC 에서 add-pc 를 다시 실행하세요.')]
-  return [off, tr('이 PC 는 다음에 물을 때(5분 안) 보내기를 멈춰요. 예전 add-pc 면 계속 보내요.')]
+  // The owner cannot know "add-pc": what they did to connect this PC, once more.
+  if (sw.pc === 'sends') return [off, tr('이 PC 는 예전 방식으로 연결돼 있어 아직 보내요.'), tr('멈추려면 처음 연결할 때 이 PC 에 붙여 넣은 명령을 한 번 더 실행하세요.')]
+  // No word yet: just turned off (its next round is at most 5 minutes away), or nothing for two rounds and more.
+  if (sw.since !== undefined && now - sw.since >= QUIET_MS) return [off, tr('이 PC 에서 한동안 소식이 없어요.'), tr('꺼져 있거나 잠자는 중일 수 있어요.')]
+  return [off, tr('이 PC 는 다음 확인 때(5분 안) 보내기를 멈춰요.'), tr('예전 방식으로 연결된 PC 는 계속 보내지만 저장하지 않아요.')]
+}
+
+/** Off this long with no word from the PC (two rounds of its job): it is not about to stop, it is not there. */
+export const QUIET_MS = 10 * 60_000
+
+/**
+ * The switch to show after reading the hub: what it said, or, when it said nothing of this PC (a failed read, or an
+ * answer without it), the one already shown (a switch does not vanish over one bad answer). Null: none to show.
+ */
+export function keptSwitch(had: LimitSwitch | null | undefined, got: LimitSwitch | null): LimitSwitch | null {
+  return got ?? had ?? null
 }
 
 // ── PC·봇 바꾸기: the switch sheet as PC › 봇 ──
