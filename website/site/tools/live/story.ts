@@ -20,6 +20,11 @@ const NOW = Date.UTC(2026, 0, 5, 9, 0)
 export const SETTINGS: app.AgentSettings = {
   model: 'claude-opus-5-5', effort: 'high', modelLabel: 'Opus 5.5', efforts: ['low', 'medium', 'high'],
   models: [{ id: 'claude-fable-5-2', label: 'Fable 5.2' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5' }],
+  // What is left of the AI account, at the right end of the header (1.0.6). Read "now", so it never turns old on the page.
+  usage: { get at() { return Date.now() }, windows: [
+    { kind: 'session', left: 74, minutes: 300, resetsAt: null, applies: true },
+    { kind: 'weekly', left: 62, minutes: 10080, resetsAt: null, applies: true },
+  ] },
 }
 export const base = (): Ui => ({
   screen: 'result', connected: true, version: __VERSION__, settings: SETTINGS, canCreate: true, bots: [], bot: { id: 'scinco', name: BOT, default: true },
