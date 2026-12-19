@@ -393,6 +393,16 @@ export const EN: Record<string, string> = {
   '이 봇의 설정': 'This bot',
   '이 세션의 설정': 'This session',
   '이 폰의 설정': 'This phone',
+  // 1.0.8: the switch for a paired PC's limits.
+  '이 PC 의 설정': 'This PC',
+  '한도 보내기': 'Send limits',
+  '켜짐. 5분마다 받아서 안경과 위젯에 보여요.': 'On. Received every 5 minutes, shown on the glasses and the Widget.',
+  '꺼짐. 안경과 위젯에 안 보이고, 허브는 받아도 지워요.': 'Off. Not shown on the glasses or the Widget; the hub deletes what arrives.',
+  '이 PC 도 보내기를 멈췄어요 ({0} 확인).': 'This PC has stopped sending too (checked {0}).',
+  '이 PC 는 예전 add-pc 라서 아직 보내요. 멈추려면 이 PC 에서 add-pc 를 다시 실행하세요.': 'This PC still sends (an older add-pc). To stop it, run add-pc again on this PC.',
+  '이 PC 는 다음에 물을 때(5분 안) 보내기를 멈춰요. 예전 add-pc 면 계속 보내요.': 'This PC stops sending when it next asks (within 5 minutes). With an older add-pc it keeps sending.',
+  '켰어요. 5분 안에 {0} 의 한도가 다시 보여요': 'On. The limits of {0} show again within 5 minutes',
+  '껐어요. {0} 의 한도는 이제 안 보여요': 'Off. The limits of {0} are no longer shown',
   // Words in place of allow or deny: never an allow.
   '명령은 거부하고 말을 전했어요': 'Command denied, your words were sent',
   '명령은 거부했어요. 말은 못 전했으니 일이 끝난 뒤 다시 보내세요': 'Command denied. Your words were not sent: send them again when the work is done',

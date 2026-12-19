@@ -2,7 +2,7 @@
 // header (EventSource cannot set headers); the stream resumes from the last seq on reconnect.
 
 import type { SummaryView } from './view'
-import type { PcCard } from './pcs'
+import type { LimitSwitch, PcCard } from './pcs'
 import type { AgentChoice, EditorInfo, AgentSettings, BotCard, BotStatus, DeviceInfo, Session } from './screens'
 
 export interface BridgeEvent {
@@ -119,6 +119,9 @@ export class BridgeClient {
   agentSettings = () => this.call<AgentSettings>('GET', '/agent-settings')
   /** 1.0.7, a bot (or one of its sessions) on another PC behind this bridge: what is left of that PC's account. */
   limit = (session?: string) => this.call<{ usage?: AgentSettings['usage'] }>('GET', `/limit${session ? `?session=${encodeURIComponent(session)}` : ''}`)
+  /** 1.0.8: the paired PCs whose limits the hub has, each with the owner's switch (404 before 1.0.8). */
+  pcLimits = () => this.call<{ pcs: LimitSwitch[] }>('GET', '/pcs/limits')
+  setPcLimits = (id: string, on: boolean) => this.call<LimitSwitch>('POST', '/pcs/limits', { id, on })
   setAgentSettings = (change: { model?: string; effort?: string }) => this.call<AgentSettings>('POST', '/agent-settings', change)
   /** 0.8.5: one session's model / effort (sessions with `settings`); a change keeps its conversation. */
   sessionSettings = (id: string) => this.call<AgentSettings>('GET', `/sessions/settings?id=${encodeURIComponent(id)}`)

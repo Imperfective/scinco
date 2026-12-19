@@ -11,9 +11,9 @@ import { drawBoxes } from './draw.ts'
 import { t as tr } from './i18n.ts'
 import { Notices, sessionFor, summaryOf, type NoticeMode } from './notice.ts'
 import type { MicState } from './wake-control.ts'
-import { placePath, placeText, type PlaceLevel } from './place.ts'
+import { limitsLines, placePath, placeText, type PlaceLevel } from './place.ts'
 import { THEMES, THEME_KEY, parseTheme, setTheme, themeChoice, type ThemeChoice } from './theme.ts'
-import type { MergedPc } from './pcs.ts'
+import type { LimitSwitch, MergedPc } from './pcs.ts'
 import { ownPc } from './pcs.ts'
 import {
   PC_ICON, botCardState, botName, buttons, choiceText, currentPc, deleteWarning, groupBlocked, homeItems, isGroup, itemQuestion, itemStep,
@@ -51,6 +51,9 @@ export interface PhoneHost {
   /** What taking this PC off the list means ("이 폰에서 PC 빼기", "목록에서 지우기"), when it can be. */
   canRemovePc(p: MergedPc): string | undefined
   removePc(p: MergedPc): Promise<void>
+  /** 1.0.8: the switch for a paired PC's limits, on the hub that reaches it; null: it has none (or the hub is older). */
+  pcLimits(p: MergedPc): Promise<LimitSwitch | null>
+  setPcLimits(p: MergedPc, on: boolean): Promise<LimitSwitch>
   refreshSessions(): Promise<void>
   refreshBots(): Promise<void>
   refreshPcs(): Promise<void>
@@ -1470,6 +1473,7 @@ function pickTheme(c: ThemeChoice): void {
 async function readSettings(): Promise<void> {
   const { ui } = host
   const s = openSession()
+  void readPcLimits()
   try {
     if (s?.settings) ui.sessionSettings = { ...(await host.client().sessionSettings(s.id)), id: s.id }
     else if (!s && !isGroup(ui) && !ui.bot.remote) {
@@ -1488,10 +1492,70 @@ async function readSettings(): Promise<void> {
   phonePaint()
 }
 
+/** A PC whose limits another bridge gets (a paired PC, not a bridge's own): it may have a switch for them. */
+const limitsPc = (p?: MergedPc): p is MergedPc => !!p && !ownPc(p) && p.up
+
+/** 1.0.8: the switch of the open PC's limits, from the hub that reaches it. An older hub: none, and nothing is said. */
+async function readPcLimits(): Promise<void> {
+  const { ui } = host
+  const pc = currentPc(host.ui)
+  if (!limitsPc(pc)) return
+  const sw = await host.pcLimits(pc).catch(() => null)
+  ui.pcLimits = { ...ui.pcLimits, [pc.key]: sw }
+  phonePaint()
+}
+
+/** A switch being turned (its PC's key): the switch waits for the hub's answer. */
+let limitsBusy = ''
+async function setPcLimits(pc: MergedPc, on: boolean): Promise<void> {
+  const { ui } = host
+  limitsBusy = pc.key
+  phonePaint()
+  try {
+    const sw = await host.setPcLimits(pc, on)
+    ui.pcLimits = { ...ui.pcLimits, [pc.key]: sw }
+    // Off: what was read of that PC's limits goes from the headers and 설정 now, not at the next read.
+    if (!on) ui.remoteLimits = Object.fromEntries(Object.entries(ui.remoteLimits ?? {}).filter(([k]) => !k.startsWith(`${pc.id}.`) && !k.startsWith(`${pc.id}#`) && k !== pc.id))
+    phoneNote(on ? tr('켰어요. 5분 안에 {0} 의 한도가 다시 보여요', pc.name) : tr('껐어요. {0} 의 한도는 이제 안 보여요', pc.name))
+  } catch (err) {
+    phoneNote(tr('바꾸기 실패: {0}', errText(err)))
+  }
+  limitsBusy = ''
+  host.draw()
+}
+
+/** 이 PC 의 설정: the switch for its limits, for a paired PC whose hub has them (else the group is not there). */
+function paintPcSet(): void {
+  const { ui } = host
+  const pc = currentPc(ui)
+  const sw = limitsPc(pc) ? ui.pcLimits?.[pc.key] : undefined
+  const busy = !!pc && limitsBusy === pc.key
+  if (!changed('pcset', [pc?.key, pc?.name, sw, busy, ui.connected])) return
+  const box = $('pcset')
+  box.hidden = !sw || !pc || !ui.connected
+  if (box.hidden || !sw || !pc) return void box.replaceChildren()
+  const row = el('label', 'switchrow')
+  const words = el('span', 'lt')
+  words.append(el('span', '', tr('한도 보내기')))
+  const input = el('input', 'switch')
+  input.type = 'checkbox'
+  input.setAttribute('role', 'switch')
+  input.id = 'pclimits-on'
+  input.checked = sw.on
+  input.disabled = busy
+  input.setAttribute('aria-describedby', 'pclimits-state')
+  input.onchange = () => void setPcLimits(pc, input.checked)
+  row.append(svgIcon(ICON.status), words, input)
+  const state = el('p', 'state')
+  state.id = 'pclimits-state'
+  for (const line of limitsLines(sw)) state.append(el('span', '', line))
+  box.replaceChildren(el('h3', 'group', tr('이 PC 의 설정')), row, state)
+}
+
 /**
  * The settings as an info page: where this is (PC › 봇 › 세션, each opening its list), the settings of the bot or session
- * whose conversation is open (모델, 노력), then this phone's own (테마, 헤이 신코, 안경 알림), the connection, and last
- * what cannot be taken back.
+ * whose conversation is open (모델, 노력), then its PC's (한도 보내기, for a paired PC), this phone's own (테마, 헤이 신코,
+ * 안경 알림), the connection, and last what cannot be taken back.
  */
 function paintSettings(s?: Session): void {
   const { ui } = host
@@ -1507,6 +1571,7 @@ function paintSettings(s?: Session): void {
   const pcName = pc?.name ?? ''
   const botState = ui.bots.find((b) => b.id === ui.bot.id)?.state ?? ''
   paintTheme()
+  paintPcSet()
   if (!changed('settings', [ui.connected, name, s?.id, s?.state, s?.canStop, st, usage, armed, offAsk, own, n, pickOpen, pcName, pc?.state, botState, botName(ui), severalPcs(ui), host.singleBot(), group])) return
   // Where this is: PC › 봇 › 세션.
   const path = placePath({ pc: pcName, severalPcs: severalPcs(ui), bot: botName(ui), singleBot: host.singleBot(), group, session: s?.name })

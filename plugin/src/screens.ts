@@ -14,7 +14,7 @@
 
 import { BODY_LINES, META, clean, fit, px, replyLines, window, wrap, type Approval } from './view.ts'
 import { EDITION, t as tr } from './i18n.ts'
-import { ownPc, type MergedPc } from './pcs.ts'
+import { ownPc, type LimitSwitch, type MergedPc } from './pcs.ts'
 import type { WakeView } from './wake-control.ts'
 import { sessionText, stamp, type MemBot, type MemSession, type MemorySnapshot } from './memory.ts'
 
@@ -289,6 +289,12 @@ export interface Ui {
    * by `limitKey`; null: asked, none known.
    */
   remoteLimits?: Record<string, AgentSettings['usage'] | null>
+  /**
+   * 1.0.8: the switch for a paired PC's limits ("한도 보내기"), by the PC's `key`; null: asked, that PC has none (it never
+   * sent its limits, or its hub's bridge is older). Only for PCs another bridge reaches; a PC's own bridge reads its
+   * accounts itself.
+   */
+  pcLimits?: Record<string, LimitSwitch | null>
   /** Agent / folder picker for "+ 새 세션" and "+ 새 봇" (screen 'where'). */
   where?: Where
   /** Editors attached to the bridge (Scinco Link), and the open editor screen. */

@@ -2,7 +2,7 @@
 // design mockups under design/extra/), and for screenshots of the phone page (`phone-*`). Never loaded in normal use.
 import { buttons, readerLast, sortSessions, type AgentSettings, type BotCard, type BotStatus, type DeviceInfo, type Session, type Ui, type UsageWindow } from './screens.ts'
 import type { ChatTurn } from './chat.ts'
-import type { MergedPc } from './pcs.ts'
+import type { LimitSwitch, MergedPc } from './pcs.ts'
 
 const glass = { id: 'main', name: 'Glass', state: 'done' as const, summary: '길게 눌러 말을 걸어 보세요', main: true }
 const sessions = sortSessions([
@@ -509,6 +509,24 @@ export const phoneScreens: Record<string, Ui> = {
   // 작업 현황 (phoneStatus): one session asks, one works, three are done.
   'phone-6-status': { ...pbase, sessions: orchSessions },
 }
+// 1.0.8: 이 PC 의 설정 on a paired PC: the switch for its limits (`phone-7-limits-*&phone=settings`).
+const homeRef = 'pc-1a2b3c4d'
+const homeBots: BotCard[] = [
+  { id: `${homeRef}.butler`, name: '집사', purpose: '집 PC 정리와 백업', default: false, remote: true, state: 'idle', live: 0, last: '백업 끝났어요', updatedAt: now - 40 * 60_000 },
+  { id: `${homeRef}.writer`, name: 'Writer', purpose: '블로그 초안', default: false, remote: true, state: 'working', live: 1, last: '두 번째 글을 쓰는 중', updatedAt: now - 3 * 60_000 },
+]
+const homeCard = pcard(homeRef, '집 PC', 'on', { kind: 'env', bots: homeBots, live: 1, asks: 0 })
+const onHome = (sw: LimitSwitch): Ui => ({
+  ...pbase, bot: { id: homeBots[0].id, name: '집사', remote: true }, bots: homeBots, pcs: [ppcs[0], homeCard, ppcs[1], ppcs[2]], pc: homeCard.key,
+  settings: undefined, sessions: [], pcLimits: { [homeCard.key]: sw },
+  remoteLimits: sw.on ? { [homeBots[0].id]: { at: now - 4 * 60_000, windows: [win('session', 71, 3 * H), win('weekly', 41, 4 * D)] } } : {},
+})
+Object.assign(phoneScreens, {
+  'phone-7-limits-on': onHome({ id: homeRef, on: true }),
+  'phone-8-limits-off': onHome({ id: homeRef, on: false, pc: 'stopped', at: now - 3 * 60_000 }),
+  'phone-9-limits-sends': onHome({ id: homeRef, on: false, pc: 'sends', at: now - 60_000 }),
+  'phone-9b-limits-just-off': onHome({ id: homeRef, on: false }),
+})
 export const phoneTurns: Record<string, ChatTurn[]> = {
   'phone-1-chat': history,
   'phone-2-streaming': [...history, running([

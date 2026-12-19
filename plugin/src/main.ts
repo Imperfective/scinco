@@ -2416,6 +2416,9 @@ function wirePhone(): void {
       else await linkClient(p.link).forgetPc(p.id)
       await refreshPcs(true)
     },
+    // 1.0.8: the switch for a paired PC's limits lives on the hub that reaches it.
+    pcLimits: async (p) => (await within(linkClient(p.link).pcLimits(), 12_000)).pcs.find((x) => x.id === p.id) ?? null,
+    setPcLimits: (p, on) => within(linkClient(p.link).setPcLimits(p.id, on), 15_000),
     refreshPcs: () => refreshPcs(true),
     retry: () => {
       ui.link = undefined

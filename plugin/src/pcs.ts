@@ -20,6 +20,18 @@ export interface PcCard {
   asks: number
 }
 
+/**
+ * 1.0.8: the owner's switch for a paired PC's limits, on the hub that reaches it (bridge GET /pcs/limits, pc-limits.ts).
+ * Off: the hub keeps and shows none of them. `pc`: what the hub saw of that PC since it was turned off: `stopped` (it
+ * heard it, at `at`), `sends` (an add-pc from before 1.0.8 there still sends, last at `at`; the hub drops it).
+ */
+export interface LimitSwitch {
+  id: string
+  on: boolean
+  pc?: 'stopped' | 'sends'
+  at?: number
+}
+
 export interface MergedPc extends PcCard {
   /** `<link>:<id>`, unique in the list. */
   key: string

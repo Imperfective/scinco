@@ -495,6 +495,11 @@
       input.switch:disabled { opacity: .45; cursor: default; }
       .switchrow:has(input.switch:disabled) { cursor: default; color: var(--soft); }
       input.switch:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+      /* A switch among rows (이 PC 의 설정): the rows' icon and size; what it does now under the words, a sentence a line. */
+      .rows .switchrow { min-height: 56px; padding: 6px 2px; font-size: 16.5px; }
+      .rows .switchrow > svg { flex: none; width: 26px; height: 26px; stroke: var(--soft); stroke-width: 1.6; }
+      .rows .switchrow + .state { margin: -4px 0 6px; padding-left: 44px; font-size: 13.5px; color: var(--faint); }
+      .rows .switchrow + .state span { display: block; }
       @media (prefers-reduced-motion: reduce) { input.switch { transition: none; } }
       .state { margin: 0 0 2px; color: var(--soft); font-size: 14px; }
       .state:empty { display: none; }
@@ -657,6 +662,7 @@
       <section id="settings" class="page" hidden>
         <div id="setinfo" class="infotop"></div>
         <section id="chatset" class="rows" hidden></section>
+        <section id="pcset" class="rows" hidden></section>
         <h3 id="phonehead" class="group">이 폰의 설정</h3>
         <section id="themebox" class="rows"></section>
         <section id="wakebox" class="box" hidden>
