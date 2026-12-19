@@ -68,3 +68,9 @@ working or changed in the last 5 hours. Orca does not let one PC read another's 
 itself: `add-pc` installs a job that sends what is left and when it resets (no email or account name) to the hub every 5
 minutes, with a key that can do nothing else. Run `add-pc` again on each PC to get it (`--limits-only` for a PC paired by
 hand in Orca); `--remove` takes it away. Apps up to 1.0.6 get the Widget's line as before.
+
+**1.0.8**: the phone's settings have a switch for the limits of a PC connected to the hub (설정 → 이 PC 의 설정 → 한도
+보내기). Off, that PC's limit is shown nowhere and the hub keeps nothing it sends; on, it is back within 5 minutes. A PC
+whose `add-pc` was run again also stops sending while it is off and only asks whether it is on again; a PC still on the
+1.0.7 job keeps sending and the settings say so. The phone's PC·봇 바꾸기 lists the bots under their PC (PC › 봇), like
+the settings page, and a bot of another PC opens with one tap. In English, one step reads "1 step".
