@@ -583,8 +583,12 @@ async function tryOtherLink(): Promise<boolean> {
 
 /** Opens a bot's conversation (Level 1): its turns, sessions and settings replace the last bot's. */
 async function switchBot(id: string, opts: { follow?: { turnId: string; prompt: string } } = {}, pcKeyOf = ui.pc): Promise<void> {
-  if (pcKeyOf !== ui.pc && !(await openPc(pcKeyOf!))) return
+  const elsewhere = pcKeyOf !== ui.pc
+  if (elsewhere && !(await openPc(pcKeyOf!))) return
   const card = ui.bots.find((b) => b.id === id)
+  // A bot of another PC that is gone since its card was read: that PC's bot list (openPc shows it) and a word, not a
+  // chat named by its id.
+  if (elsewhere && !card) return toast(tr('{0} 에 그 봇이 이제 없어요', currentPc(ui)?.name ?? ''), 5000)
   // Its bridge does not answer: there is nothing to open, only the saved history.
   const pc = currentPc(ui)
   if (pc && !pc.up) return toast(tr('{0} 은(는) 꺼져 있어요. 기록에서 지난 대화를 볼 수 있어요', pc.name), 5000)

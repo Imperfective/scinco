@@ -149,3 +149,16 @@ test('review 29, F2 and F3: the switch stays over a bad answer; while the hub an
   const set = phone.slice(phone.indexOf('async function setPcLimits'), phone.indexOf('function paintPcSet'))
   assert.match(set, /catch \(err\) \{[^]*?await readPcLimits\(pc\)\r?\n  \}\r?\n  limitsBusy = undefined/)
 })
+
+test('review 29, S1: a bot gone on another PC stays on that PC\'s bot list, said in both languages', () => {
+  const main = read('../src/main.ts')
+  const sw = main.slice(main.indexOf('async function switchBot'), main.indexOf('let modelAt'))
+  assert.match(sw, /if \(elsewhere && !card\) return toast\(tr\('\{0\} 에 그 봇이 이제 없어요'/)
+  assert.ok(sw.indexOf('if (elsewhere && !card)') < sw.indexOf('ui.bot = {'), 'before the bot is set')
+  try {
+    setLang('en')
+    assert.equal(tr('{0} 에 그 봇이 이제 없어요', 'NAS'), 'That bot is no longer on NAS')
+  } finally {
+    setLang('ko')
+  }
+})

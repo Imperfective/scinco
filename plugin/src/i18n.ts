@@ -408,6 +408,7 @@ export const EN: Record<string, string> = {
   // The hub's answers (bridge server.ts, pc-limits.ts), shown after '바꾸기 실패: '.
   '이 PC 는 아직 한도를 보낸 적이 없어요': 'This PC has not sent its limits yet',
   '켤 수 없어요. 이 서버에서 그 PC 의 끄기 표시가 파일이 아니에요': 'Cannot turn it on: that PC\'s off mark on this server is not a file',
+  '{0} 에 그 봇이 이제 없어요': 'That bot is no longer on {0}',
   '켰어요. 5분 안에 {0} 의 한도가 다시 보여요': 'On. The limits of {0} show again within 5 minutes',
   '껐어요. {0} 의 한도는 이제 안 보여요': 'Off. The limits of {0} are no longer shown',
   // Words in place of allow or deny: never an allow.
