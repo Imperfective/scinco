@@ -318,3 +318,42 @@ test('review 29, Linux: times from files leave the bridge in whole milliseconds'
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('review 31, N1: turning on a PC that has no switch (never sent, never switched) makes none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-limits-'))
+  try {
+    const l = new PcLimits(dir, 0)
+    assert.deepEqual(l.set('pc-99999999', true), { id: 'pc-99999999', on: true })
+    assert.equal(l.has('pc-99999999'), false)
+    assert.deepEqual(l.switches(), [])
+    assert.deepEqual(readdirSync(dir), [], 'no .on written')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('review 31, N2: after a restart, a PC switched off before it is not called quiet until it could have been heard', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-limits-'))
+  try {
+    const id = 'pc-1a2b3c4d'
+    const off = join(dir, `${id}.off`)
+    const before = Date.now() - 20 * 60_000
+    new PcLimits(dir, 0).set(id, false, before)
+    utimesSync(off, new Date(before), new Date(before))
+    // The bridge restarts now. Its 1.0.7 job sends every 5 minutes; the next report is up to 5 minutes away.
+    const t = Date.now()
+    const l = new PcLimits(dir, 0)
+    assert.deepEqual(l.switchOf(id, t + 60_000), { id, on: false }, 'no "since" yet: the phone says it stops at its next check')
+    assert.deepEqual(l.switchOf(id, t + 5 * 60_000), { id, on: false })
+    writeFileSync(join(dir, `${id}.json`), text({ v: 1, sent: Date.now(), limits: { codex: { at: Date.now(), windows: [five] } } }))
+    const sent = new Date(t + 4 * 60_000)
+    utimesSync(join(dir, `${id}.json`), sent, sent)
+    assert.equal(l.switchOf(id, t + 5 * 60_000).pc, 'sends', 'heard within the round')
+    // One round and a minute after the start with nothing heard: quiet is what the hub knows.
+    const q = new PcLimits(dir, 0)
+    rmSync(join(dir, `${id}.json`), { force: true })
+    assert.deepEqual(q.switchOf(id, Date.now() + 6 * 60_000 + 1000), { id, on: false, since: before })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -119,6 +119,11 @@ const LATE_MS = 10_000
  * stops being said to send a quarter of an hour later. It is said again at the next report.
  */
 export const SENDS_FOR_MS = 15 * 60_000
+/**
+ * After a start, how long a PC switched off before it is not called quiet (no `since`): one round of its job and a
+ * minute. What the hub heard of it before (a report that came anyway) was in memory only, gone with the restart.
+ */
+export const HEAR_MS = 6 * 60_000
 /** A file time in whole milliseconds. */
 const ms = (t: number) => Math.round(t)
 /** The most the bridge's own `.off` ever is (`{"v":1,"at":<13 digits>}` and a newline). */
@@ -131,6 +136,9 @@ export class PcLimits {
   private checkMs: number
   /** Switched off, and a report arrived anyway: when, by the file's time. Kept while the switch stays off. */
   private dropped = new Map<string, number>()
+  /** When this bridge started reading, and the PCs it switched itself since (it has watched those since their off). */
+  private started = Date.now()
+  private watched = new Set<string>()
 
   constructor(dir: string, checkMs = 5000) {
     this.dir = dir
@@ -209,7 +217,9 @@ export class PcLimits {
     if (!off) return { id, on: true }
     this.drop(id, off.at)
     const late = this.dropped.get(id) ?? 0
-    const base: LimitSwitch = { id, on: false, since: off.at }
+    // Switched off before this start: nothing heard of it yet is no news until it could have been heard.
+    const fresh = off.at < this.started && !this.watched.has(id) && now - this.started < HEAR_MS
+    const base: LimitSwitch = { id, on: false, ...(fresh ? {} : { since: off.at }) }
     // A job that heard it touches the file each time it asks: a touch after the last report that came anyway means
     // the PC now runs a job that hears it (its add-pc was run again), whatever it ran before. (The bridge's own write
     // is not a touch: a second later at least, also where file times are whole seconds.)
@@ -224,8 +234,11 @@ export class PcLimits {
   set(id: string, on: boolean, now = Date.now()): LimitSwitch {
     if (!REPORT_ID.test(id)) throw new Error('not a PC id')
     now = ms(now)
+    // A PC that never sent and was never switched gets no switch by being turned on (it is on already).
+    if (on && !this.has(id)) return { id, on: true }
     this.seen.delete(id)
     this.dropped.delete(id)
+    this.watched.add(id)
     const was = this.offSince(id)
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     if (on) {
@@ -246,6 +259,7 @@ export class PcLimits {
     if (!REPORT_ID.test(id)) return
     this.seen.delete(id)
     this.dropped.delete(id)
+    this.watched.delete(id)
     for (const ext of ['off', 'on'] as const) {
       try {
         rmSync(this.file(id, ext), { force: true })

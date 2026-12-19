@@ -163,7 +163,8 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
 - **Switched off** (1.0.8, the owner: "한도 보내기도 설정에서 토글로 끄고 킬 수 있게해줘"): the phone's settings have,
   under 이 PC 의 설정, a switch 한도 보내기 for a paired PC whose limits the hub has: a report, the switch off, or the
   switch turned on again (`<pc id>.on`, so it stays before the PC's next report and after a restart). A PC that never
-  sent and was never switched has none; one bad or empty answer does not take a switch off the phone.
+  sent and was never switched has none, and turning one on does not make one (nothing is written). A read that fails
+  does not take a switch off the phone; an answer without that PC does (its switch went: `--remove`, 목록에서 지우기).
   Not for a bridge's own PC (the hub's, a PC with its own bridge): it reads its own accounts and sends nothing. The
   switch is `~/.config/scinco/pc-limits/<pc id>.off` on the hub, written by the bridge (`PcLimits.set`, `GET` and
   `POST /pcs/limits`), so it survives a restart and an update of the bridge; `--remove`, and 목록에서 지우기 on the phone,
@@ -176,7 +177,9 @@ when that PC is off, when it sent nothing, or when the bot's tool has no reading
   knows: the PC stopped (the file was touched after it was turned off and after the last report that came anyway), the
   PC still sends (a report arrived more than 10 seconds after: a job from 1.0.7, whose line has the old command and
   whose output is thrown away; the hub drops what it sends; add-pc run again there makes it stop, and the next touch
-  says so), or neither yet (just turned off; or, off for 10 minutes and more, nothing from that PC for a while). "Still
+  says so), or neither yet (just turned off; or, off for 10 minutes and more, nothing from that PC for a while). What the
+  hub heard is kept in memory only: for 6 minutes after a start (one round and a minute) a PC switched off before it
+  is not said to be quiet, only that it stops at its next check. "Still
   sends" lasts 15 minutes after the last such report, three rounds of the job, so one lost round does not flip it and
   a PC turned off for good is not said to send for ever. A `.off` that is not a small plain file (made by hand on the
   hub) counts as off, as for the forced command, and is never read; turning that one on answers 409 and leaves it.
