@@ -1,4 +1,4 @@
-# Even Hub store listing: Scinco (final build 0.8.10 on Beta, not submitted)
+# Even Hub store listing: Scinco
 
 Project **Scinco**, package `dev.scinco.glasses`, hub.evenrealities.com. Name, tagline and
 description are set with `evenhub update`; the rest is done in the portal (below). Field limits and review rules:
@@ -23,9 +23,10 @@ description are set with `evenhub update`; the rest is done in the portal (below
 background.** Even Hub rejected 0.8.10 for pictures on black ("Black-background screenshots are not acceptable").
 Never flatten, resize or re-save them; the ones on black in `website/screens` are for the homepage and docs only.
 
-They must also show what the submitted build draws, with made-up content. Take them from a checkout of that version's
-tag (here `v0.8.10`), in a separate folder with `npm ci` done in its `plugin/`:
-`APP_DIR=/path/to/that/checkout scripts/store-shots.sh` (all six, both languages; only the store's files are written).
+They must also show what the submitted build draws, with made-up content. The ones here are drawn by this checkout
+(`node scripts/app-shots.mjs glasses`, any system; it also writes the docs' and the README's copies). For another version,
+take them from a checkout of its tag, in a separate folder with `npm ci` done in its `plugin/`:
+`APP_DIR=/path/to/that/checkout scripts/store-shots.sh` (Linux; all six, both languages; only the store's files are written).
 
 Check before every upload; it fails on an opaque, wrong-size, missing or not green file:
 `node scripts/check-store-shots.mjs`
@@ -79,7 +80,7 @@ In hub.evenrealities.com → **Scinco** → **Edit listing**:
 6. **Note to the reviewer**: the text above with the values of `deploy/demo/demo.sh note`.
 7. Check the name, tagline, description and icon, which are already set. Save.
 
-Then **Builds** → 0.8.10 → its **Beta** tag → **Public** → **Submit this build for review?** → **Confirm**. This is the
+Then **Builds** → the version to publish → its **Beta** tag → **Public** → **Submit this build for review?** → **Confirm**. This is the
 submission. Confirm stays grey while a listing field is missing. Paste the changelog above if the portal asks for one.
 
 `dev.scinco.glasses` is permanent once published. The decision comes by email from noreply@evenrealities.com; the result
